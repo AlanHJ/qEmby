@@ -453,6 +453,18 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       new ModernSwitch(this), ConfigKeys::PlayerHideSubtitles, this,
       QVariant(false)));
 
+  auto *assStyleCombo = new ModernComboBox(this);
+  assStyleCombo->addItem(tr("Force Unified Style"), "force");
+  assStyleCombo->addItem(tr("Scale Only"), "scale");
+  assStyleCombo->addItem(tr("Follow Original Style"), "no");
+  m_mainLayout->addWidget(new SettingsCard(
+      ":/svg/dark/subtitle-lang.svg", tr("ASS Subtitle Styling"),
+      tr("Control how ASS/SSA subtitle typesetting is rendered. "
+         "\"Follow Original Style\" keeps effects and positions from the "
+         "subtitle file."),
+      assStyleCombo, ConfigKeys::PlayerSubtitleAssOverride, this,
+      QVariant("force")));
+
   
   auto *versionInput = new ModernTagInput(this);
   versionInput->addPreset(tr("Original"), "original");
