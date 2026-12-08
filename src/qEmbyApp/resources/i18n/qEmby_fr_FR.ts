@@ -2058,6 +2058,26 @@ Cette opération supprimera le fichier journal actuel ainsi que les sauvegardes 
         <source>Rendering backend used by the player engine</source>
         <translation>Moteur de rendu utilisé par le lecteur</translation>
     </message>
+    <message>
+        <source>ASS Subtitle Styling</source>
+        <translation>Style des sous-titres ASS</translation>
+    </message>
+    <message>
+        <source>Control how ASS/SSA subtitle typesetting is rendered. "Follow Original Style" keeps effects and positions from the subtitle file.</source>
+        <translation>Contrôlez le rendu de la mise en forme des sous-titres ASS/SSA. « Suivre le style d'origine » conserve les effets et le positionnement du fichier de sous-titres.</translation>
+    </message>
+    <message>
+        <source>Force Unified Style</source>
+        <translation>Style unifié forcé</translation>
+    </message>
+    <message>
+        <source>Scale Only</source>
+        <translation>Mise à l'échelle uniquement</translation>
+    </message>
+    <message>
+        <source>Follow Original Style</source>
+        <translation>Suivre le style d'origine</translation>
+    </message>
 </context>
 
 <context>
@@ -8283,6 +8303,26 @@ Adresse: %2</translation>
     <message>
         <source>Shadow Offset</source>
         <translation>Décalage de l'ombre</translation>
+    </message>
+    <message>
+        <source>ASS Subtitle Styling</source>
+        <translation>Style des sous-titres ASS</translation>
+    </message>
+    <message>
+        <source>Control how ASS/SSA subtitle typesetting is rendered. "Follow Original Style" keeps effects and positions from the subtitle file.</source>
+        <translation>Contrôlez le rendu de la mise en forme des sous-titres ASS/SSA. « Suivre le style d'origine » conserve les effets et le positionnement du fichier de sous-titres.</translation>
+    </message>
+    <message>
+        <source>Force Unified Style</source>
+        <translation>Style unifié forcé</translation>
+    </message>
+    <message>
+        <source>Scale Only</source>
+        <translation>Mise à l'échelle uniquement</translation>
+    </message>
+    <message>
+        <source>Follow Original Style</source>
+        <translation>Suivre le style d'origine</translation>
     </message>
 </context>
 

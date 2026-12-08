@@ -2705,6 +2705,26 @@ This will remove the current log and rotated backups. This action cannot be undo
         <translation>所有视频始终不显示字幕，直到关闭此选项</translation>
     </message>
     <message>
+        <source>ASS Subtitle Styling</source>
+        <translation>ASS 字幕样式处理</translation>
+    </message>
+    <message>
+        <source>Control how ASS/SSA subtitle typesetting is rendered. "Follow Original Style" keeps effects and positions from the subtitle file.</source>
+        <translation>控制 ASS/SSA 字幕排版的渲染方式。"遵循原始样式"会保留字幕文件中的特效与定位。</translation>
+    </message>
+    <message>
+        <source>Force Unified Style</source>
+        <translation>强制统一样式</translation>
+    </message>
+    <message>
+        <source>Scale Only</source>
+        <translation>仅缩放</translation>
+    </message>
+    <message>
+        <source>Follow Original Style</source>
+        <translation>遵循原始样式</translation>
+    </message>
+    <message>
         <source>D3D11VA (Windows)</source>
         <translation>D3D11VA (Windows)</translation>
     </message>
@@ -9432,6 +9452,26 @@ Address: %2</source>
     <message>
         <source>Shadow Offset</source>
         <translation>阴影偏移</translation>
+    </message>
+    <message>
+        <source>ASS Subtitle Styling</source>
+        <translation>ASS 字幕样式处理</translation>
+    </message>
+    <message>
+        <source>Control how ASS/SSA subtitle typesetting is rendered. "Follow Original Style" keeps effects and positions from the subtitle file.</source>
+        <translation>控制 ASS/SSA 字幕排版的渲染方式。"遵循原始样式"会保留字幕文件中的特效与定位。</translation>
+    </message>
+    <message>
+        <source>Force Unified Style</source>
+        <translation>强制统一样式</translation>
+    </message>
+    <message>
+        <source>Scale Only</source>
+        <translation>仅缩放</translation>
+    </message>
+    <message>
+        <source>Follow Original Style</source>
+        <translation>遵循原始样式</translation>
     </message>
 </context>
 
