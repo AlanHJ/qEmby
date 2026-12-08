@@ -4,6 +4,9 @@
 #include "subtitleoptionutils.h"
 
 #include <QDebug>
+#include <QFile>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <config/config_keys.h>
 #include <config/configstore.h>
 
@@ -26,6 +29,76 @@ int readConfigInt(const QString &key, int fallback)
     return ok ? parsed : fallback;
 }
 
+QString readAssOverrideMode()
+{
+    const QString raw = ConfigStore::instance()->get<QString>(
+        QLatin1String(ConfigKeys::PlayerSubtitleAssOverride),
+        QStringLiteral("force"));
+    const QString mode = raw.trimmed().toLower();
+    if (mode == QLatin1String("force") || mode == QLatin1String("scale") ||
+        mode == QLatin1String("no")) {
+        return mode;
+    }
+    qDebug() << "[Subtitle][Player] Invalid ASS override mode, fallback to force"
+             << "| value:" << raw;
+    return QStringLiteral("force");
+}
+
+struct MpvConfAssOverrides {
+    bool primary = false;
+    bool secondary = false;
+};
+
+MpvConfAssOverrides readMpvConfAssOverrides()
+{
+    MpvConfAssOverrides result;
+    if (!ConfigStore::instance()->get<bool>(
+            QLatin1String(ConfigKeys::PlayerUseMpvConf), false)) {
+        return result;
+    }
+
+    QString mpvConfDir =
+        QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+            .replace(QRegularExpression(QStringLiteral("[^/]+$")),
+                     QStringLiteral("mpv"));
+    QFile file(mpvConfDir + QStringLiteral("/mpv.conf"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return result;
+    }
+
+    QString section;
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')) ||
+            line.startsWith(QLatin1Char(';'))) {
+            continue;
+        }
+        if (line.startsWith(QLatin1Char('['))) {
+            const int close = line.indexOf(QLatin1Char(']'));
+            section = close > 1 ? line.mid(1, close - 1).trimmed()
+                                : QString();
+            continue;
+        }
+        if (!section.isEmpty() && section != QLatin1String("default")) {
+            continue;
+        }
+        if (line.startsWith(QLatin1String("--"))) {
+            line.remove(0, 2);
+        }
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq < 0) {
+            continue;
+        }
+        const QString key = line.left(eq).trimmed();
+        if (key == QLatin1String("sub-ass-override")) {
+            result.primary = true;
+        } else if (key == QLatin1String("secondary-sub-ass-override")) {
+            result.secondary = true;
+        }
+    }
+    return result;
+}
+
 QString readSubtitleFontFamily()
 {
     return SubtitleOptionUtils::normalizeFontFamily(
@@ -44,7 +117,8 @@ bool isSubtitleStyleKey(const QString &key)
            key == QLatin1String(ConfigKeys::PlayerSubtitlePosition) ||
            key == QLatin1String(ConfigKeys::PlayerSubtitleOutlineSize) ||
            key == QLatin1String(ConfigKeys::PlayerSubtitleShadowOffset) ||
-           key == QLatin1String(ConfigKeys::PlayerSubtitleScale);
+           key == QLatin1String(ConfigKeys::PlayerSubtitleScale) ||
+           key == QLatin1String(ConfigKeys::PlayerSubtitleAssOverride);
 }
 
 void applyToController(MpvController *controller,
@@ -97,6 +171,9 @@ void applyToController(MpvController *controller,
                 SubtitleOptionUtils::SliderKind::ScalePercent)
                 .defaultValue));
 
+    const QString assOverrideMode = readAssOverrideMode();
+    const MpvConfAssOverrides confOverrides = readMpvConfAssOverrides();
+
     const QString fontFamily = readSubtitleFontFamily();
     const double delaySeconds = delayMs / 1000.0;
     const double outlinePixels = outlineSize / 10.0;
@@ -117,8 +194,10 @@ void applyToController(MpvController *controller,
                             outlinePixels);
     controller->setProperty(QStringLiteral("secondary-sub-shadow-offset"),
                             shadowPixels);
-    controller->setProperty(QStringLiteral("secondary-sub-ass-override"),
-                            QStringLiteral("force"));
+    if (!confOverrides.secondary) {
+        controller->setProperty(QStringLiteral("secondary-sub-ass-override"),
+                                assOverrideMode);
+    }
     controller->setProperty(QStringLiteral("secondary-sub-pos"), position);
     controller->setProperty(QStringLiteral("secondary-sub-delay"),
                             delaySeconds);
@@ -129,8 +208,10 @@ void applyToController(MpvController *controller,
         controller->setProperty(QStringLiteral("sub-pos"), 100);
         controller->setProperty(QStringLiteral("sub-delay"), 0.0);
     } else {
-        controller->setProperty(QStringLiteral("sub-ass-override"),
-                                QStringLiteral("force"));
+        if (!confOverrides.primary) {
+            controller->setProperty(QStringLiteral("sub-ass-override"),
+                                    assOverrideMode);
+        }
         controller->setProperty(QStringLiteral("sub-pos"), position);
         controller->setProperty(QStringLiteral("sub-delay"), delaySeconds);
     }
@@ -144,7 +225,10 @@ void applyToController(MpvController *controller,
         << "| outline:" << outlinePixels
         << "| shadow:" << shadowPixels
         << "| scale:" << scaleFactor
-        << "| protectDanmakuPrimary:" << protectPrimarySubtitleForDanmaku;
+        << "| protectDanmakuPrimary:" << protectPrimarySubtitleForDanmaku
+        << "| assOverride:" << assOverrideMode
+        << "| confPrimaryOverride:" << confOverrides.primary
+        << "| confSecondaryOverride:" << confOverrides.secondary;
 }
 
 } 

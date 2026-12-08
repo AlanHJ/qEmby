@@ -177,6 +177,8 @@ constexpr const char* PlayerSubtitleOutlineSize =
 constexpr const char* PlayerSubtitleShadowOffset =
     "player/subtitle_shadow_offset";
 constexpr const char* PlayerSubtitleScale = "player/subtitle_scale";
+constexpr const char* PlayerSubtitleAssOverride =
+    "player/subtitle_ass_override";
 constexpr const char* PlayerLastSubtitleDir = "player/last_subtitle_dir";
 
 constexpr const char* PlayerExternalSubtitle = "player/external_subtitle";
