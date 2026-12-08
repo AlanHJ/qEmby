@@ -212,6 +212,75 @@ PlayerSubtitleSettingsDialog::PlayerSubtitleSettingsDialog(QWidget *parent)
     fontLayout->addWidget(fontCombo, 0, Qt::AlignVCenter);
     contentLayout()->addWidget(fontTile);
 
+    auto *assStyleTile = new QFrame(this);
+    assStyleTile->setObjectName("playerSubtitleInlineComboTile");
+    assStyleTile->setToolTip(
+        tr("Control how ASS/SSA subtitle typesetting is rendered. "
+           "\"Follow Original Style\" keeps effects and positions from the "
+           "subtitle file."));
+    assStyleTile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    auto *assStyleLayout = new QHBoxLayout(assStyleTile);
+    assStyleLayout->setContentsMargins(14, 10, 14, 10);
+    assStyleLayout->setSpacing(10);
+
+    assStyleLayout->addWidget(
+        createAdaptiveIconLabel(assStyleTile, ":/svg/dark/subtitle-lang.svg"),
+        0, Qt::AlignVCenter);
+
+    auto *assStyleTitleLabel =
+        new QLabel(tr("ASS Subtitle Styling"), assStyleTile);
+    assStyleTitleLabel->setObjectName("playerSubtitleTileTitle");
+    assStyleTitleLabel->setWordWrap(false);
+    assStyleTitleLabel->setSizePolicy(QSizePolicy::Preferred,
+                                      QSizePolicy::Fixed);
+    assStyleLayout->addWidget(assStyleTitleLabel, 0, Qt::AlignVCenter);
+
+    assStyleLayout->addStretch();
+
+    auto *assStyleCombo = new ModernComboBox(assStyleTile);
+    assStyleCombo->addItem(tr("Force Unified Style"), "force");
+    assStyleCombo->addItem(tr("Scale Only"), "scale");
+    assStyleCombo->addItem(tr("Follow Original Style"), "no");
+    assStyleCombo->setToolTip(
+        tr("Control how ASS/SSA subtitle typesetting is rendered. "
+           "\"Follow Original Style\" keeps effects and positions from the "
+           "subtitle file."));
+
+    auto *store = ConfigStore::instance();
+    const QString assOverrideKey =
+        QLatin1String(ConfigKeys::PlayerSubtitleAssOverride);
+    const QString currentAssOverride =
+        store->get<QString>(assOverrideKey, QStringLiteral("force"));
+    int assOverrideIndex = assStyleCombo->findData(currentAssOverride);
+    if (assOverrideIndex < 0) {
+        assOverrideIndex = assStyleCombo->findData(QStringLiteral("force"));
+    }
+    if (assOverrideIndex >= 0) {
+        assStyleCombo->setCurrentIndex(assOverrideIndex);
+    }
+    QObject::connect(
+        assStyleCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+        assStyleCombo, [store, assOverrideKey, assStyleCombo](int index) {
+            store->set(assOverrideKey, assStyleCombo->itemData(index));
+        });
+    QObject::connect(
+        store, &ConfigStore::valueChanged, assStyleCombo,
+        [assStyleCombo, assOverrideKey](const QString &key,
+                                        const QVariant &newValue) {
+            if (key != assOverrideKey || !assStyleCombo) {
+                return;
+            }
+            QSignalBlocker blocker(assStyleCombo);
+            const int index = assStyleCombo->findData(newValue);
+            if (index >= 0) {
+                assStyleCombo->setCurrentIndex(index);
+            }
+        });
+
+    assStyleLayout->addWidget(assStyleCombo, 0, Qt::AlignVCenter);
+    contentLayout()->addWidget(assStyleTile);
+
     auto *sliderGrid = new QGridLayout();
     sliderGrid->setContentsMargins(0, 0, 0, 0);
     sliderGrid->setHorizontalSpacing(10);
