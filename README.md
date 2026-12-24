@@ -67,7 +67,8 @@
 ## ✨ 功能特性
 
 - 🎬 浏览和管理你的 Emby / Jellyfin 媒体库
-- ▶️ 内置 **libmpv** 驱动的视频播放器
+- ▶️ 内置 **libmpv** 驱动的视频播放器（支持 Direct3D 11 / OpenGL 渲染后端与硬件解码优先级配置）
+- 🔌 插件系统，内置 **AI 字幕（Whisper）** 识别/翻译插件与 **Anime4K** 画质增强插件
 - 💬 弹幕播放，支持弹弹Play与 LogVar / danmu_api、搜索、匹配、缓存和原生覆盖层渲染
 - 🧩 支持元数据编辑、媒体识别、图片更新和播放列表管理
 - 📥 下载管理器
@@ -175,10 +176,14 @@ cmake --build build --config Release
 ```
 qEmby/
 ├── CMakeLists.txt              # 根 CMake 配置
+├── cmake/                      # CMake 平台依赖、插件构建与打包模块
 ├── libs/
 │   ├── libmpv/                 # libmpv SDK（未纳入版本控制，见构建指南）
 │   └── qwindowkit/             # QWindowKit（git 子模块）
 └── src/
+    ├── plugins/                # 插件接口定义（API 头文件）
+    ├── anime4kplugin/          # Anime4K 画质增强插件及着色器
+    ├── whisperplugin/          # AI 字幕生成与翻译（Whisper）插件
     ├── qEmbyCore/              # 核心库（API、模型、服务）
     │   ├── api/                # Emby/Jellyfin API 客户端
     │   ├── config/             # 配置管理
@@ -209,6 +214,8 @@ qEmby/
 - [QWindowKit](https://github.com/stdware/qwindowkit) — 自定义窗口框架 (Apache-2.0)
 - [QCoro](https://github.com/danvratil/qcoro) — Qt C++20 协程库 (MIT)
 - [spdlog](https://github.com/gabime/spdlog) — 高性能日志库 (MIT)
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — 本地语音识别推理引擎 (MIT)
+- [Anime4K](https://github.com/bloc97/Anime4K) — 实时动漫视频超分着色器 (MIT)
 
 ---
 
@@ -256,7 +263,8 @@ Older releases are available on the [Releases](https://github.com/AlanHJ/qEmby/r
 ## ✨ Features
 
 - 🎬 Browse and manage your Emby / Jellyfin media library
-- ▶️ Built-in video player powered by **libmpv**
+- ▶️ Built-in video player powered by **libmpv** (with Direct3D 11 / OpenGL rendering backends and hardware decoding priority)
+- 🔌 Plugin system with bundled **AI Subtitles (Whisper)** recognition/translation and **Anime4K** upscaling plugins
 - 💬 Danmaku playback with DandanPlay and LogVar / danmu_api, search, matching, cache and native overlay rendering
 - 🧩 Metadata editing, media identification, image updates and playlist tools
 - 📥 Download manager
@@ -364,10 +372,14 @@ cmake --build build --config Release
 ```
 qEmby/
 ├── CMakeLists.txt              # Root CMake configuration
+├── cmake/                      # CMake platform deps, plugin build and packaging modules
 ├── libs/
 │   ├── libmpv/                 # libmpv SDK (not tracked, see Build section)
 │   └── qwindowkit/             # QWindowKit (git submodule)
 └── src/
+    ├── plugins/                # Plugin interface headers
+    ├── anime4kplugin/          # Anime4K upscaling plugin and shaders
+    ├── whisperplugin/          # AI subtitle generation & translation (Whisper) plugin
     ├── qEmbyCore/              # Core library (API, models, services)
     │   ├── api/                # Emby/Jellyfin API client
     │   ├── config/             # Configuration management
@@ -398,3 +410,5 @@ This project is licensed under the [MIT License](LICENSE).
 - [QWindowKit](https://github.com/stdware/qwindowkit) — Custom window frame (Apache-2.0)
 - [QCoro](https://github.com/danvratil/qcoro) — C++20 Coroutines for Qt (MIT)
 - [spdlog](https://github.com/gabime/spdlog) — Fast logging library (MIT)
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — Local speech recognition inference engine (MIT)
+- [Anime4K](https://github.com/bloc97/Anime4K) — Real-time anime upscaling shaders (MIT)
