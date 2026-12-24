@@ -63,6 +63,7 @@
 - 新增默认视频清晰度、字幕隐藏以及 ASS 字幕样式覆盖模式设置，改进弹幕识别、原生弹幕渲染与 HTTP 流中转缓存。
 - 新增主窗口与内嵌/独立播放窗口的尺寸与位置记忆设置，支持缩放播放窗口时保持视频宽高比。
 - 改进媒体库与搜索体验，新增媒体网格内查找栏、搜索排序与观影偏好记忆，优化下拉组件、卡片悬停效果及主题样式。
+- 特别感谢 [@RainThings](https://github.com/RainThings) 在 [#28](https://github.com/AlanHJ/qEmby/pull/28) 中贡献的 Windows D3D11 原生零拷贝硬解渲染、视频/UI 渲染解耦、解码器优先级、渲染 GPU 选择、Anime4K 着色器系统及 MPV 实时信息面板。
 
 ## ✨ 功能特性
 
@@ -216,6 +217,7 @@ qEmby/
 - [spdlog](https://github.com/gabime/spdlog) — 高性能日志库 (MIT)
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — 本地语音识别推理引擎 (MIT)
 - [Anime4K](https://github.com/bloc97/Anime4K) — 实时动漫视频超分着色器 (MIT)
+- 感谢 [@RainThings](https://github.com/RainThings) 在 [#28](https://github.com/AlanHJ/qEmby/pull/28) 中贡献 Windows D3D11 零拷贝渲染与 Anime4K 系统等相关功能
 
 ---
 
@@ -259,6 +261,7 @@ Older releases are available on the [Releases](https://github.com/AlanHJ/qEmby/r
 - Added default video quality, subtitle hiding, and ASS subtitle override mode settings, along with improved danmaku identification, native danmaku rendering, and HTTP stream relay caching.
 - Added window size and position preferences for both main and embedded/independent player windows, with optional video aspect-ratio locking while resizing.
 - Improved library and search workflows with an in-grid find bar, search sorting, and watch preferences, plus refined combo boxes, card hover effects, and theme styling.
+- Special thanks to [@RainThings](https://github.com/RainThings) for contributing Windows D3D11 zero-copy hardware decoding, decoupled video/UI rendering, decoder priority, rendering GPU selection, the Anime4K shader system, and the live MPV info panel in [#28](https://github.com/AlanHJ/qEmby/pull/28).
 
 ## ✨ Features
 
@@ -412,3 +415,4 @@ This project is licensed under the [MIT License](LICENSE).
 - [spdlog](https://github.com/gabime/spdlog) — Fast logging library (MIT)
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — Local speech recognition inference engine (MIT)
 - [Anime4K](https://github.com/bloc97/Anime4K) — Real-time anime upscaling shaders (MIT)
+- Thanks to [@RainThings](https://github.com/RainThings) for contributing Windows D3D11 zero-copy rendering, the Anime4K system, and related player improvements in [#28](https://github.com/AlanHJ/qEmby/pull/28)
