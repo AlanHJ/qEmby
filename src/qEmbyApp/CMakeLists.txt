@@ -10,6 +10,13 @@ set(APP_QRC_FILES resources/resources.qrc)
 
 file(GLOB_RECURSE APP_HEADERS CONFIGURE_DEPENDS "*.h")
 file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS "*.cpp")
+# These components are built into the Anime4K plugin.
+list(REMOVE_ITEM APP_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/components/discreteslider.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/components/shaderlistwidget.h")
+list(REMOVE_ITEM APP_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/components/discreteslider.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/components/shaderlistwidget.cpp")
  
 # ==========================================
 # 平台原生资源配置 (如 Windows .exe 图标)
@@ -33,6 +40,26 @@ qt_add_executable(qEmbyApp
 # Linux / macOS 优先使用系统安装的 libmpv
 # ==========================================
 qemby_link_libmpv(qEmbyApp)
+
+if(WIN32)
+    target_link_libraries(qEmbyApp PRIVATE advapi32)
+    if(Qt6_VERSION VERSION_LESS 6.7)
+        set(_qemby_d3d11_default OFF)
+    else()
+        set(_qemby_d3d11_default ON)
+    endif()
+    option(QEMBY_ENABLE_D3D11_RENDERER "Build the selectable Windows Direct3D 11 renderer" ${_qemby_d3d11_default})
+    if(QEMBY_ENABLE_D3D11_RENDERER)
+        if(Qt6_VERSION VERSION_LESS 6.7)
+            message(FATAL_ERROR "QEMBY_ENABLE_D3D11_RENDERER requires Qt 6.7 or later")
+        endif()
+        if(NOT TARGET Qt6::GuiPrivate)
+            find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+        endif()
+        target_link_libraries(qEmbyApp PRIVATE Qt6::GuiPrivate)
+        target_compile_definitions(qEmbyApp PRIVATE QEMBY_MPV_D3D11_RENDER=1)
+    endif()
+endif()
 
 # ==========================================
 # 集成 MDK 播放器核心
@@ -64,7 +91,7 @@ qemby_link_libmpv(qEmbyApp)
 
 target_compile_definitions(qEmbyApp PRIVATE
     APP_NAME="${PROJECT_NAME}"
-    APP_VERSION="${PROJECT_VERSION}"
+    APP_VERSION="${PROJECT_VERSION}${QEMBY_VERSION_SUFFIX}"
 )
 
 target_link_libraries(qEmbyApp PRIVATE
@@ -84,7 +111,9 @@ target_link_libraries(qEmbyApp PRIVATE
 target_link_libraries(qEmbyApp PRIVATE Qt${QT_VERSION_MAJOR}::Core)
 
 if(APPLE)
+    target_sources(qEmbyApp PRIVATE utils/videoresize_mac.mm)
     target_link_libraries(qEmbyApp PRIVATE
+        "-framework AppKit"
         "-framework CoreFoundation"
         "-framework IOKit"
     )
@@ -106,8 +135,17 @@ endif()
 
 if(QT_VERSION_MAJOR EQUAL 6)
     # 自动编译 TS 为 QM，并将生成的 QM 虚拟嵌入到 :/i18n/ 资源路径下
+    file(GLOB _qemby_translation_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../whisperplugin/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../whisperplugin/*.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../anime4kplugin/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../anime4kplugin/*.h")
+    if(Qt6_VERSION VERSION_LESS 6.7)
+        list(APPEND _qemby_translation_sources ${APP_HEADERS} ${APP_SOURCES} ${APP_QRC_FILES})
+    endif()
     qt_add_translations(qEmbyApp
         TS_FILES ${TS_FILES}
+        SOURCES ${_qemby_translation_sources}
         RESOURCE_PREFIX "/i18n"
         LUPDATE_OPTIONS -no-obsolete
     )
@@ -126,7 +164,7 @@ endif()
 set_target_properties(qEmbyApp PROPERTIES
     ${BUNDLE_ID_OPTION}
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
     MACOSX_BUNDLE TRUE
     WIN32_EXECUTABLE TRUE
     # MACOSX_BUNDLE_ICON_FILE app.icns # 如果未来需要适配 macOS 图标，取消此注释
@@ -148,6 +186,17 @@ install(TARGETS qEmbyApp
     RUNTIME DESTINATION ${_qemby_app_runtime_install_dir}
 )
 
+get_property(_qemby_plugin_targets GLOBAL PROPERTY QEMBY_PLUGIN_TARGETS)
+if(_qemby_plugin_targets)
+    add_dependencies(qEmbyApp ${_qemby_plugin_targets})
+    if(NOT APPLE)
+        install(TARGETS ${_qemby_plugin_targets}
+            RUNTIME DESTINATION "${_qemby_app_runtime_install_dir}/plugins/qemby"
+            LIBRARY DESTINATION "${_qemby_app_runtime_install_dir}/plugins/qemby"
+        )
+    endif()
+endif()
+
 # 6. 最终确定 (必须在 install() 之后)
 if(QT_VERSION_MAJOR EQUAL 6)
     # 注意：目标从 qEmby 改为 qEmbyApp
@@ -157,9 +206,6 @@ endif()
 # CI-only executable, never installed or included in release packages.
 option(QEMBY_BUILD_PLAYBACK_PROBE "Build the offline playback regression driver" OFF)
 if(QEMBY_BUILD_PLAYBACK_PROBE AND UNIX AND NOT APPLE)
-    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/scripts/release/playback-probe.cpp")
-        message(FATAL_ERROR "QEMBY_BUILD_PLAYBACK_PROBE requires the local release test tools")
-    endif()
     set(_probe_sources ${APP_SOURCES})
     list(FILTER _probe_sources EXCLUDE REGEX "/main\\.cpp$")
     qt_add_executable(qEmbyPlaybackProbe EXCLUDE_FROM_ALL
@@ -185,7 +231,7 @@ if(WIN32)
     if(DEFINED ENV{QTDIR} AND NOT "$ENV{QTDIR}" STREQUAL "")
         list(APPEND _windeployqt_hints "$ENV{QTDIR}/bin")
     endif()
-    list(APPEND _windeployqt_hints "E:/Qt6/6.9.2/msvc2022_64/bin")
+    list(APPEND _windeployqt_hints "E:/Qt/6.9.3/msvc2022_64/bin")
     list(REMOVE_DUPLICATES _windeployqt_hints)
 
     find_program(WINDEPLOYQT_EXECUTABLE windeployqt PATHS ${_windeployqt_hints})

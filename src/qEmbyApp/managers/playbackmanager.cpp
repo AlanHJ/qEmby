@@ -10,12 +10,16 @@
 #include <models/media/playbackinfo.h>
 #include <models/media/playerlaunchcontext.h>
 #include "../components/playerwindow.h"
+#include "../utils/windowplacement.h"
 #include "../components/mpvhttpstreamrelay.h"
 #include <api/proxymanager.h>
 #include "../components/moderntoast.h"
 #include "../utils/logredactionutils.h"
 #include "../utils/playerpreferenceutils.h"
+#include "../utils/mediasourcepreferenceutils.h"
+#include <models/media/mediaitem.h>
 #include <QProcess>
+#include <QMetaMethod>
 #include <QFile>
 #include <QFileInfo>
 #include <QUrl>
@@ -51,10 +55,13 @@ PlaybackManager::PlaybackManager(QObject *parent)
 void PlaybackManager::init(QEmbyCore* core)
 {
     if (m_core == core) return;
+    clearCardSource();
     m_core = core;
     MusicPlaybackManager::instance()->init(core);
     LibraryArtworkManager::instance()->init(core);
     if (core) connect(core->serverManager(), &ServerManager::activeServerChanged, this, [this]() {
+        clearCardSource();
+        finishEmbeddedCard(m_preparingCard);
         ++m_playIntent;
         m_videoPending = false;
         stopExternalPlayer();
@@ -67,7 +74,9 @@ void PlaybackManager::shutdown(QEmbyCore* core)
 {
     if (m_core != core)
         return;
+    clearCardSource();
     ++m_playIntent;
+    m_preparingCard = 0;
     m_videoPending = false;
     stopExternalPlayer();
     
@@ -79,8 +88,111 @@ void PlaybackManager::shutdown(QEmbyCore* core)
     qInfo() << "[PlaybackManager] Players released before Core teardown";
 }
 
+void PlaybackManager::clearCardSource()
+{
+    ++m_cardGeneration;
+    m_prefetching = false;
+    m_cachedCardId.clear();
+    m_cachedSource = {};
+    m_cardAge.invalidate();
+}
+
+void PlaybackManager::prefetchCard(const MediaItem& item)
+{
+    if (!m_core || !m_core->mediaService() || m_preparingCard || m_prefetching || item.id.isEmpty() ||
+        (item.type != "Movie" && item.type != "Episode") || item.mediaSources.size() > 1 ||
+        MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources) ||
+        (item.id == m_cachedCardId && !m_cardAge.hasExpired(CardCacheLifetimeMs)))
+        return;
+    m_prefetching = true;
+    QCoro::connect(fetchCardSource(item.id, m_cardGeneration), this, []() {});
+}
+
+QCoro::Task<void> PlaybackManager::fetchCardSource(QString id, quint64 generation)
+{
+    QPointer<PlaybackManager> guard(this);
+    QElapsedTimer timer;
+    timer.start();
+    try {
+        
+        const QStringList ids{id};
+        const auto items = co_await m_core->mediaService()->getItemsByIds(
+            ids, QStringLiteral("MediaSources,MediaStreams"));
+        if (!guard || generation != guard->m_cardGeneration) co_return;
+        if (items.size() == 1 && items.first().id == id &&
+            (items.first().type == "Movie" || items.first().type == "Episode") &&
+            MediaSourcePreferenceUtils::hasReadySingleSource(items.first().mediaSources)) {
+            const auto source = items.first().mediaSources.first();
+            if (source.playbackKind == PlaybackKind::VideoOnDemand && source.transcodingUrl.isEmpty() &&
+                !source.requiresOpening && !source.requiresClosing && !source.isInfiniteStream &&
+                source.playSessionId.isEmpty() && source.liveStreamId.isEmpty() && source.openToken.isEmpty()) {
+                guard->m_cachedCardId = id;
+                guard->m_cachedSource = source;
+                guard->m_cardAge.start();
+            }
+        }
+    } catch (...) {
+        if (!guard || generation != guard->m_cardGeneration) co_return;
+        qDebug() << "[QuickPlay] hover metadata unavailable";
+    }
+    guard->m_prefetching = false;
+    qDebug() << "[QuickPlay] hover ms=" << timer.elapsed() << "cached=" << (guard->m_cachedCardId == id);
+}
+
+bool PlaybackManager::applyCachedSource(MediaItem& item) const
+{
+    if (item.id.isEmpty() || item.id != m_cachedCardId || m_cardAge.hasExpired(CardCacheLifetimeMs) ||
+        item.mediaSources.size() > 1 || MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources))
+        return false;
+    if (item.mediaSources.isEmpty() || item.mediaSources.first().id.isEmpty())
+        item.mediaSources = {m_cachedSource};
+    else if (item.mediaSources.first().id == m_cachedSource.id)
+        item.mediaSources.first().mediaStreams = m_cachedSource.mediaStreams;
+    else
+        return false;
+    return true;
+}
+
+bool PlaybackManager::prefersExternalQuickPlay() const
+{
+    auto *config = ConfigStore::instance();
+    return config->get<bool>(ConfigKeys::ExtPlayerEnable, false) &&
+           config->get<bool>(ConfigKeys::ExtPlayerQuickPlay, false);
+}
+
+bool PlaybackManager::prepareEmbeddedCard(quint64 intent, const MediaItem& item, QElapsedTimer elapsed)
+{
+    auto *config = ConfigStore::instance();
+    if (!isCurrentVideoIntent(intent) || config->get<bool>(ConfigKeys::PlayerIndependentWindow, false) ||
+        prefersExternalQuickPlay() ||
+        !isSignalConnected(QMetaMethod::fromSignal(&PlaybackManager::prepareEmbeddedPlayer)))
+        return false;
+    closeIndependentWindow();
+    m_preparingCard = intent;
+    Q_EMIT prepareEmbeddedPlayer(intent, item.id, item.name, elapsed);
+    return true;
+}
+
+void PlaybackManager::abandonEmbeddedCard(quint64 intent)
+{
+    if (!intent || intent != m_preparingCard || !isCurrentVideoIntent(intent)) return;
+    m_preparingCard = 0;
+    cancelVideoIntent(intent);
+    ++m_playIntent;
+    qDebug() << "[QuickPlay] abandoned intent=" << intent;
+}
+
+void PlaybackManager::finishEmbeddedCard(quint64 intent, const QString& id, const QString& title,
+                                         const QString& url, long long ticks, const QVariant& data)
+{
+    if (!intent || intent != m_preparingCard) return;
+    m_preparingCard = 0;
+    Q_EMIT embeddedCardResolved(intent, id, title, url, ticks, data);
+}
+
 quint64 PlaybackManager::beginVideoIntent()
 {
+    finishEmbeddedCard(m_preparingCard);
     m_videoPending = true;
     MusicPlaybackManager::instance()->setVideoActive(true);
     return ++m_playIntent;
@@ -137,9 +249,7 @@ void PlaybackManager::startPlayback(const QString& mediaId, const QString& title
     
     
     
-    bool extEnabled = ConfigStore::instance()->get<bool>(ConfigKeys::ExtPlayerEnable, false);
-    bool quickPlayExt = ConfigStore::instance()->get<bool>(ConfigKeys::ExtPlayerQuickPlay, false);
-    if (extEnabled && quickPlayExt) {
+    if (prefersExternalQuickPlay()) {
         QString playerPath = ConfigStore::instance()->get<QString>(ConfigKeys::ExtPlayerPath);
         if (!playerPath.isEmpty() && QFile::exists(playerPath)) {
             qDebug() << "[PlaybackManager] → Mode: External player (quick play)";
@@ -850,8 +960,9 @@ void PlaybackManager::launchIndependentWindow(const QString& mediaId, const QStr
     
     auto* playerWindow = new PlayerWindow(m_core);
     playerWindow->setAttribute(Qt::WA_DeleteOnClose, true);
-    playerWindow->setMinimumSize(960, 540);
-    playerWindow->resize(1280, 720);
+    const auto placement = WindowUtils::initialPlacement(playerWindow, WindowUtils::WindowRole::Independent);
+    WindowUtils::applyMinimumSize(playerWindow, WindowUtils::WindowRole::Independent, placement.geometry);
+    playerWindow->setGeometry(placement.geometry);
 
     
     connect(playerWindow, &QObject::destroyed, this, [this]() {
@@ -862,6 +973,8 @@ void PlaybackManager::launchIndependentWindow(const QString& mediaId, const QStr
 
     m_independentWindow = playerWindow;
 
-    playerWindow->show();
+    if (placement.fullscreen) playerWindow->showFullScreen();
+    else if (placement.maximized) playerWindow->showMaximized();
+    else playerWindow->show();
     playerWindow->playMedia(mediaId, title, streamUrl, startPositionTicks, extraData);
 }

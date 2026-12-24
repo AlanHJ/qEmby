@@ -40,6 +40,8 @@ OverviewDialog::OverviewDialog(QWidget *parent) : ModernDialogBase(parent) {
     m_titleLabel = new QLabel(this);
     m_titleLabel->setObjectName("overview-title"); 
     m_titleLabel->setWordWrap(true);
+    m_titleLabel->setTextFormat(Qt::PlainText);
+    m_titleLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_titleLabel->setContentsMargins(0, 0, 30, 0);
 
     
@@ -58,6 +60,7 @@ OverviewDialog::OverviewDialog(QWidget *parent) : ModernDialogBase(parent) {
     m_overviewLabel->setObjectName("overview-text"); 
     m_overviewLabel->setWordWrap(true);
     m_overviewLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_overviewLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
     m_overviewLabel->setTextFormat(Qt::RichText);
 
     scrollLayout->addWidget(m_overviewLabel);

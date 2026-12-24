@@ -1,4 +1,5 @@
 #include "mediaservice.h"
+#include "../../models/media/watchpreferences.h"
 #include "../../api/apiclient.h"
 #include "../../api/networkrequesterror.h"
 #include "../../config/config_keys.h"
@@ -32,6 +33,7 @@
 #include <QUuid>
 #include <QtConcurrent/QtConcurrent>
 #include <algorithm>
+#include <exception>
 #include <qcorofuture.h>
 #include <qcoronetwork.h>
 #include <stdexcept>
@@ -98,10 +100,11 @@ namespace
     
     
     
-    constexpr int kRecommendCacheFormatVersion = 7;
+    
+    constexpr int kRecommendCacheFormatVersion = 9;
     constexpr int kDefaultRecommendFetchLimit = 1000;
 
-    QString appendMediaCardTooltipFields(QString fieldsCsv)
+    QString appendMediaCardTooltipFields(QString fieldsCsv, bool includePlayback = true)
     {
         QStringList fields =
             fieldsCsv.split(QLatin1Char(','), Qt::SkipEmptyParts);
@@ -145,6 +148,8 @@ namespace
 
         for (const QString &field : tooltipFields)
         {
+            if (!includePlayback && (field == "MediaSources" || field == "MediaStreams"))
+                continue;
             if (!fields.contains(field, Qt::CaseInsensitive))
             {
                 fields.append(field);
@@ -485,6 +490,8 @@ MediaService::MediaService(ServerManager *serverManager, QObject *parent)
                              << "| cachedViewCount="
                              << m_userViewsCache.views.size();
                     clearUserViewsCache();
+                    ++m_recommendGeneration;
+                    m_recommendPreferences.clear();
                     const auto streams = m_liveStreams.keys();
                     for (const auto& id : streams) {
                         auto close = [](QPointer<MediaService> service, QString stream) -> QCoro::Task<void> {
@@ -581,7 +588,8 @@ QCoro::Task<QList<MediaItem>> MediaService::getLibraryItems(QString parentId, QS
 QCoro::Task<MediaQueryPage> MediaService::getLibraryItemsPage(QString parentId, QString sortBy,
                                                               QString sortOrder, QString filters,
                                                               QString includeItemTypes, int startIndex, int limit,
-                                                              bool recursive, bool includeChildCount, QObject* requestContext)
+                                                              bool recursive, bool includeChildCount,
+                                                              QObject* requestContext, bool includePeople)
 {
     ensureValidProfile();
     ServerProfile profile = m_serverManager->activeProfile();
@@ -599,6 +607,8 @@ QCoro::Task<MediaQueryPage> MediaService::getLibraryItemsPage(QString parentId, 
     {
         fields.append(QStringLiteral("ChildCount"));
     }
+    if (includePeople)
+        fields.append(QStringLiteral("People"));
 
     const QString fieldQuery =
         appendMediaCardTooltipFields(fields.join(QLatin1Char(',')));
@@ -648,6 +658,7 @@ QCoro::Task<MediaQueryPage> MediaService::getLibraryItemsPage(QString parentId, 
              << "| parentId=" << parentId
              << "| startIndex=" << startIndex
              << "| limit=" << limit
+             << "| includePeople=" << includePeople
              << "| recursive=" << recursive
              << "| includeTypes=" << includeItemTypes
              << "| filters=" << filters
@@ -656,34 +667,159 @@ QCoro::Task<MediaQueryPage> MediaService::getLibraryItemsPage(QString parentId, 
     co_return page;
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::searchMedia(const QString &searchTerm, const QString &includeItemTypes,
-                                                        const QString &sortBy, const QString &sortOrder, int limit)
+QCoro::Task<QList<MediaItem>> MediaService::searchMedia(QString searchTerm, QString includeItemTypes,
+                                                        QString sortBy, QString sortOrder, int limit,
+                                                        QStringList libraryIds)
 {
     ensureValidProfile();
+    QPointer<MediaService> guard(this);
     ServerProfile profile = m_serverManager->activeProfile();
+    const auto client = m_serverManager->activeClientHandle();
 
-    const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
-    QString path = QString("/Users/%1/"
-                           "Items?SearchTerm=%2&Recursive=true&Fields="
-                           "%3")
-                       .arg(profile.userId, QUrl::toPercentEncoding(searchTerm),
-                            fieldQuery);
+    const QString basePath = QStringLiteral("/Users/%1/Items?SearchTerm=%2&Recursive=true&Fields=")
+        .arg(profile.userId, QString::fromLatin1(QUrl::toPercentEncoding(searchTerm)));
 
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
+    QString options;
     if (!includeItemTypes.isEmpty())
-        path += QString("&IncludeItemTypes=%1").arg(includeItemTypes);
+        options += QString("&IncludeItemTypes=%1").arg(includeItemTypes);
 
     if (!sortBy.isEmpty() && sortBy.toLower() != "relevance")
     {
-        path += QString("&SortBy=%1").arg(sortBy);
+        options += QString("&SortBy=%1").arg(sortBy);
         if (!sortOrder.isEmpty())
-            path += QString("&SortOrder=%1").arg(sortOrder);
+            options += QString("&SortOrder=%1").arg(sortOrder);
     }
 
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+    const QString path = basePath + appendMediaCardTooltipFields(
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload,DateCreated,SortName")) +
+        QStringLiteral("&EnableUserData=true&EnableTotalRecordCount=true") + options;
+
+    libraryIds.removeAll(QString());
+    libraryIds.removeDuplicates();
+    if (libraryIds.isEmpty())
+        libraryIds.append(QString());
+
+    QList<MediaItem> items;
+    QSet<QString> seenIds;
+    for (qsizetype scopeIndex = 0; scopeIndex < libraryIds.size(); ++scopeIndex) {
+        const QString libraryId = libraryIds.at(scopeIndex);
+        QString scopedPath = path;
+        if (!libraryId.isEmpty())
+            scopedPath += QStringLiteral("&ParentId=%1").arg(QString::fromLatin1(QUrl::toPercentEncoding(libraryId)));
+
+        QSet<QString> scopeItemIds;
+        int startIndex = 0;
+        while (true) {
+            const int remaining = limit > 0 ? limit - static_cast<int>(items.size()) : 200;
+            const int pageLimit = qMin(200, remaining);
+            QJsonObject response;
+            std::exception_ptr globalFailure;
+            try {
+                response = co_await client->get(
+                    scopedPath + QString("&StartIndex=%1&Limit=%2").arg(startIndex).arg(pageLimit));
+            } catch (const NetworkRequestError& error) {
+                const int status = error.httpStatus();
+                if (!libraryId.isEmpty() || status < 500 || status >= 600)
+                    throw;
+                qWarning() << "[MediaService] Paged global search failed"
+                           << "| httpStatus=" << status << "| startIndex=" << startIndex;
+                globalFailure = std::current_exception();
+            }
+            if (!guard) co_return QList<MediaItem>();
+            const auto currentProfile = m_serverManager->activeProfile();
+            if (currentProfile.id != profile.id || currentProfile.userId != profile.userId)
+                co_return QList<MediaItem>();
+
+            bool usedLegacyRequest = false;
+            if (globalFailure) {
+                
+                
+                QString legacyPath = basePath + appendMediaCardTooltipFields(
+                    QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
+                if (limit > 0)
+                    legacyPath += QStringLiteral("&Limit=%1").arg(limit);
+                legacyPath += options;
+                try {
+                    response = co_await client->get(legacyPath);
+                    usedLegacyRequest = true;
+                    globalFailure = nullptr;
+                } catch (const NetworkRequestError& error) {
+                    const int status = error.httpStatus();
+                    if (status < 500 || status >= 600)
+                        throw;
+                    qWarning() << "[MediaService] Legacy global search failed"
+                               << "| httpStatus=" << status;
+                    globalFailure = std::current_exception();
+                }
+                if (!guard) co_return QList<MediaItem>();
+                const auto activeProfile = m_serverManager->activeProfile();
+                if (activeProfile.id != profile.id || activeProfile.userId != profile.userId)
+                    co_return QList<MediaItem>();
+            }
+
+            if (globalFailure) {
+                const QList<MediaItem> views = co_await getUserViews();
+                if (!guard) co_return QList<MediaItem>();
+                const auto fallbackProfile = m_serverManager->activeProfile();
+                if (fallbackProfile.id != profile.id || fallbackProfile.userId != profile.userId)
+                    co_return QList<MediaItem>();
+
+                for (const auto& view : views) {
+                    const QString id = view.id.trimmed();
+                    if (!id.isEmpty() && !libraryIds.contains(id))
+                        libraryIds.append(id);
+                }
+                const qsizetype fallbackCount = libraryIds.size() - scopeIndex - 1;
+                qDebug() << "[MediaService] Global search fallback"
+                         << "| libraryCount=" << fallbackCount
+                         << "| retainedResults=" << items.size();
+                if (fallbackCount == 0)
+                    std::rethrow_exception(globalFailure);
+                break;
+            }
+
+            const QJsonArray batch = response.value("Items").toArray();
+            const int total = response.value("TotalRecordCount").toInt(-1);
+            qDebug() << "[MediaService] Search page | libraryId:" << libraryId
+                     << "| startIndex:" << startIndex
+                     << "| returned:" << batch.size() << "| total:" << total
+                     << "| legacy=" << usedLegacyRequest;
+            if (batch.isEmpty()) {
+                if (!usedLegacyRequest && total > startIndex)
+                    throw std::runtime_error("Search ended before all results were received");
+                break;
+            }
+            bool pageAdvanced = false;
+            for (const auto& value : batch) {
+                MediaItem item = MediaItem::fromJson(value.toObject());
+                if (!item.id.isEmpty()) {
+                    if (scopeItemIds.contains(item.id))
+                        continue;
+                    scopeItemIds.insert(item.id);
+                    pageAdvanced = true;
+                    if (seenIds.contains(item.id))
+                        continue;
+                    seenIds.insert(item.id);
+                }
+                pageAdvanced = true;
+                if (!libraryId.isEmpty() && item.type != QLatin1String("Person"))
+                    item.owningLibraryId = libraryId;
+                items.append(std::move(item));
+                if (limit > 0 && items.size() >= limit)
+                    co_return items;
+            }
+            if (usedLegacyRequest)
+                break;
+            if (!pageAdvanced)
+                throw std::runtime_error("Search pagination returned no new items");
+
+            startIndex += static_cast<int>(batch.size());
+            
+            if (total > 0 && startIndex >= total)
+                break;
+        }
+    }
+    co_return items;
 }
 
 
@@ -1617,10 +1753,14 @@ QCoro::Task<MediaQueryPage> MediaService::fetchItemPage(
         path += QStringLiteral("&Limit=%1").arg(limit);
     }
 
+    QElapsedTimer timer;
+    timer.start();
     QJsonObject response = co_await m_serverManager->activeClient()->get(path, requestContext);
+    const qint64 responseMs = timer.elapsed();
     const MediaQueryPage page = parseMediaQueryPage(response, startIndex, limit);
 
     qDebug() << "[MediaService] paged fetch page"
+             << "| responseMs=" << responseMs << "| parseMs=" << timer.elapsed() - responseMs
              << "| context=" << context
              << "| startIndex=" << startIndex
              << "| limit=" << limit
@@ -1786,11 +1926,12 @@ QCoro::Task<QList<MediaItem>> MediaService::fetchPagedItemList(
     co_return items;
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getResumeItems(int limit, const QString &sortBy, const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getResumeItems(int limit, QString sortBy, QString sortOrder,
+                                                           bool includePlayback)
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), includePlayback);
     QString path = QString("/Users/%1/Items/"
                            "Resume?Recursive=true&Fields=%2&MediaTypes=Video"
                            "&EnableImageTypes=Primary,Backdrop,Thumb"
@@ -1932,11 +2073,11 @@ QCoro::Task<MediaItem> MediaService::getFeaturedItemMetadata(MediaItem item)
     co_return detail;
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getLatestItems(int limit, const QString &sortBy, const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getLatestItems(int limit, QString sortBy, QString sortOrder)
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), false);
     QString path = QString("/Users/%1/"
                            "Items?Recursive=true&Fields=%2&IncludeItemTypes=Movie,Series")
                        .arg(m_serverManager->activeProfile().userId, fieldQuery);
@@ -1950,11 +2091,11 @@ QCoro::Task<QList<MediaItem>> MediaService::getLatestItems(int limit, const QStr
 }
 
 QCoro::Task<MediaQueryPage> MediaService::getResumeItemsPage(
-    const QString &sortBy, const QString &sortOrder, int startIndex, int limit)
+    QString sortBy, QString sortOrder, int startIndex, int limit)
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), false);
     QString path = QString("/Users/%1/Items/"
                            "Resume?Recursive=true&Fields=%2&MediaTypes=Video"
                            "&EnableImageTypes=Primary,Backdrop,Thumb"
@@ -1970,11 +2111,11 @@ QCoro::Task<MediaQueryPage> MediaService::getResumeItemsPage(
 }
 
 QCoro::Task<MediaQueryPage> MediaService::getLatestItemsPage(
-    const QString &sortBy, const QString &sortOrder, int startIndex, int limit)
+    QString sortBy, QString sortOrder, int startIndex, int limit)
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), false);
     QString path = QString("/Users/%1/"
                            "Items?Recursive=true&Fields=%2&IncludeItemTypes=Movie,Series")
                        .arg(m_serverManager->activeProfile().userId, fieldQuery);
@@ -1987,11 +2128,11 @@ QCoro::Task<MediaQueryPage> MediaService::getLatestItemsPage(
         path, startIndex, limit, QStringLiteral("latest"));
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getPlayedItems(int limit, const QString &sortBy, const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getPlayedItems(int limit, QString sortBy, QString sortOrder)
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), false);
     const QString userId = m_serverManager->activeProfile().userId;
     const QString requestSortBy = sortBy;
     const QString requestSortOrder = sortOrder;
@@ -2145,66 +2286,149 @@ QCoro::Task<QList<MediaItem>> MediaService::getPlayedItems(int limit, const QStr
 }
 
 QCoro::Task<MediaQueryPage> MediaService::getPlayedItemsPage(
-    const QString &sortBy, const QString &sortOrder, int startIndex, int limit)
+    QString sortBy, QString sortOrder, int startIndex, int limit)
 {
-    const int normalizedStartIndex = qMax(0, startIndex);
-    const int normalizedLimit = qMax(0, limit);
-    const int lookAheadCount = normalizedLimit > 0 ? normalizedLimit : 1;
-    const int requestedCount =
-        normalizedLimit > 0
-            ? normalizedStartIndex + normalizedLimit + lookAheadCount
-            : 0;
-    QList<MediaItem> items =
-        co_await getPlayedItems(requestedCount, sortBy, sortOrder);
+    ensureValidProfile();
+    
+    const QString types = sortBy == "DatePlayed" ? QStringLiteral("Movie,Series,Episode")
+                                                 : QStringLiteral("Movie,Series");
+    const QString fields = appendMediaCardTooltipFields(
+        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), false);
+    const QString path = QStringLiteral("/Users/%1/Items?Recursive=true&Filters=IsPlayed"
+                                        "&IncludeItemTypes=%2&Fields=%3&SortBy=%4&SortOrder=%5")
+        .arg(m_serverManager->activeProfile().userId, types, fields, sortBy, sortOrder);
+    co_return co_await fetchItemPage(path, startIndex, limit, QStringLiteral("played"));
+}
 
-    MediaQueryPage page;
-    page.startIndex = normalizedStartIndex;
-    page.limit = limit;
-    if (normalizedLimit > 0)
-    {
-        page.items = items.mid(page.startIndex, normalizedLimit);
+QCoro::Task<QList<MediaItem>> MediaService::resolveCompletedItems(QList<MediaItem> items)
+{
+    QStringList ids;
+    QHash<QString, MediaItem> series;
+    for (const auto &item : std::as_const(items)) {
+        if (item.type == "Series")
+            series.insert(item.id, item);
+        else if (item.type == "Episode" && !item.seriesId.isEmpty())
+            ids.append(item.seriesId);
     }
-    else
-    {
-        page.items = items.mid(page.startIndex);
+    ids.removeDuplicates();
+    ids.removeIf([series](const QString &id) { return series.contains(id); });
+    if (!ids.isEmpty()) {
+        try {
+            const auto resolved = co_await getItemsByIds(ids, appendMediaCardTooltipFields(
+                QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"), false));
+            for (const auto &item : resolved)
+                if (item.type == "Series" && item.userData.played)
+                    series.insert(item.id, item);
+        } catch (const std::exception &) {
+            qWarning() << "[MediaService] completed series lookup failed, keeping direct results"
+                       << "| count=" << ids.size();
+        }
+    }
+    
+    QList<MediaItem> result;
+    QSet<QString> emitted;
+    for (auto &item : items) {
+        if (item.type == "Episode") {
+            if (!series.contains(item.seriesId) || emitted.contains(item.seriesId))
+                continue;
+            const QString playedAt = item.userData.lastPlayedDate;
+            item = series.value(item.seriesId);
+            item.userData.lastPlayedDate = playedAt;
+        }
+        if (emitted.contains(item.id))
+            continue;
+        emitted.insert(item.id);
+        result.append(std::move(item));
+    }
+    co_return result;
+}
+
+QCoro::Task<MediaQueryPage> MediaService::getRecommendedMoviesPage(int startIndex, int limit)
+{
+    QPointer<MediaService> guard(this);
+    const auto generation = m_recommendGeneration;
+    
+    if (startIndex == 0) {
+        auto draw = co_await getRecommendedMovies(kDefaultRecommendFetchLimit);
+        if (!guard || generation != m_recommendGeneration)
+            co_return MediaQueryPage{};
+        MediaQueryPage page;
+        page.items = draw.mid(0, limit);
+        page.limit = limit;
+        page.hasTotalRecordCount = m_recommendCache.totalRecordCount >= 0;
+        page.totalRecordCount = m_recommendCache.totalRecordCount;
+        co_return page;
     }
 
-    const bool hasMore =
-        normalizedLimit > 0 &&
-        items.size() > normalizedStartIndex + page.items.size();
-    page.totalRecordCount =
-        hasMore ? normalizedStartIndex + page.items.size() + lookAheadCount
-                : items.size();
-
-    qDebug() << "[MediaService] getPlayedItemsPage"
-             << "| startIndex=" << startIndex
-             << "| limit=" << limit
-             << "| fetched=" << items.size()
-             << "| returned=" << page.items.size()
-             << "| total=" << page.totalRecordCount;
+    
+    const int offset = qMax(0, startIndex - int(m_recommendCache.items.size()));
+    const QString fields = appendMediaCardTooltipFields(
+        QStringLiteral("ProductionYear,RecursiveItemCount,PrimaryImageAspectRatio,CanDownload"), false);
+    const QString path = QStringLiteral("/Users/%1/Items?Recursive=true&IncludeItemTypes=Movie,Series"
+                                        "&Fields=%2&SortBy=DateCreated,SortName&SortOrder=Descending"
+                                        "&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1")
+        .arg(m_serverManager->activeProfile().userId, fields);
+    auto page = co_await fetchItemPage(path, offset, limit, QStringLiteral("recommended"));
+    if (!guard || generation != m_recommendGeneration)
+        co_return MediaQueryPage{};
+    if (!m_recommendPreferences && !page.items.isEmpty()) {
+        WatchPreferences preferences;
+        try {
+            preferences = co_await getWatchPreferences();
+        } catch (const std::exception &) {
+            qWarning() << "[MediaService] Recommendation history unavailable";
+        }
+        if (!guard || generation != m_recommendGeneration)
+            co_return MediaQueryPage{};
+        m_recommendPreferences = QSharedPointer<WatchPreferences>::create(std::move(preferences));
+    }
+    if (m_recommendPreferences)
+        m_recommendPreferences->orderCandidates(page.items);
     co_return page;
 }
 
-QCoro::Task<MediaQueryPage> MediaService::getRecommendedMoviesPage(
-    const QString &sortBy, const QString &sortOrder, int startIndex, int limit)
+QCoro::Task<WatchPreferences> MediaService::getWatchPreferences()
 {
-    ensureValidProfile();
+    QPointer<MediaService> guard(this);
+    const auto generation = m_recommendGeneration;
+    const QString path = QStringLiteral("/Users/%1/Items?Recursive=true&IncludeItemTypes=Movie,Series,Episode"
+                                        "&SortBy=DatePlayed&SortOrder=Descending&Fields=Genres,Tags"
+                                        "&EnableImages=false&EnableUserData=true&EnableTotalRecordCount=false")
+                             .arg(m_serverManager->activeProfile().userId);
+    auto history = co_await fetchItemPage(path, 0, 60, QStringLiteral("recommendation history"));
+    if (!guard || generation != guard->m_recommendGeneration) co_return WatchPreferences{};
 
-    const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,PrimaryImageAspectRatio,CanDownload"));
-    QString path = QString("/Users/%1/Items?IncludeItemTypes=Movie,Series"
-                           "&Recursive=true"
-                           "&Fields=%2"
-                           "&EnableImageTypes=Primary,Backdrop,Thumb"
-                           "&ImageTypeLimit=1")
-                       .arg(m_serverManager->activeProfile().userId, fieldQuery);
-    if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
-    if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
+    
+    history.items.removeIf([](const MediaItem &item) {
+        const auto &data = item.userData;
+        return !data.played && data.playCount == 0 && data.playbackPositionTicks == 0 &&
+               data.playedPercentage <= 0.0 && data.lastPlayedDate.isEmpty();
+    });
 
-    co_return co_await fetchItemPage(
-        path, startIndex, limit, QStringLiteral("recommended"));
+    QStringList seriesIds;
+    for (const MediaItem &item : std::as_const(history.items)) {
+        if (item.type == QStringLiteral("Episode") && !item.seriesId.isEmpty() &&
+            item.genres.isEmpty() && !seriesIds.contains(item.seriesId))
+            seriesIds.append(item.seriesId);
+    }
+    QHash<QString, MediaItem> seriesById;
+    if (!seriesIds.isEmpty()) {
+        try {
+            const auto series = co_await getItemsByIds(seriesIds, QStringLiteral("Genres,Tags"));
+            for (const MediaItem &item : series)
+                seriesById.insert(item.id, item);
+        } catch (const std::exception &) {
+            qWarning() << "[MediaService] Recommendation series metadata unavailable"
+                       << "| requested=" << seriesIds.size();
+        }
+        if (!guard || generation != guard->m_recommendGeneration) co_return WatchPreferences{};
+    }
+    WatchPreferences preferences;
+    for (const MediaItem &item : std::as_const(history.items)) {
+        const auto series = seriesById.constFind(item.seriesId);
+        preferences.record(item, series == seriesById.cend() ? item : series.value());
+    }
+    co_return preferences;
 }
 
 QCoro::Task<QList<MediaItem>> MediaService::getRecommendedMovies(int limit, const QString &sortBy,
@@ -2212,63 +2436,58 @@ QCoro::Task<QList<MediaItem>> MediaService::getRecommendedMovies(int limit, cons
 {
     ensureValidProfile();
 
-    const auto &profile = m_serverManager->activeProfile();
-    const QString currentServerId = profile.id;
-    const QString currentUserId = profile.userId;
+    QPointer<MediaService> guard(this);
+    const auto generation = m_recommendGeneration;
+    const QString currentServerId = m_serverManager->activeProfile().id;
+    const QString currentUserId = m_serverManager->activeProfile().userId;
 
     
     int cacheDurationHours = ConfigStore::instance()->get<QString>(ConfigKeys::DataCacheDuration, "24").toInt();
     if (cacheDurationHours <= 0)
         cacheDurationHours = 24;
 
-    
-    if (m_recommendCache.isValid(currentServerId, currentUserId,
-                                 cacheDurationHours, limit))
-    {
-        QList<MediaItem> cached = m_recommendCache.items;
-        if (limit > 0 && cached.size() > limit)
-        {
-            co_return cached.mid(0, limit);
-        }
-        co_return cached;
-    }
-
-    
-    if (m_recommendCache.loadFromDisk(currentServerId, currentUserId,
-                                      cacheDurationHours) &&
-        m_recommendCache.isValid(currentServerId, currentUserId,
-                                 cacheDurationHours, limit))
-    {
-        QList<MediaItem> cached = m_recommendCache.items;
-        if (limit > 0 && cached.size() > limit)
-        {
-            co_return cached.mid(0, limit);
-        }
-        co_return cached;
-    }
+    if (!m_recommendCache.isValid(currentServerId, currentUserId, cacheDurationHours, limit))
+        m_recommendCache.loadFromDisk(currentServerId, currentUserId, cacheDurationHours);
+    if (m_recommendCache.isValid(currentServerId, currentUserId, cacheDurationHours, limit))
+        co_return m_recommendCache.items.mid(0, limit > 0 ? limit : -1);
 
     
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,PrimaryImageAspectRatio,CanDownload"));
+        QStringLiteral("ProductionYear,RecursiveItemCount,PrimaryImageAspectRatio,CanDownload"), false);
     QString path = QString("/Users/%1/Items?IncludeItemTypes=Movie,Series"
                            "&Recursive=true"
                            "&Fields=%2"
                            "&EnableImageTypes=Primary,Backdrop,Thumb"
                            "&ImageTypeLimit=1")
                        .arg(currentUserId, fieldQuery);
-    const int requestLimit =
-        limit > 0 ? qMax(limit, kDefaultRecommendFetchLimit) : 0;
+    const int requestLimit = kDefaultRecommendFetchLimit;
     path += "&SortBy=Random&SortOrder=Ascending";
+    auto draw = co_await fetchItemPage(path, 0, requestLimit, QStringLiteral("recommended"));
+    QList<MediaItem> allItems = std::move(draw.items);
+    if (!guard || generation != guard->m_recommendGeneration || allItems.isEmpty())
+        co_return QList<MediaItem>{};
 
-    QList<MediaItem> allItems = co_await fetchPagedItemList(
-        path, requestLimit, QStringLiteral("recommended"), true);
+    WatchPreferences preferences;
+    try {
+        preferences = co_await getWatchPreferences();
+    } catch (const std::exception &) {
+        qWarning() << "[MediaService] Recommendation history unavailable, using random candidates";
+    }
+    if (!guard || generation != guard->m_recommendGeneration) co_return QList<MediaItem>{};
 
+    
+    if (m_recommendCache.isValid(currentServerId, currentUserId, cacheDurationHours, limit))
+        co_return m_recommendCache.items.mid(0, limit > 0 ? limit : -1);
+
+    preferences.orderCandidates(allItems);
     
     m_recommendCache.items = allItems;
     m_recommendCache.fetchTime = QDateTime::currentDateTime();
     m_recommendCache.serverId = currentServerId;
     m_recommendCache.userId = currentUserId;
     m_recommendCache.requestLimit = requestLimit;
+    m_recommendCache.totalRecordCount = draw.hasTotalRecordCount ? draw.totalRecordCount : -1;
+    m_recommendPreferences = QSharedPointer<WatchPreferences>::create(std::move(preferences));
     m_recommendCache.saveToDisk();
 
     if (limit > 0 && allItems.size() > limit)
@@ -2278,120 +2497,68 @@ QCoro::Task<QList<MediaItem>> MediaService::getRecommendedMovies(int limit, cons
     co_return allItems;
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getFavoriteMovies(int limit, const QString &sortBy,
-                                                              const QString &sortOrder)
+QCoro::Task<MediaQueryPage> MediaService::getFavoriteItemsPage(
+    QString type, QString sortBy, QString sortOrder, int startIndex, int limit,
+    FavoriteFields fields)
 {
     ensureValidProfile();
-    const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,CanDownload"));
-    QString path = QString("/Users/%1/"
-                           "Items?Recursive=true&Filters=IsFavorite&"
-                           "IncludeItemTypes=Movie&Fields=%2")
-                       .arg(m_serverManager->activeProfile().userId, fieldQuery);
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
+    QString path = QStringLiteral("/Users/%1/Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=%2")
+                       .arg(m_serverManager->activeProfile().userId, type);
+    if (type == "Movie" || type == "Series")
+    {
+        path += QStringLiteral("&Fields=") + appendMediaCardTooltipFields(
+            type == "Series" ? QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload")
+                             : QStringLiteral("ProductionYear,CanDownload"),
+            fields == FavoriteFields::WithPlayback);
+    }
     if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
+        path += QStringLiteral("&SortBy=") + sortBy;
     if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
+        path += QStringLiteral("&SortOrder=") + sortOrder;
 
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+    co_return co_await fetchItemPage(path, startIndex, limit, QStringLiteral("favorites/") + type);
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getFavoriteSeries(int limit, const QString &sortBy,
-                                                              const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getFavoriteMovies(
+    int limit, QString sortBy, QString sortOrder)
 {
-    ensureValidProfile();
-    const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("ProductionYear,RecursiveItemCount,CanDownload"));
-    QString path = QString("/Users/%1/"
-                           "Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Series&"
-                           "Fields=%2")
-                       .arg(m_serverManager->activeProfile().userId, fieldQuery);
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
-    if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
-    if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
-
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+    auto page = co_await getFavoriteItemsPage(QStringLiteral("Movie"), sortBy, sortOrder, 0, limit);
+    co_return std::move(page.items);
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getFavoriteCollections(int limit, const QString &sortBy,
-                                                                   const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getFavoriteSeries(
+    int limit, QString sortBy, QString sortOrder)
 {
-    ensureValidProfile();
-    QString path = QString("/Users/%1/"
-                           "Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=BoxSet")
-                       .arg(m_serverManager->activeProfile().userId);
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
-    if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
-    if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
-
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+    auto page = co_await getFavoriteItemsPage(QStringLiteral("Series"), sortBy, sortOrder, 0, limit);
+    co_return std::move(page.items);
 }
 
-
-QCoro::Task<QList<MediaItem>> MediaService::getFavoritePlaylists(int limit, const QString &sortBy,
-                                                                 const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getFavoriteCollections(
+    int limit, QString sortBy, QString sortOrder)
 {
-    ensureValidProfile();
-    QString path = QString("/Users/%1/"
-                           "Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Playlist")
-                       .arg(m_serverManager->activeProfile().userId);
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
-    if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
-    if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
-
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+    auto page = co_await getFavoriteItemsPage(QStringLiteral("BoxSet"), sortBy, sortOrder, 0, limit);
+    co_return std::move(page.items);
 }
 
-
-QCoro::Task<QList<MediaItem>> MediaService::getFavoriteFolders(int limit, const QString &sortBy,
-                                                               const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getFavoritePlaylists(
+    int limit, QString sortBy, QString sortOrder)
 {
-    ensureValidProfile();
-    QString path = QString("/Users/%1/"
-                           "Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Folder")
-                       .arg(m_serverManager->activeProfile().userId);
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
-    if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
-    if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
-
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+    auto page = co_await getFavoriteItemsPage(QStringLiteral("Playlist"), sortBy, sortOrder, 0, limit);
+    co_return std::move(page.items);
 }
 
-QCoro::Task<QList<MediaItem>> MediaService::getFavoritePeople(int limit, const QString &sortBy,
-                                                              const QString &sortOrder)
+QCoro::Task<QList<MediaItem>> MediaService::getFavoriteFolders(
+    int limit, QString sortBy, QString sortOrder)
 {
-    ensureValidProfile();
-    QString path = QString("/Users/%1/"
-                           "Items?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Person")
-                       .arg(m_serverManager->activeProfile().userId);
-    if (limit > 0)
-        path += QString("&Limit=%1").arg(limit);
-    if (!sortBy.isEmpty())
-        path += QString("&SortBy=%1").arg(sortBy);
-    if (!sortOrder.isEmpty())
-        path += QString("&SortOrder=%1").arg(sortOrder);
+    auto page = co_await getFavoriteItemsPage(QStringLiteral("Folder"), sortBy, sortOrder, 0, limit);
+    co_return std::move(page.items);
+}
 
-    QJsonObject response = co_await m_serverManager->activeClient()->get(path);
-    co_return parseJsonArray<MediaItem>(response["Items"].toArray());
+QCoro::Task<QList<MediaItem>> MediaService::getFavoritePeople(
+    int limit, QString sortBy, QString sortOrder)
+{
+    auto page = co_await getFavoriteItemsPage(QStringLiteral("Person"), sortBy, sortOrder, 0, limit);
+    co_return std::move(page.items);
 }
 
 
@@ -2754,7 +2921,8 @@ QCoro::Task<QList<MediaItem>> MediaService::getAlbumTracks(QString albumId, QObj
     co_return tracks;
 }
 
-QCoro::Task<PlaybackInfo> MediaService::getPlaybackInfo(QString itemId, bool liveTv, QObject* requestContext)
+QCoro::Task<PlaybackInfo> MediaService::getPlaybackInfo(QString itemId, bool liveTv, QObject* requestContext,
+                                                       VideoTranscodeRequest transcode)
 {
     ensureValidProfile();
     ServerProfile profile = m_serverManager->activeProfile();
@@ -2769,19 +2937,42 @@ QCoro::Task<PlaybackInfo> MediaService::getPlaybackInfo(QString itemId, bool liv
     const auto client = m_serverManager->activeClientHandle();
     payload["AutoOpenLiveStream"] = liveTv;
     payload["IsPlayback"] = true;
-    if (liveTv) {
-        payload["EnableDirectPlay"] = true;
-        payload["EnableDirectStream"] = true;
+    const bool limitQuality = !liveTv && transcode.quality.maxBitrate > 0;
+    if (liveTv || limitQuality) {
+        payload["EnableDirectPlay"] = liveTv;
+        payload["EnableDirectStream"] = liveTv;
         QJsonObject device;
         device["Name"] = "qEmby libmpv";
-        device["MaxStreamingBitrate"] = 120000000;
-        device["DirectPlayProfiles"] = QJsonArray{QJsonObject{
+        device["MaxStreamingBitrate"] = liveTv ? 120000000 : transcode.quality.maxBitrate;
+        if (liveTv) device["DirectPlayProfiles"] = QJsonArray{QJsonObject{
             {"Type", "Video"}, {"Container", "ts,mpegts,m3u8,mp4,mkv,webm"},
             {"VideoCodec", "h264,hevc,mpeg2video,av1,vp9"},
             {"AudioCodec", "aac,mp3,ac3,eac3,mp2,flac,opus"}}};
-        device["TranscodingProfiles"] = QJsonArray{QJsonObject{
+        QJsonObject hls{
             {"Type", "Video"}, {"Context", "Streaming"}, {"Protocol", "hls"},
-            {"Container", "ts"}, {"VideoCodec", "h264"}, {"AudioCodec", "aac"}}};
+            {"Container", "ts"}, {"VideoCodec", "h264"}, {"AudioCodec", "aac"}};
+        if (limitQuality) {
+            payload["EnableTranscoding"] = true;
+            payload["AllowVideoStreamCopy"] = false;
+            payload["MaxStreamingBitrate"] = transcode.quality.maxBitrate;
+            payload["MediaSourceId"] = transcode.mediaSourceId;
+            if (transcode.audioStreamIndex >= 0) payload["AudioStreamIndex"] = transcode.audioStreamIndex;
+            
+            payload["SubtitleStreamIndex"] = -1;
+            hls["MaxHeight"] = transcode.quality.maxHeight;
+            const QJsonObject heightLimit{{"Condition", "LessThanEqual"}, {"Property", "Height"},
+                {"Value", QString::number(transcode.quality.maxHeight)}, {"IsRequired", true}};
+            device["CodecProfiles"] = QJsonArray{QJsonObject{{"Type", "Video"}, {"Codec", "h264"},
+                {"Conditions", QJsonArray{heightLimit}}}};
+            QJsonArray subtitles;
+            for (const auto format : {"ass", "ssa", "srt", "vtt", "sup"}) {
+                subtitles.append(QJsonObject{{"Format", format}, {"Method", "External"}});
+            }
+            device["SubtitleProfiles"] = subtitles;
+            qInfo() << "[MediaService] Request video transcode | maxHeight=" << transcode.quality.maxHeight
+                    << "| maxBitrate=" << transcode.quality.maxBitrate << "| audioIndex=" << transcode.audioStreamIndex;
+        }
+        device["TranscodingProfiles"] = QJsonArray{hls};
         payload["DeviceProfile"] = device;
     }
     QJsonObject response = co_await client->post(path, payload, contextGuard);
@@ -2831,7 +3022,16 @@ QCoro::Task<PlaybackInfo> MediaService::getPlaybackInfo(QString itemId, bool liv
         }
         qDebug() << "[MediaService] Live playback negotiated | sources=" << info.mediaSources.size();
     }
-    for (auto& source : info.mediaSources) source.playSessionId = info.playSessionId;
+    for (auto& source : info.mediaSources) {
+        source.playSessionId = info.playSessionId;
+        if (limitQuality) {
+            source.transcodingUrl = guard->playbackResourceUrl(source.transcodingUrl);
+            
+            source.requiredHttpHeaders.clear();
+            if (isSameOrigin(QUrl(source.transcodingUrl), QUrl(profile.url)))
+                source.requiredHttpHeaders.insert(QStringLiteral("X-Emby-Token"), profile.accessToken);
+        }
+    }
     co_return info;
 }
 
@@ -3043,15 +3243,7 @@ QString MediaService::getStreamUrl(const QString &itemId, const MediaSourceInfo 
         sourceInfo.isInfiniteStream || !sourceInfo.liveStreamId.isEmpty() ||
         (sourceInfo.directStreamUrl.isEmpty() && !sourceInfo.transcodingUrl.isEmpty());
     if (negotiatedPlayback && !negotiated.isEmpty()) {
-        QUrl base(profile.url.endsWith('/') ? profile.url : profile.url + '/');
-        QUrl url = base.resolved(QUrl(negotiated));
-        if (url.scheme() != "http" && url.scheme() != "https") return {};
-        if (url.host() == base.host() && url.port() == base.port() && url.scheme() == base.scheme()) {
-            QUrlQuery query(url);
-            if (!query.hasQueryItem("api_key")) query.addQueryItem("api_key", profile.accessToken);
-            url.setQuery(query);
-        }
-        return url.toString(QUrl::FullyEncoded);
+        return playbackResourceUrl(negotiated);
     }
     if (sourceInfo.isInfiniteStream || !sourceInfo.liveStreamId.isEmpty()) {
         if (sourceInfo.supportsDirectPlay && sourceInfo.path.startsWith("http"))
@@ -3098,8 +3290,29 @@ QString MediaService::getStreamUrl(const QString &itemId, const MediaSourceInfo 
     return getStreamUrl(itemId, sourceInfo.id);
 }
 
+QString MediaService::playbackResourceUrl(const QString &resource) const
+{
+    if (resource.isEmpty()) return {};
+    const auto profile = m_serverManager->activeProfile();
+    const QUrl base(profile.url.endsWith('/') ? profile.url : profile.url + '/');
+    QUrl relative(resource);
+    
+    if (relative.isRelative() && relative.authority().isEmpty() && relative.path().startsWith('/') &&
+        !relative.path().startsWith(base.path(), Qt::CaseInsensitive)) {
+        relative = QUrl(resource.mid(1));
+    }
+    QUrl url = base.resolved(relative);
+    if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "http" && url.scheme() != "https")) return {};
+    if (isSameOrigin(url, base) && !profile.accessToken.isEmpty()) {
+        QUrlQuery query(url);
+        if (!query.hasQueryItem("api_key")) query.addQueryItem("api_key", profile.accessToken);
+        url.setQuery(query);
+    }
+    return url.toString(QUrl::FullyEncoded);
+}
+
 QCoro::Task<QString> MediaService::reportPlaybackStart(QString itemId, QString mediaSourceId, long long positionTicks,
-    QString negotiatedSessionId, bool audio, bool canSeek, QString liveStreamId)
+    QString negotiatedSessionId, bool audio, bool canSeek, QString liveStreamId, bool transcoding)
 {
     ensureValidProfile();
     QPointer<MediaService> guard(this);
@@ -3152,7 +3365,8 @@ QCoro::Task<QString> MediaService::reportPlaybackStart(QString itemId, QString m
     payload["ItemId"] = itemId;
     payload["MediaSourceId"] = mediaSourceId;
     payload["PositionTicks"] = static_cast<qint64>(positionTicks);
-    payload["PlayMethod"] = "DirectPlay";
+    const QString playMethod = transcoding ? QStringLiteral("Transcode") : QStringLiteral("DirectPlay");
+    payload["PlayMethod"] = playMethod;
     payload["IsPaused"] = false;
     payload["IsMuted"] = false;
     payload["CanSeek"] = canSeek;
@@ -3167,7 +3381,7 @@ QCoro::Task<QString> MediaService::reportPlaybackStart(QString itemId, QString m
         serverManager->activeProfile().userId != profile.userId) co_return QString();
     const auto client = serverManager->activeClientHandle();
     guard->m_playbackClients.insert(playSessionId, client);
-    guard->m_playbackTraits.insert(playSessionId, {audio, canSeek});
+    guard->m_playbackTraits.insert(playSessionId, {audio, canSeek, playMethod, transcoding ? profile.deviceId : QString()});
     guard->m_playbackClientOrder.removeAll(playSessionId);
     guard->m_playbackClientOrder.append(playSessionId);
     while (guard->m_playbackClientOrder.size() > 256) {
@@ -3219,12 +3433,13 @@ QCoro::Task<void> MediaService::reportPlaybackProgress(QString itemId, QString m
     payload["PositionTicks"] = static_cast<qint64>(positionTicks);
     payload["IsPaused"] = isPaused;
     payload["IsMuted"] = false;
-    payload["PlayMethod"] = "DirectPlay";
-    payload["CanSeek"] = m_playbackTraits.value(playSessionId, {false, true}).second;
+    const auto traits = m_playbackTraits.value(playSessionId);
+    payload["PlayMethod"] = traits.playMethod;
+    payload["CanSeek"] = traits.canSeek;
     payload["PlaySessionId"] = playSessionId;
 
     QJsonArray mediaTypes;
-    mediaTypes.append(m_playbackTraits.value(playSessionId).first ? "Audio" : "Video");
+    mediaTypes.append(traits.audio ? "Audio" : "Video");
     payload["QueueableMediaTypes"] = mediaTypes;
     payload["EventName"] = isPaused ? "pause" : "timeupdate";
 
@@ -3260,7 +3475,8 @@ QCoro::Task<void> MediaService::reportPlaybackStopped(QString itemId, QString me
     payload["ItemId"] = itemId;
     payload["MediaSourceId"] = mediaSourceId;
     payload["PositionTicks"] = static_cast<qint64>(positionTicks);
-    payload["PlayMethod"] = "DirectPlay";
+    const auto traits = m_playbackTraits.value(playSessionId);
+    payload["PlayMethod"] = traits.playMethod;
     payload["PlaySessionId"] = playSessionId;
 
     try
@@ -3272,11 +3488,21 @@ QCoro::Task<void> MediaService::reportPlaybackStopped(QString itemId, QString me
     {
         qDebug() << "[API Error] Playback Stop failed:" << e.what();
     }
+    if (!traits.encodingDeviceId.isEmpty()) {
+        QUrlQuery query;
+        query.addQueryItem("DeviceId", traits.encodingDeviceId);
+        query.addQueryItem("PlaySessionId", playSessionId);
+        const QString path = QStringLiteral("/Videos/ActiveEncodings?") + query.toString(QUrl::FullyEncoded);
+        try { co_await client->deleteResource(path); }
+        catch (...) { qWarning() << "[MediaService] Failed to release video transcode"; }
+    }
 }
 
 void MediaService::clearRecommendCache()
 {
+    ++m_recommendGeneration;
     m_recommendCache.clear();
+    m_recommendPreferences.clear();
     Q_EMIT recommendCacheCleared();
 }
 
@@ -3463,6 +3689,7 @@ void RecommendCache::clear()
     userId.clear();
     serverId.clear();
     requestLimit = 0;
+    totalRecordCount = -1;
     if (!cachedServerId.isEmpty())
     {
         QFile::remove(cacheFilePath(cachedServerId));
@@ -3503,6 +3730,7 @@ void RecommendCache::saveToDisk() const
     root["serverId"] = serverId;
     root["userId"] = userId;
     root["requestLimit"] = requestLimit;
+    root["totalRecordCount"] = totalRecordCount;
     root["fetchTime"] = fetchTime.toString(Qt::ISODate);
     root["items"] = itemsArray;
 
@@ -3562,6 +3790,7 @@ bool RecommendCache::loadFromDisk(const QString &currentServerId, const QString 
     serverId = cachedServerId;
     userId = cachedUserId;
     requestLimit = cachedRequestLimit;
+    totalRecordCount = root["totalRecordCount"].toInt(-1);
     qDebug() << "[RecommendCache] Loaded" << items.size() << "items from disk for server" << serverId;
     return true;
 }

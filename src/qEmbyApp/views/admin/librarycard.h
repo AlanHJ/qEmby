@@ -5,6 +5,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include "../../components/librarycontextmenurequest.h"
+#include "../../utils/cardhovercomet.h"
 #include <models/admin/adminmodels.h>
 
 class LibraryGrid;
@@ -18,6 +19,7 @@ class QResizeEvent;
 
 class LibraryCard : public QFrame {
     Q_OBJECT
+    Q_PROPERTY(QColor hoverCometColor MEMBER m_hoverCometColor)
     Q_PROPERTY(QPoint pos READ pos WRITE move)
 
 public:
@@ -62,6 +64,8 @@ private:
     VirtualFolder m_folder;
     int m_folderIdx;
     QPixmap m_image;
+    CardHoverComet m_hoverComet;
+    QColor m_hoverCometColor;
     bool m_selected = false;
     bool m_dragging = false;
     bool m_pressCandidate = false;

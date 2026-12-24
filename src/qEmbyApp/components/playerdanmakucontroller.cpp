@@ -68,21 +68,6 @@ bool readDanmakuEnabled(const DanmakuMediaContext &context)
     return store->get<bool>(danmakuEnabledConfigKey(context), globalEnabled);
 }
 
-QString configuredVideoSyncMode()
-{
-    const QString mode = ConfigStore::instance()
-                             ->get<QString>(ConfigKeys::PlayerVideoSync,
-                                            QStringLiteral("display-resample"))
-                             .trimmed();
-    return mode.isEmpty() ? QStringLiteral("display-resample") : mode;
-}
-
-bool shouldInterpolationBeEnabled()
-{
-    const QString vsyncMode = configuredVideoSyncMode();
-    return vsyncMode == QLatin1String("display-resample");
-}
-
 } 
 
 PlayerDanmakuController::PlayerDanmakuController(QEmbyCore *core,
@@ -104,22 +89,39 @@ PlayerDanmakuController::PlayerDanmakuController(QEmbyCore *core,
         m_nativeDanmakuOverlay->setDanmakuVisible(false);
     }
 
-    connect(m_mpvWidget->controller(), &MpvController::fileLoaded, this,
-            [this]() {
+    connect(m_mpvWidget->controller(), &MpvController::fileTracksReady, this,
+            [this](const QVariantList &tracks) {
                 m_fileLoaded = true;
-                syncSubtitleSelectionFromTrackList();
+                {
+                    QScopedValueRollback<QVariant> notification(m_trackListNotification, tracks);
+                    syncSubtitleSelectionFromTrackList();
+                }
+                
                 updateDanmakuPresentation();
             });
 
+    m_trackListDebounce.setSingleShot(true);
+    m_trackListDebounce.setInterval(50);
+    connect(&m_trackListDebounce, &QTimer::timeout, this, [this] {
+        const auto tracks = std::exchange(m_pendingTrackList, QVariant());
+        if (!m_fileLoaded) return;
+        QScopedValueRollback<QVariant> notification(m_trackListNotification,
+            prefersNativeRenderer() ? tracks : QVariant());
+        onTrackListChanged();
+    });
+    const auto resetTrackNotifications = [this] {
+        m_trackListDebounce.stop();
+        m_pendingTrackList.clear();
+        m_fileLoaded = false;
+        m_assDanmakuUnavailable = false;
+    };
+    connect(m_mpvWidget->controller(), &MpvController::playbackStarting, this, resetTrackNotifications);
+    connect(m_mpvWidget->controller(), &MpvController::playbackStopped, this, resetTrackNotifications);
     connect(m_mpvWidget->controller(), &MpvController::propertyChanged, this,
             [this](const QString &property, const QVariant &value) {
                 if (property == QLatin1String("track-list")) {
-                    
-                    
-                    
-                    QScopedValueRollback<QVariant> notification(m_trackListNotification,
-                        prefersNativeRenderer() ? value : QVariant());
-                    onTrackListChanged();
+                    m_pendingTrackList = value;
+                    m_trackListDebounce.start();
                 }
             });
 
@@ -144,6 +146,8 @@ PlayerDanmakuController::PlayerDanmakuController(QEmbyCore *core,
                            QLatin1String(ConfigKeys::PlayerDanmakuDualSubtitle)) {
                     applyTrackSelection();
                     emit stateChanged();
+                } else if (SubtitleStyleUtils::isSubtitleStyleKey(key)) {
+                    applySubtitleStyleSettings();
                 }
             });
 }
@@ -411,7 +415,9 @@ void PlayerDanmakuController::setDanmakuEnabled(bool enabled)
     }
 
     updateDanmakuPresentation();
-    emit toastRequested(tr("Danmaku Enabled"));
+    if (!m_assDanmakuUnavailable) {
+        emit toastRequested(tr("Danmaku Enabled"));
+    }
     emit stateChanged();
 }
 
@@ -427,7 +433,9 @@ void PlayerDanmakuController::setDanmakuVisible(bool visible)
         << "| hasTrack:" << (m_danmakuTrackId > 0)
         << "| nativeRenderer:" << shouldUseNativeRenderer();
     updateDanmakuPresentation();
-    emit toastRequested(visible ? tr("Danmaku Shown") : tr("Danmaku Hidden"));
+    if (!m_assDanmakuUnavailable) {
+        emit toastRequested(visible ? tr("Danmaku Shown") : tr("Danmaku Hidden"));
+    }
     emit stateChanged();
 }
 
@@ -639,6 +647,8 @@ void PlayerDanmakuController::onTrackListChanged()
     refreshDanmakuTrackId(0);
     if ((isDanmakuVisible() && m_danmakuTrackId > 0) || shouldUseNativeRenderer()) {
         applyTrackSelection();
+    } else {
+        applySubtitleStyleSettings();
     }
 }
 
@@ -694,7 +704,7 @@ void PlayerDanmakuController::attachDanmakuTrack()
 
 void PlayerDanmakuController::refreshDanmakuTrackId(int remainingRetries)
 {
-    if (!m_mpvWidget || !m_mpvWidget->controller()) {
+    if (!m_mpvWidget || !m_mpvWidget->controller() || m_danmakuTrackId > 0) {
         return;
     }
 
@@ -736,6 +746,7 @@ void PlayerDanmakuController::removeDanmakuTrack()
     if (!m_mpvWidget || !m_mpvWidget->controller()) {
         m_danmakuTrackId = -1;
         m_motionStabilityProfileApplied = false;
+        m_optionsBeforeMotionProfile.clear();
         return;
     }
 
@@ -747,6 +758,7 @@ void PlayerDanmakuController::removeDanmakuTrack()
             QVariantList{QStringLiteral("sub-remove"), m_danmakuTrackId});
     }
     m_danmakuTrackId = -1;
+    m_mpvWidget->controller()->leaveDanmakuPrimarySubtitleProtection();
     clearDanmakuMotionStabilityProfile();
 }
 
@@ -764,6 +776,21 @@ bool PlayerDanmakuController::shouldUseNativeRenderer() const
     return prefersNativeRenderer() && !m_commentPayload.isEmpty();
 }
 
+void PlayerDanmakuController::syncNativeDanmaku()
+{
+    if (m_core && m_core->danmakuService()) {
+        m_nativeDanmakuOverlay->setRenderOptions(m_core->danmakuService()->renderOptions());
+    }
+    if (m_nativePayloadDirty) {
+        if (m_commentPayload.isEmpty()) {
+            m_nativeDanmakuOverlay->clearDanmaku();
+        } else {
+            m_nativeDanmakuOverlay->setComments(m_commentPayload);
+        }
+        m_nativePayloadDirty = false;
+    }
+}
+
 void PlayerDanmakuController::updateDanmakuPresentation()
 {
     const bool nativeRendererPreferred = prefersNativeRenderer();
@@ -772,18 +799,8 @@ void PlayerDanmakuController::updateDanmakuPresentation()
         applyRenderSettings();
         return;
     }
-    if (nativeRendererPreferred && m_nativeDanmakuOverlay && m_core &&
-        m_core->danmakuService()) {
-        m_nativeDanmakuOverlay->setRenderOptions(
-            m_core->danmakuService()->renderOptions());
-        if (m_nativePayloadDirty) {
-            if (!m_commentPayload.isEmpty()) {
-                m_nativeDanmakuOverlay->setComments(m_commentPayload);
-            } else {
-                m_nativeDanmakuOverlay->clearDanmaku();
-            }
-            m_nativePayloadDirty = false;
-        }
+    if (nativeRendererPreferred && m_nativeDanmakuOverlay) {
+        syncNativeDanmaku();
     } else if (m_nativeDanmakuOverlay && m_nativePayloadDirty &&
                m_commentPayload.isEmpty()) {
         m_nativeDanmakuOverlay->clearDanmaku();
@@ -815,84 +832,48 @@ void PlayerDanmakuController::updateDanmakuPresentation()
 
 void PlayerDanmakuController::applyDanmakuMotionStabilityProfile()
 {
-    if (!m_mpvWidget || !m_mpvWidget->controller()) {
+    if (m_motionStabilityProfileApplied || !m_mpvWidget || !m_mpvWidget->controller()) {
         return;
     }
 
     auto *controller = m_mpvWidget->controller();
-    auto setOptionWithLog = [controller](const QString &name,
-                                         const QVariant &value) {
-        const int err = controller->setProperty(name, value);
-        if (err < 0) {
-            qWarning().noquote()
-                << "[Danmaku][Player] Failed to set MPV option"
-                << "| option:" << name
-                << "| value:" << value
-                << "| error:" << err;
+    
+    
+    const auto overrideOption = [this, controller](const QString &name, const QVariant &value) {
+        if (controller->isOptionLockedByMpvConf(name)) {
+            return;
+        }
+        const QVariant original = controller->getProperty(name);
+        if (original.isValid() && original != value && controller->setProperty(name, value) >= 0) {
+            m_optionsBeforeMotionProfile.insert(name, original);
         }
     };
-    setOptionWithLog(QStringLiteral("video-sync"), QStringLiteral("audio"));
-    setOptionWithLog(QStringLiteral("interpolation"), false);
-    setOptionWithLog(QStringLiteral("blend-subtitles"), QStringLiteral("no"));
-    setOptionWithLog(QStringLiteral("sub-hinting"), QStringLiteral("none"));
-    setOptionWithLog(QStringLiteral("sub-ass-hinting"), QStringLiteral("none"));
-    setOptionWithLog(QStringLiteral("sub-blur"), 0.0);
-    setOptionWithLog(QStringLiteral("sub-gauss"), 0.0);
-
-    if (!m_motionStabilityProfileApplied) {
-        qDebug().noquote()
-            << "[Danmaku][Player] Applied motion stability profile"
-            << "| video-sync: audio"
-            << "| interpolation: off"
-            << "| blend-subtitles: no"
-            << "| sub-hinting: none"
-            << "| sub-ass-hinting: none"
-            << "| sub-blur: 0"
-            << "| sub-gauss: 0";
-    }
+    overrideOption(QStringLiteral("video-sync"), QStringLiteral("audio"));
+    overrideOption(QStringLiteral("interpolation"), false);
+    overrideOption(QStringLiteral("blend-subtitles"), QStringLiteral("no"));
+    overrideOption(QStringLiteral("sub-hinting"), QStringLiteral("none"));
+    overrideOption(QStringLiteral("sub-ass-hinting"), QStringLiteral("none"));
+    overrideOption(QStringLiteral("sub-blur"), 0.0);
+    overrideOption(QStringLiteral("sub-gauss"), 0.0);
     m_motionStabilityProfileApplied = true;
+    qDebug() << "[Danmaku][Player] Applied ASS motion profile | changed options:"
+             << m_optionsBeforeMotionProfile.keys();
 }
 
 void PlayerDanmakuController::clearDanmakuMotionStabilityProfile()
 {
-    if (!m_mpvWidget || !m_mpvWidget->controller()) {
-        m_motionStabilityProfileApplied = false;
+    if (!m_motionStabilityProfileApplied) {
         return;
     }
 
-    auto *controller = m_mpvWidget->controller();
-    auto setOptionWithLog = [controller](const QString &name,
-                                         const QVariant &value) {
-        const int err = controller->setProperty(name, value);
-        if (err < 0) {
-            qWarning().noquote()
-                << "[Danmaku][Player] Failed to restore MPV option"
-                << "| option:" << name
-                << "| value:" << value
-                << "| error:" << err;
+    if (m_mpvWidget && m_mpvWidget->controller()) {
+        for (auto it = m_optionsBeforeMotionProfile.cbegin(); it != m_optionsBeforeMotionProfile.cend(); ++it) {
+            m_mpvWidget->controller()->setProperty(it.key(), it.value());
         }
-    };
-    const QString vsyncMode = configuredVideoSyncMode();
-    const bool interpolationEnabled = shouldInterpolationBeEnabled();
-    setOptionWithLog(QStringLiteral("video-sync"), vsyncMode);
-    setOptionWithLog(QStringLiteral("interpolation"), interpolationEnabled);
-    setOptionWithLog(QStringLiteral("blend-subtitles"), QStringLiteral("video"));
-    setOptionWithLog(QStringLiteral("sub-hinting"), QStringLiteral("none"));
-    setOptionWithLog(QStringLiteral("sub-ass-hinting"), QStringLiteral("none"));
-    setOptionWithLog(QStringLiteral("sub-blur"), 0.0);
-    setOptionWithLog(QStringLiteral("sub-gauss"), 0.0);
-
-    if (m_motionStabilityProfileApplied) {
-        qDebug().noquote()
-            << "[Danmaku][Player] Restored default motion profile"
-            << "| video-sync:" << vsyncMode
-            << "| interpolation:" << interpolationEnabled
-            << "| blend-subtitles: video"
-            << "| sub-hinting: none"
-            << "| sub-ass-hinting: none"
-            << "| sub-blur: 0"
-            << "| sub-gauss: 0";
     }
+    qDebug() << "[Danmaku][Player] Left ASS motion profile | saved options:"
+             << m_optionsBeforeMotionProfile.keys();
+    m_optionsBeforeMotionProfile.clear();
     m_motionStabilityProfileApplied = false;
 }
 
@@ -906,10 +887,31 @@ void PlayerDanmakuController::applyTrackSelection()
         ConfigKeys::PlayerHideSubtitles, false) ? -1 : m_selectedSubtitleTrackId;
     const bool dualSubtitle = ConfigStore::instance()->get<bool>(
         ConfigKeys::PlayerDanmakuDualSubtitle, true);
-    const bool useNativeRenderer =
-        shouldUseNativeRenderer() && isDanmakuVisible();
+    auto *controller = m_mpvWidget->controller();
+    const bool hasVisibleAssDanmaku = isDanmakuVisible() && m_danmakuTrackId > 0;
+    const bool assDisabledByMpv = hasVisibleAssDanmaku &&
+        controller->supportsOption(QStringLiteral("sub-ass")) &&
+        !controller->getProperty(QStringLiteral("sub-ass")).toBool();
+    const bool legacyAssSecondary = hasVisibleAssDanmaku && dualSubtitle &&
+        selectedSubtitleTrackId > 0 &&
+        !controller->supportsOption(QStringLiteral("secondary-sub-ass-override")) &&
+        SubtitleStyleUtils::isAssTrack(controller->getProperty(QStringLiteral("track-list")).toList(),
+                                       selectedSubtitleTrackId);
+    const bool needsFallback = assDisabledByMpv || legacyAssSecondary;
+    const bool hasNativePayload = m_nativeDanmakuOverlay && !m_commentPayload.isEmpty();
+    const bool useNativeRenderer = isDanmakuVisible() &&
+        (shouldUseNativeRenderer() || (needsFallback && hasNativePayload));
+
+    const bool assDanmakuUnavailable = needsFallback && !hasNativePayload;
+    if (assDanmakuUnavailable && !m_assDanmakuUnavailable) {
+        emit toastRequested(tr("ASS danmaku is unavailable with the current mpv subtitle settings."));
+    }
+    m_assDanmakuUnavailable = assDanmakuUnavailable;
 
     if (m_nativeDanmakuOverlay) {
+        if (useNativeRenderer && needsFallback) {
+            syncNativeDanmaku();
+        }
         m_nativeDanmakuOverlay->setBottomSubtitleProtected(
             useNativeRenderer && dualSubtitle && selectedSubtitleTrackId > 0);
         m_nativeDanmakuOverlay->setDanmakuVisible(useNativeRenderer);
@@ -920,6 +922,8 @@ void PlayerDanmakuController::applyTrackSelection()
             << "[Danmaku][Player] Apply native renderer selection"
             << "| contentSubtitleTrackId:" << selectedSubtitleTrackId
             << "| dualSubtitle:" << dualSubtitle
+            << "| mpvAssDisabled:" << assDisabledByMpv
+            << "| legacyAssSecondary:" << legacyAssSecondary
             << "| commentCount:" << m_commentPayload.size();
         m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sid"),
                                                QStringLiteral("no"));
@@ -931,11 +935,11 @@ void PlayerDanmakuController::applyTrackSelection()
                                                    QStringLiteral("no"));
         }
         clearDanmakuMotionStabilityProfile();
-        SubtitleStyleUtils::applyToController(m_mpvWidget->controller(), false);
+        applySubtitleStyleSettings();
         return;
     }
 
-    if (isDanmakuVisible() && m_danmakuTrackId > 0) {
+    if (hasVisibleAssDanmaku && !needsFallback) {
         qDebug().noquote()
             << "[Danmaku][Player] Apply dual subtitle selection"
             << "| danmakuTrackId:" << m_danmakuTrackId
@@ -944,8 +948,6 @@ void PlayerDanmakuController::applyTrackSelection()
         m_mpvWidget->controller()->setProperty(QStringLiteral("sid"),
                                                m_danmakuTrackId);
         if (dualSubtitle && selectedSubtitleTrackId > 0) {
-            m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sub-pos"),
-                                                   92);
             m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sid"),
                                                    selectedSubtitleTrackId);
         } else {
@@ -953,7 +955,7 @@ void PlayerDanmakuController::applyTrackSelection()
                                                    QStringLiteral("no"));
         }
         applyDanmakuMotionStabilityProfile();
-        SubtitleStyleUtils::applyToController(m_mpvWidget->controller(), true);
+        applySubtitleStyleSettings();
         return;
     }
 
@@ -970,7 +972,24 @@ void PlayerDanmakuController::applyTrackSelection()
                                                QStringLiteral("no"));
     }
     clearDanmakuMotionStabilityProfile();
-    SubtitleStyleUtils::applyToController(m_mpvWidget->controller(), false);
+    applySubtitleStyleSettings();
+}
+
+void PlayerDanmakuController::applySubtitleStyleSettings()
+{
+    if (!m_mpvWidget || !m_mpvWidget->controller()) {
+        return;
+    }
+
+    auto *controller = m_mpvWidget->controller();
+    const int primaryTrackId = controller->getProperty(QStringLiteral("sid")).toInt();
+    const bool danmakuOnPrimary = m_danmakuTrackId > 0 && primaryTrackId == m_danmakuTrackId;
+    const int contentTrackId = danmakuOnPrimary
+        ? controller->getProperty(QStringLiteral("secondary-sid")).toInt() : primaryTrackId;
+    const QVariantList tracks = contentTrackId > 0
+        ? controller->getProperty(QStringLiteral("track-list")).toList() : QVariantList();
+    SubtitleStyleUtils::applyToController(controller, danmakuOnPrimary,
+                                          SubtitleStyleUtils::isAssTrack(tracks, contentTrackId));
 }
 
 QCoro::Task<void> PlayerDanmakuController::loadDanmakuTask(quint64 requestId,

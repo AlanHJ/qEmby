@@ -1,6 +1,8 @@
 #include "subtitleoptionutils.h"
 
 #include <QFontDatabase>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QtGlobal>
 
 namespace SubtitleOptionUtils {
@@ -183,6 +185,41 @@ QStringList availableFontFamilies()
     }
 
     return orderedFamilies;
+}
+
+QString defaultAssOverrideMode()
+{
+    return QStringLiteral("yes");
+}
+
+QString normalizeAssOverrideMode(QString value)
+{
+    value = value.trimmed().toLower();
+    if (value == QLatin1String("scale") || value == QLatin1String("yes") ||
+        value == QLatin1String("force")) {
+        return value;
+    }
+    return defaultAssOverrideMode();
+}
+
+QString effectiveAssOverrideValue(bool enabled, QString mode)
+{
+    if (!enabled) {
+        return QStringLiteral("no");
+    }
+    return normalizeAssOverrideMode(std::move(mode));
+}
+
+QString mpvConfigDirPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+        .replace(QRegularExpression(QStringLiteral("[^/]+$")),
+                 QStringLiteral("mpv"));
+}
+
+QString mpvConfigFilePath()
+{
+    return mpvConfigDirPath() + QStringLiteral("/mpv.conf");
 }
 
 } 

@@ -665,7 +665,7 @@ QCoro::Task<QJsonObject> NetworkManager::deleteResource(
     
     request.setHeader(QNetworkRequest::ContentTypeHeader, QVariant());
 
-    qDebug() << "[NetworkManager] DELETE encodedUrl:" << request.url().toEncoded();
+    qDebug() << "[NetworkManager] DELETE path:" << request.url().path();
 
     QNetworkReply* reply = m_networkManager->deleteResource(request);
     attachReplyHandlers(reply, options, QStringLiteral("DELETE"));

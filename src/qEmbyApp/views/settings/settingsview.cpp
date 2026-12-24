@@ -1,18 +1,31 @@
 #include "settingsview.h"
+#include "../../components/modernnumberinput.h"
+#include "../../components/settingssubpanel.h"
 #include "../../components/slidingstackedwidget.h"
 #include "../../managers/thememanager.h" 
 #include "pageabout.h"
 #include "pageappearance.h"
 #include "pagegeneral.h"
 #include "pageplayer.h"
+#include "pageplugins.h"
 #include "pagelibrary.h"
+#include <QAbstractButton>
+#include <QAbstractSlider>
 #include <QApplication>
+#include <QComboBox>
 #include <QEvent>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+
+namespace {
+enum class SettingsPage { General, Appearance, Library, Player, Plugins, About };
+constexpr int kPageRole = Qt::UserRole + 1;
+}
 
 
 SettingsView::SettingsView(QEmbyCore *core, QWidget *parent)
@@ -23,6 +36,7 @@ SettingsView::SettingsView(QEmbyCore *core, QWidget *parent)
 
   setupUi();
   setupConnections();
+  qApp->installEventFilter(this);
 
   
   
@@ -56,40 +70,18 @@ void SettingsView::setupUi() {
   m_navMenu->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   m_navMenu->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
-  
-  auto *itemGeneral = new QListWidgetItem(
-      ThemeManager::getAdaptiveIcon(":/svg/dark/general.svg"), tr(" General"));
-  itemGeneral->setData(Qt::UserRole, ":/svg/dark/general.svg");
-
-  auto *itemAppearance = new QListWidgetItem(
-      ThemeManager::getAdaptiveIcon(":/svg/dark/appearance.svg"),
-      tr(" Appearance"));
-  itemAppearance->setData(Qt::UserRole, ":/svg/dark/appearance.svg");
-
-  auto *itemPlayer = new QListWidgetItem(
-      ThemeManager::getAdaptiveIcon(":/svg/dark/player.svg"), tr(" Player"));
-  itemPlayer->setData(Qt::UserRole, ":/svg/dark/player.svg");
-
-  auto *itemLibrary = new QListWidgetItem(
-      ThemeManager::getAdaptiveIcon(":/svg/dark/library.svg"), tr(" Library"));
-  itemLibrary->setData(Qt::UserRole, ":/svg/dark/library.svg");
-
-  auto *itemAbout = new QListWidgetItem(
-      ThemeManager::getAdaptiveIcon(":/svg/dark/about.svg"), tr(" About"));
-  itemAbout->setData(Qt::UserRole, ":/svg/dark/about.svg");
-
-  
-  itemGeneral->setSizeHint(QSize(220, 44));
-  itemAppearance->setSizeHint(QSize(220, 44));
-  itemPlayer->setSizeHint(QSize(220, 44));
-  itemLibrary->setSizeHint(QSize(220, 44));
-  itemAbout->setSizeHint(QSize(220, 44));
-
-  m_navMenu->addItem(itemGeneral);
-  m_navMenu->addItem(itemAppearance);
-  m_navMenu->addItem(itemLibrary);
-  m_navMenu->addItem(itemPlayer);
-  m_navMenu->addItem(itemAbout);
+  const auto addPage = [this](SettingsPage page, const QString &iconPath, const QString &title) {
+    auto *item = new QListWidgetItem(ThemeManager::getAdaptiveIcon(iconPath), title, m_navMenu);
+    item->setData(Qt::UserRole, iconPath);
+    item->setData(kPageRole, static_cast<int>(page));
+    item->setSizeHint(QSize(220, 44));
+  };
+  addPage(SettingsPage::General, ":/svg/dark/general.svg", tr(" General"));
+  addPage(SettingsPage::Appearance, ":/svg/dark/appearance.svg", tr(" Appearance"));
+  addPage(SettingsPage::Library, ":/svg/dark/library.svg", tr(" Library"));
+  addPage(SettingsPage::Player, ":/svg/dark/player.svg", tr(" Player"));
+  addPage(SettingsPage::Plugins, ":/svg/dark/settings.svg", tr(" Plugins"));
+  addPage(SettingsPage::About, ":/svg/dark/about.svg", tr(" About"));
 
   leftLayout->addWidget(m_titleLabel);
   leftLayout->addWidget(m_navMenu);
@@ -102,11 +94,10 @@ void SettingsView::setupUi() {
   
   
   
-  const int kPageCount = 5;
+  const int kPageCount = m_navMenu->count();
   m_scrollAreas.reserve(kPageCount);
   m_scrollAnims.reserve(kPageCount);
   m_scrollTargets.reserve(kPageCount);
-  m_pages.reserve(kPageCount);
   for (int i = 0; i < kPageCount; ++i) {
     auto *placeholder = new QWidget(m_stack);
     placeholder->setAttribute(Qt::WA_StyledBackground, true);
@@ -116,7 +107,6 @@ void SettingsView::setupUi() {
     m_scrollAreas.append(nullptr);
     m_scrollAnims.append(nullptr);
     m_scrollTargets.append(0);
-    m_pages.append(QPointer<QWidget>());
   }
 
   mainLayout->addWidget(m_leftPanel);
@@ -126,81 +116,64 @@ void SettingsView::setupUi() {
   qApp->postEvent(this, new QEvent(QEvent::StyleChange));
 }
 
-QScrollArea *SettingsView::wrapInScrollArea(QWidget *page, int row) {
-  
-  page->setAttribute(Qt::WA_StyledBackground, true);
-
-  auto *scroll = new QScrollArea(m_stack);
-  scroll->setObjectName("SettingsScrollArea");
-  scroll->setWidget(page);
-  scroll->setWidgetResizable(true);
-  scroll->setFrameShape(QFrame::NoFrame);
-
-  
-  scroll->viewport()->setAutoFillBackground(false);
-
-  
-  scroll->viewport()->installEventFilter(this);
-
-  
-  if (row >= 0 && row < m_scrollAreas.size()) {
-    m_scrollAreas[row] = scroll;
-
-    auto *anim =
-        new QPropertyAnimation(scroll->verticalScrollBar(), "value", this);
-    anim->setEasingCurve(QEasingCurve::OutCubic);
-    anim->setDuration(450);
-    m_scrollAnims[row] = anim;
-    m_scrollTargets[row] = 0;
-  }
-
-  return scroll;
-}
-
 void SettingsView::ensurePageAt(int row) {
-  if (row < 0 || row >= m_pages.size()) {
+  if (row < 0 || row >= m_scrollAreas.size()) {
     return;
   }
-  if (m_pages[row]) {
+  if (m_scrollAreas[row]) {
     
     return;
   }
 
   qDebug() << "[SettingsView] Lazy instantiate page row=" << row;
 
-  QWidget *page = nullptr;
-  switch (row) {
-  case 0:
+  SettingsPageBase *page = nullptr;
+  switch (static_cast<SettingsPage>(m_navMenu->item(row)->data(kPageRole).toInt())) {
+  case SettingsPage::General:
     page = new PageGeneral(m_core, m_stack);
     break;
-  case 1:
+  case SettingsPage::Appearance:
     page = new PageAppearance(m_core, m_stack);
     break;
-  case 2:
+  case SettingsPage::Library:
     page = new PageLibrary(m_core, m_stack);
     break;
-  case 3:
+  case SettingsPage::Player:
     page = new PagePlayer(m_core, m_stack);
     break;
-  case 4:
+  case SettingsPage::Plugins:
+    page = new PagePlugins(m_core, m_stack);
+    break;
+  case SettingsPage::About:
     page = new PageAbout(m_core, m_stack);
     break;
   default:
     return;
   }
 
-  QScrollArea *scroll = wrapInScrollArea(page, row);
+  auto *scroll = page->scrollArea();
+  m_scrollAreas[row] = scroll;
+  auto *anim = new QPropertyAnimation(scroll->verticalScrollBar(), "value", this);
+  anim->setEasingCurve(QEasingCurve::OutCubic);
+  anim->setDuration(450);
+  m_scrollAnims[row] = anim;
+  
+  for (auto *panel : page->findChildren<SettingsSubPanel *>()) {
+    connect(panel, &SettingsSubPanel::expansionAboutToChange, anim, &QAbstractAnimation::stop);
+  }
+  connect(page, &SettingsPageBase::scrollToTopRequested, this, [anim, scroll] {
+    anim->stop();
+    scroll->verticalScrollBar()->setValue(0);
+  });
 
   
   
   QWidget *placeholder = m_stack->widget(row);
   const bool wasBlocked = m_stack->blockSignals(true);
-  m_stack->insertWidget(row, scroll); 
+  m_stack->insertWidget(row, page); 
   m_stack->removeWidget(placeholder);
   m_stack->blockSignals(wasBlocked);
   placeholder->deleteLater();
-
-  m_pages[row] = scroll;
 }
 
 void SettingsView::setupConnections() {
@@ -231,6 +204,44 @@ void SettingsView::onThemeChanged() {
 }
 
 bool SettingsView::eventFilter(QObject *obj, QEvent *event) {
+  if (event->type() == QEvent::MouseButtonPress ||
+      event->type() == QEvent::KeyPress) {
+    auto *input = qobject_cast<ModernNumberInput *>(QApplication::focusWidget());
+    if (input && isAncestorOf(input)) {
+      if (event->type() == QEvent::MouseButtonPress) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const auto *target = qobject_cast<QWidget *>(obj);
+        if (target && target->window() == input->window() &&
+            !input->rect().contains(input->mapFromGlobal(mouse->globalPosition().toPoint()))) {
+          input->clearFocus();
+        }
+      } else if (obj == input) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+          
+          event->accept();
+          input->clearFocus();
+          return true;
+        }
+      }
+    }
+  }
+
+  if (event->type() == QEvent::Show) {
+    auto *widget = qobject_cast<QWidget *>(obj);
+    if (widget && widget->focusPolicy() != Qt::NoFocus && isAncestorOf(widget)) {
+      
+      const auto *combo = qobject_cast<QComboBox *>(widget);
+      if ((combo && !combo->isEditable()) || qobject_cast<QAbstractButton *>(widget) ||
+          qobject_cast<QAbstractSlider *>(widget) || qobject_cast<QScrollArea *>(widget)) {
+        widget->setFocusPolicy(Qt::NoFocus);
+        if (widget->hasFocus()) {
+          widget->clearFocus();
+        }
+      }
+    }
+  }
+
   if (event->type() == QEvent::Wheel) {
     
     for (int i = 0; i < m_scrollAreas.size(); ++i) {

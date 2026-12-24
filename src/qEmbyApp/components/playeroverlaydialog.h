@@ -6,11 +6,14 @@
 #include <QWidget>
 
 class QLabel;
+class ElidedLabel;
 class QEvent;
 class QMouseEvent;
 class QShowEvent;
 class QResizeEvent;
 class QPaintEvent;
+class QToolButton;
+class QHBoxLayout;
 class QVBoxLayout;
 class QWidget;
 
@@ -25,12 +28,16 @@ public:
         Accepted = 1
     };
 
-    explicit PlayerOverlayDialog(QWidget *parent = nullptr);
+    explicit PlayerOverlayDialog(QWidget *parent = nullptr, bool scrollContent = false);
 
     void setTitle(const QString &title);
     void setSurfaceObjectName(const QString &name);
     void setSurfacePreferredSize(const QSize &size);
     QWidget *surfaceWidget() const;
+    QVBoxLayout *contentLayout() const { return m_contentLayout; }
+    void addTitleBarWidget(QWidget *widget);
+    void showAutoSaveHint();
+    static QToolButton *createSettingResetButton(const QString &settingName, QWidget *parent);
 
 signals:
     void finished(int result);
@@ -43,13 +50,13 @@ public slots:
     void reject();
 
 protected:
+    void setSurfacePreferredWidth(int width);
     void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
-    QVBoxLayout *contentLayout() const { return m_contentLayout; }
 
 private:
     void syncOverlayGeometry();
@@ -58,7 +65,9 @@ private:
 
     QWidget *m_surface = nullptr;
     QWidget *m_titleBarWidget = nullptr;
+    QHBoxLayout *m_titleBarLayout = nullptr;
     QLabel *m_titleLabel = nullptr;
+    ElidedLabel *m_titleHint = nullptr;
     QVBoxLayout *m_contentLayout = nullptr;
     QSize m_surfacePreferredSize;
     bool m_resultEmitted = false;

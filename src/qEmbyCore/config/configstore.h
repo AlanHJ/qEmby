@@ -27,9 +27,6 @@ public:
         const QStringList legacyKeys = legacyStorageKeys(key);
 
         
-        if (m_cache.contains(key)) {
-            return m_cache.value(key).value<T>();
-        }
         if (m_cache.contains(storageKey)) {
             return m_cache.value(storageKey).value<T>();
         }
@@ -57,6 +54,7 @@ public:
 
     
     void set(const QString& key, const QVariant& value);
+    void setServerScope(const QString &serverId, const QStringList &keys, const QString &contextKey);
     void sync();
     QString filePath() const;
     QStringList allKeys() const;
@@ -68,7 +66,9 @@ signals:
 private:
     explicit ConfigStore(QObject* parent = nullptr);
     ~ConfigStore() override;
-    static QString canonicalStorageKey(const QString& key);
+    QString canonicalStorageKey(const QString& key) const;
+    QStringList m_scopedKeys;
+    QString m_scopePrefix;
     static QStringList legacyStorageKeys(const QString& key);
     void migrateLegacyGeneralSettings();
 

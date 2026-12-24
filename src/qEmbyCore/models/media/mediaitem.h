@@ -257,6 +257,8 @@ public:
     }
 
     static MediaItem fromJson(const QJsonObject& obj);
+    static bool isAnimationCategory(const QString &category);
+    bool hasAnimationMetadata() const;
 };
 Q_DECLARE_METATYPE(MediaItem)
 

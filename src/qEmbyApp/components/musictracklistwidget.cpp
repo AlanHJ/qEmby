@@ -1,4 +1,5 @@
 #include "musictracklistwidget.h"
+#include "../utils/layoututils.h"
 #include "../managers/musicplaybackmanager.h"
 #include "../managers/playbackmanager.h"
 #include <qembycore.h>
@@ -16,7 +17,9 @@ MusicTrackListWidget::MusicTrackListWidget(QEmbyCore* core, QWidget* parent) : Q
 {
     setObjectName("MusicTrackListWidget");
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(30, 12, 30, 12);
+    using Metrics = LayoutUtils::DetailSectionMetrics;
+    layout->setContentsMargins(Metrics::HorizontalMargin, Metrics::SectionSpacing, Metrics::HorizontalMargin, 0);
+    layout->setSpacing(Metrics::ContentSpacing);
     auto* play = new QPushButton(tr("Play Album"), this);
     layout->addWidget(play, 0, Qt::AlignLeft);
     auto* externalStopped = new QPushButton(tr("I have stopped the external player"), this);
@@ -50,6 +53,7 @@ void MusicTrackListWidget::loadAlbum(QString albumId)
     m_albumId = albumId; m_tracks.clear(); m_table->clear();
     m_displayedState = -1;
     m_status->setText(tr("Loading tracks…"));
+    m_status->show();
     QCoro::connect(fetchTracks(albumId, generation), this, []() {});
 }
 
@@ -78,6 +82,7 @@ QCoro::Task<void> MusicTrackListWidget::fetchTracks(QString albumId, quint64 gen
             row->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
         }
         guard->m_status->setText(tracks.isEmpty() ? tr("No tracks available.") : QString());
+        guard->m_status->setVisible(tracks.isEmpty());
         guard->updatePlayingTrack();
     } catch (...) {
         if (guard && guard->m_generation == generation) guard->m_status->setText(tr("Unable to load tracks."));

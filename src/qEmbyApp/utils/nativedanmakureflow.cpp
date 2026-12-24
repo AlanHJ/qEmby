@@ -8,8 +8,14 @@
 
 namespace NativeDanmakuLayout {
 
+qreal Item::xAt(qreal positionMs) const
+{
+    const qreal progress = std::clamp((positionMs - startMs) / (endMs - startMs), 0.0, 1.0);
+    return xFrom + (xTo - xFrom) * progress;
+}
+
 Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
-                Cancellation cancelled)
+                Cancellation cancelled, qreal resizeHoldMs)
 {
     Schedule result = previous;
     result.items.clear();
@@ -59,11 +65,23 @@ Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
         result.items.append(std::move(item));
     };
 
+    int firstSource = 0;
     if (positionMs >= 0.0) {
-        for (const Item &old : previous.items) {
+        
+        
+        firstSource = static_cast<int>(std::upper_bound(result.sources.cbegin(), result.sources.cend(),
+            positionMs, [](qreal time, const Source &source) { return time < source.requestedMs; })
+            - result.sources.cbegin());
+        const auto firstItem = std::lower_bound(previous.items.cbegin(), previous.items.cend(),
+            positionMs - previous.maxDurationMs, [](const Item &item, qreal time) { return item.startMs < time; });
+        for (auto it = firstItem; it != previous.items.cend(); ++it) {
+            const Item &old = *it;
             if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
             if (old.startMs > positionMs) {
-                if (previous.sources.at(old.source).requestedMs <= positionMs) pending.insert(old.source);
+                if (previous.sources.at(old.source).requestedMs <= positionMs) {
+                    pending.insert(old.source);
+                    firstSource = std::min(firstSource, old.source);
+                }
                 continue;
             }
             if (old.endMs <= positionMs) continue;
@@ -76,7 +94,9 @@ Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
             const bool moving = item.motion == Motion::Scroll || item.motion == Motion::Reverse;
             if (moving) {
                 const qreal v = (old.xTo - old.xFrom) / (old.endMs - old.startMs);
-                const qreal x = old.xFrom + v * (positionMs - old.startMs) +
+                
+                
+                const qreal x = old.xAt(positionMs - resizeHoldMs) +
                                 surface.left() - previous.surface.left();
                 const qreal exit = item.motion == Motion::Scroll
                     ? surface.left() - sprite.size.width() - result.edgePadding
@@ -91,8 +111,7 @@ Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
             } else {
                 item.xFrom = item.xTo = surface.center().x() - sprite.size.width() / 2.0;
             }
-            const qreal x = item.xFrom + (item.xTo - item.xFrom) *
-                (positionMs - item.startMs) / (item.endMs - item.startMs);
+            const qreal x = item.xAt(positionMs);
             const int preferred = std::clamp(item.row, firstRow, firstRow + limit - item.span);
             int chosen = -1;
             
@@ -104,8 +123,7 @@ Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
                 for (int r = row; r < row + item.span && fits; ++r) {
                     for (int index : lanes.at(r)) {
                         const Item &other = result.items.at(index);
-                        const qreal otherX = other.xFrom + (other.xTo - other.xFrom) *
-                            (positionMs - other.startMs) / (other.endMs - other.startMs);
+                        const qreal otherX = other.xAt(positionMs);
                         
                         
                         
@@ -132,7 +150,7 @@ Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
         }
     }
 
-    for (int sourceId = 0; sourceId < result.sources.size(); ++sourceId) {
+    for (int sourceId = firstSource; sourceId < result.sources.size(); ++sourceId) {
         if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
         const Source &source = result.sources.at(sourceId);
         const bool moving = source.motion == Motion::Scroll || source.motion == Motion::Reverse;
@@ -153,7 +171,10 @@ Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
             ? surface.left() - sprite.size.width() - result.edgePadding
             : surface.right() + result.edgePadding;
         auto &lanes = lanesFor(source.motion);
-        for (auto &lane : lanes) {
+        
+        const int firstRow = source.motion == Motion::Bottom ? rows - limit : 0;
+        for (int r = firstRow; r < firstRow + limit; ++r) {
+            auto &lane = lanes[r];
             lane.erase(std::remove_if(lane.begin(), lane.end(), [&](int index) {
                 return result.items.at(index).endMs <= requested;
             }), lane.end());

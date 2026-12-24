@@ -95,8 +95,9 @@ void SeasonView::setupUi()
     actionsLayout->setSpacing(12);
     actionsLayout->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    m_playBtn = new QPushButton(tr("▶ Play"), m_contentWidget);
+    m_playBtn = new QPushButton(tr("Play"), m_contentWidget);
     m_playBtn->setObjectName("detail-play-btn");
+    m_playBtn->setFocusPolicy(Qt::TabFocus);
     m_playBtn->setCursor(Qt::PointingHandCursor);
     m_playBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
@@ -671,7 +672,7 @@ QCoro::Task<void> SeasonView::updatePlayButtonFromNextUp()
                 if (ep.id == nextEp.id)
                 {
                     m_nextUpEpisodeId = nextEp.id;
-                    m_playBtn->setText(tr("▶ Continue E%1").arg(ep.indexNumber));
+                    m_playBtn->setText(tr("Continue E%1").arg(ep.indexNumber));
                     co_return;
                 }
             }
@@ -683,7 +684,7 @@ QCoro::Task<void> SeasonView::updatePlayButtonFromNextUp()
 
     if (guard)
     {
-        m_playBtn->setText(tr("▶ Play"));
+        m_playBtn->setText(tr("Play"));
     }
 }
 

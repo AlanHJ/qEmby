@@ -17,6 +17,11 @@ void PlayerPreviewWorker::reset()
     m_session.reset();
 }
 
+void PlayerPreviewWorker::pause()
+{
+    m_session.pause();
+}
+
 void PlayerPreviewWorker::shutdown()
 {
     m_session.reset();

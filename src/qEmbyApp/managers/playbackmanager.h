@@ -3,6 +3,8 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QElapsedTimer>
+#include <models/media/playbackinfo.h>
 #include <QVariant>
 #include <QSet>
 #include <qcorotask.h>
@@ -13,7 +15,7 @@ class QProcess;
 class PlayerWindow;
 class QTimer;
 class MpvHttpStreamRelay;
-struct MediaSourceInfo;
+struct MediaItem;
 
 
 
@@ -32,6 +34,12 @@ public:
     void cancelVideoIntent(quint64 generation);
     bool isCurrentVideoIntent(quint64 generation) const { return generation == m_playIntent; }
     quint64 videoIntent() const { return m_playIntent; }
+    void prefetchCard(const MediaItem& item);
+    bool applyCachedSource(MediaItem& item) const;
+    bool prepareEmbeddedCard(quint64 intent, const MediaItem& item, QElapsedTimer elapsed);
+    void abandonEmbeddedCard(quint64 intent);
+    void finishEmbeddedCard(quint64 intent, const QString& id = {}, const QString& title = {},
+                            const QString& url = {}, long long ticks = 0, const QVariant& data = {});
     void registerVideoOwner(QObject* owner);
     bool hasUnconfirmedExternalPlayback() const { return m_externalUnconfirmed; }
     void acknowledgeExternalStop();
@@ -56,6 +64,9 @@ public:
     void stopExternalPlayer();
 
 signals:
+    void prepareEmbeddedPlayer(quint64 intent, const QString& id, const QString& title, QElapsedTimer elapsed);
+    void embeddedCardResolved(quint64 intent, const QString& id, const QString& title,
+                              const QString& url, long long ticks, const QVariant& data);
     void externalCompletionUnconfirmed(bool unconfirmed);
     
     void requestEmbeddedPlay(const QString& mediaId, const QString& title,
@@ -78,7 +89,17 @@ private:
                                   const QString& streamUrl, long long startPositionTicks,
                                   const QVariant& extraData);
 
+    bool prefersExternalQuickPlay() const;
     void closeIndependentWindow();
+    QCoro::Task<void> fetchCardSource(QString id, quint64 generation);
+    void clearCardSource();
+    static constexpr int CardCacheLifetimeMs = 30000;
+    QString m_cachedCardId;
+    MediaSourceInfo m_cachedSource;
+    QElapsedTimer m_cardAge;
+    quint64 m_cardGeneration = 0;
+    bool m_prefetching = false;
+    quint64 m_preparingCard = 0;
 
     
     

@@ -1,5 +1,7 @@
 #include "mediacarddelegate.h"
 #include "medialistmodel.h"
+#include "../../managers/playbackmanager.h"
+#include <QCursor>
 #include "../../utils/artworkpolicyutils.h"
 
 #include "../../managers/thememanager.h"
@@ -15,6 +17,7 @@
 #include "config/config_keys.h"
 #include "config/configstore.h"
 #include <QStyle>
+#include <algorithm>
 
 namespace
 {
@@ -98,11 +101,11 @@ QRect baseImageRectForCard(MediaCardDelegate::CardStyle style, const QRect &rect
     return QRect(rect.x() + padding, rect.y() + padding, imgWidth, imgHeight);
 }
 
-QRect hoverImageRect(const QRect &baseImgRect)
+QRect hoverImageRect(const QRect &baseImgRect, const QRect &cardRect)
 {
     const int expandW = qRound(baseImgRect.width() * 0.035);
     const int expandH = qRound(baseImgRect.height() * 0.035);
-    return baseImgRect.adjusted(-expandW, -expandH, expandW, expandH);
+    return baseImgRect.adjusted(-expandW, -expandH, expandW, expandH).intersected(cardRect);
 }
 
 QRect centerPlayButtonRect(const QRect &targetImgRect)
@@ -184,7 +187,7 @@ void drawPlayedBadge(QPainter *painter, const QRect &targetImgRect)
     painter->setBrush(QColor(16, 185, 129, 140));
     painter->drawRoundedRect(checkRect, checkSize / 2, checkSize / 2);
 
-    QIcon checkIcon(":/svg/dark/check.svg");
+    static const QIcon checkIcon(":/svg/dark/check.svg");
     if (!checkIcon.isNull())
     {
         checkIcon.paint(painter, checkRect.adjusted(3, 3, -3, -3), Qt::AlignCenter);
@@ -212,6 +215,19 @@ MediaCardThemeHelper::MediaCardThemeHelper(QWidget *parent)
 MediaCardDelegate::MediaCardDelegate(CardStyle style, QObject *parent)
     : QStyledItemDelegate(parent), m_style(style), m_tileSize(160, 270), m_themeHelper(nullptr)
 {
+    m_prefetchTimer.setSingleShot(true);
+    m_prefetchTimer.setInterval(350);
+    connect(&m_prefetchTimer, &QTimer::timeout, this, [this]() {
+        if (!m_prefetchView || !m_prefetchView->isVisible() || !m_prefetchIndex.isValid()) return;
+        auto *viewport = m_prefetchView->viewport();
+        if (!viewport->underMouse() ||
+            m_prefetchView->indexAt(viewport->mapFromGlobal(QCursor::pos())) != m_prefetchIndex) return;
+        const auto item = m_prefetchIndex.data(MediaListModel::ItemDataRole).value<MediaItem>();
+        const auto mode = hoverOverlayModeForItem(item, effectiveStyle(m_prefetchIndex, item),
+                                                 m_showMoreButtonForNonPlayableTiles);
+        if (shouldShowPlayButton(mode, m_hoverControls))
+            PlaybackManager::instance()->prefetchCard(item);
+    });
     m_showPlaybackProgress = ConfigStore::instance()->get<bool>(
         ConfigKeys::ShowMediaPlaybackProgress, true);
     m_showCoverRating = ConfigStore::instance()->get<bool>(
@@ -232,9 +248,14 @@ MediaCardDelegate::MediaCardDelegate(CardStyle style, QObject *parent)
 QSize MediaCardDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     Q_UNUSED(option);
-    if (m_style == Poster && effectiveStyle(index) == LibraryTile)
+    if (!index.isValid() || (m_style != Poster && m_style != LibraryTile) ||
+        !index.model()->property("variableArtworkLayout").toBool())
+        return m_tileSize;
+    const auto item = index.data(MediaListModel::ItemDataRole).value<MediaItem>();
+    const CardStyle style = effectiveStyle(index, item);
+    if (m_style == Poster && style == LibraryTile)
         return QSize(qMax(m_tileSize.width(), qRound((m_tileSize.height() - 48) * 16.0 / 9.0)), m_tileSize.height());
-    if (m_style == LibraryTile && effectiveStyle(index) == Poster)
+    if (m_style == LibraryTile && style == Poster)
         return QSize(qMax(80, qRound((m_tileSize.height() - 60) / 1.5) + 16), m_tileSize.height());
     
     return m_tileSize;
@@ -245,10 +266,8 @@ MediaCardDelegate::CardGeometry MediaCardDelegate::cardGeometry(const QRect &rec
     return cardGeometry(rect, m_style);
 }
 
-MediaCardDelegate::CardStyle MediaCardDelegate::effectiveStyle(const QModelIndex& index) const
+MediaCardDelegate::CardStyle MediaCardDelegate::effectiveStyle(const QModelIndex& index, const MediaItem& item) const
 {
-    if (!index.isValid()) return m_style;
-    const auto item = index.data(MediaListModel::ItemDataRole).value<MediaItem>();
     if (item.type == QLatin1String("MusicAlbum")) return AlbumCover;
     if (item.type == QLatin1String("Episode") || item.type == QLatin1String("Season") ||
         item.type == QLatin1String("TvChannel")) return m_style;
@@ -289,6 +308,22 @@ int MediaCardDelegate::contentBottomInset() const
 
 bool MediaCardDelegate::eventFilter(QObject *object, QEvent *event)
 {
+    if (event->type() == QEvent::MouseMove) {
+        auto *view = qobject_cast<QAbstractItemView *>(object->parent());
+        if (view && view->viewport() == object) {
+            const auto index = view->indexAt(static_cast<QMouseEvent *>(event)->position().toPoint());
+            if (m_prefetchIndex != index || m_prefetchView != view) {
+                m_prefetchTimer.stop();
+                m_prefetchView = view;
+                m_prefetchIndex = index;
+                if (index.isValid()) m_prefetchTimer.start();
+            }
+        }
+    } else if (event->type() == QEvent::Leave || event->type() == QEvent::Hide ||
+               event->type() == QEvent::MouseButtonPress) {
+        m_prefetchTimer.stop();
+        m_prefetchIndex = QModelIndex();
+    }
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
         event->type() == QEvent::MouseButtonDblClick)
     {
@@ -306,8 +341,8 @@ bool MediaCardDelegate::eventFilter(QObject *object, QEvent *event)
 
                 if (index.isValid())
                 {
-                    const CardStyle style = effectiveStyle(index);
                     MediaItem item = index.data(MediaListModel::ItemDataRole).value<MediaItem>();
+                    const CardStyle style = effectiveStyle(index, item);
                     const HoverOverlayMode overlayMode =
                         hoverOverlayModeForItem(item, style, m_showMoreButtonForNonPlayableTiles);
 
@@ -358,7 +393,7 @@ bool MediaCardDelegate::eventFilter(QObject *object, QEvent *event)
                         else
                         {
                             const QRect baseImgRect = baseImageRectForCard(style, rect, m_contentPadding);
-                            const QRect targetImgRect = hoverImageRect(baseImgRect);
+                            const QRect targetImgRect = hoverImageRect(baseImgRect, rect);
                             const bool showPlayButton = shouldShowPlayButton(overlayMode, m_hoverControls);
                             const bool showFavoriteButton = shouldShowFavoriteButton(overlayMode, m_hoverControls);
                             const bool showMoreButton = shouldShowMoreButton(overlayMode, m_hoverControls);
@@ -400,26 +435,25 @@ bool MediaCardDelegate::eventFilter(QObject *object, QEvent *event)
     return QStyledItemDelegate::eventFilter(object, event);
 }
 
+void MediaCardDelegate::setFindMatches(const QList<int>& rows, int currentRow)
+{
+    m_findMatchRows = rows;
+    m_findCurrentRow = currentRow;
+}
+
 void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
-    const CardStyle style = effectiveStyle(index);
+    const auto item = index.data(MediaListModel::ItemDataRole).value<MediaItem>();
+    const CardStyle style = effectiveStyle(index, item);
     
-    if (option.widget)
+    const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
+    QWidget *viewport = view ? view->viewport() : nullptr;
+    if (viewport && !m_installedViewports.contains(viewport))
     {
-        
-        QAbstractItemView *view = qobject_cast<QAbstractItemView *>(const_cast<QWidget *>(option.widget));
-        if (view)
-        {
-            QWidget *viewport = view->viewport(); 
-            if (!m_installedViewports.contains(viewport))
-            {
-                viewport->installEventFilter(const_cast<MediaCardDelegate *>(this));
-                m_installedViewports.insert(viewport);
-
-                connect(viewport, &QObject::destroyed, const_cast<MediaCardDelegate *>(this),
-                        [this, viewport]() { m_installedViewports.remove(viewport); });
-            }
-        }
+        viewport->installEventFilter(const_cast<MediaCardDelegate *>(this));
+        m_installedViewports.insert(viewport);
+        connect(viewport, &QObject::destroyed, const_cast<MediaCardDelegate *>(this),
+                [this, viewport]() { m_installedViewports.remove(viewport); });
     }
 
     if (!m_themeHelper && option.widget)
@@ -436,8 +470,8 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
     QColor placeholderBg = m_themeHelper ? m_themeHelper->placeholderBg() : QColor(229, 231, 235);
     QColor placeholderTextColor = m_themeHelper ? m_themeHelper->placeholderTextColor() : QColor(156, 163, 175);
 
-    
-    bool isDarkTheme = ThemeManager::instance()->isDarkMode();
+    const bool isDarkTheme = (m_themeHelper && m_themeHelper->forceDarkTheme())
+        || ThemeManager::instance()->isDarkMode();
 
     
     const qreal fontScale = ThemeManager::fontScaleFactor();
@@ -447,8 +481,51 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true); 
 
     QRect rect = option.rect;
-    MediaItem item = index.data(MediaListModel::ItemDataRole).value<MediaItem>();
     QPixmap poster = index.data(MediaListModel::PosterPixmapRole).value<QPixmap>();
+    constexpr int coverRadius = 8;
+    const auto drawCover = [&](const QRect& imageRect) {
+        painter->setPen(Qt::NoPen);
+        if (poster.isNull() || poster.hasAlphaChannel()) {
+            painter->setBrush(placeholderBg);
+            painter->drawRoundedRect(imageRect, coverRadius, coverRadius);
+        }
+        if (poster.isNull()) {
+            painter->setPen(placeholderTextColor);
+            painter->drawText(imageRect, Qt::AlignCenter, tr("No Image"));
+            return;
+        }
+        const QPixmap cover = ImageUtils::cachedRoundedCoverPixmap(
+            poster, imageRect.size(), painter->device()->devicePixelRatioF(), coverRadius);
+        painter->drawPixmap(imageRect.topLeft(), cover);
+    };
+    const auto drawFindBorder = [&](const QRect& imageRect) {
+        if (!std::binary_search(m_findMatchRows.cbegin(), m_findMatchRows.cend(), index.row()))
+            return;
+        const bool current = index.row() == m_findCurrentRow;
+        const QColor styledColor = m_themeHelper
+            ? (current ? m_themeHelper->findCurrentBorder() : m_themeHelper->findMatchBorder())
+            : QColor();
+        QPainterPath outline;
+        outline.addRoundedRect(QRectF(imageRect.adjusted(-1, -1, 1, 1)), 9, 9);
+        painter->strokePath(outline, QPen(styledColor.isValid() ? styledColor
+                                                               : option.palette.highlight().color(),
+                                          current ? 3.0 : 2.0));
+        if (!current || m_findBorderPhase < 0 || !m_themeHelper ||
+            !m_themeHelper->findSweepBorder().isValid())
+            return;
+
+        constexpr qreal sweepWidth = 3.0;
+        const qreal perimeter = outline.length();
+        const qreal sweepLength = qMin(qreal(72), perimeter / 4);
+        if (sweepLength <= 0)
+            return;
+
+        QPen sweep(m_themeHelper->findSweepBorder(), sweepWidth, Qt::SolidLine, Qt::RoundCap);
+        
+        sweep.setDashPattern({sweepLength / sweepWidth, (perimeter - sweepLength) / sweepWidth});
+        sweep.setDashOffset((1 - m_findBorderPhase) * perimeter / sweepWidth);
+        painter->strokePath(outline, sweep);
+    };
     const double progressPercentage = MediaItemUtils::playbackProgressPercentage(item);
     const bool showPlaybackProgress =
         m_showPlaybackProgress && style != Cast && progressPercentage > 0.0;
@@ -475,7 +552,8 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
         painter->drawRect(QRectF(track.topLeft(), QSizeF(fillWidth, track.height())));
         painter->restore();
     };
-    bool isHovered = option.state & QStyle::State_MouseOver;
+    const bool isHovered = option.state & QStyle::State_MouseOver;
+    const QColor hoverCometColor = m_themeHelper ? m_themeHelper->hoverCometColor() : QColor();
     const HoverOverlayMode overlayMode = hoverOverlayModeForItem(item, style, m_showMoreButtonForNonPlayableTiles);
     const bool showPlayButton = shouldShowPlayButton(overlayMode, m_hoverControls);
     const bool showFavoriteButton = shouldShowFavoriteButton(overlayMode, m_hoverControls);
@@ -502,8 +580,9 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
         painter->setBrush(m_themeHelper ? m_themeHelper->ratingBackgroundColor()
                                         : QColor(15, 23, 42, 140));
         painter->drawRoundedRect(badgeRect, 6, 6);
-        const QIcon starIcon(isDarkTheme ? ":/svg/dark/star-filled.svg"
-                                         : ":/svg/light/star-filled.svg");
+        static const QIcon darkStar(":/svg/dark/star-filled.svg");
+        static const QIcon lightStar(":/svg/light/star-filled.svg");
+        const QIcon& starIcon = isDarkTheme ? darkStar : lightStar;
         starIcon.paint(painter, QRect(badgeRect.left() + 5,
                                      badgeRect.top() + 4, 12, 12));
         painter->setFont(ratingFont);
@@ -531,33 +610,13 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
         int imgHeight = 140;
         QRect baseImgRect(rect.x() + padding, rect.y() + (rect.height() - imgHeight) / 2, imgWidth, imgHeight);
 
-        int imgRadius = 8;
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(placeholderBg);
-        painter->drawRoundedRect(baseImgRect, imgRadius, imgRadius);
-
-        if (!poster.isNull())
-        {
-            QPainterPath path;
-            path.addRoundedRect(baseImgRect, imgRadius, imgRadius);
-            painter->setClipPath(path);
-            QPixmap scaled = ImageUtils::scaledCoverPixmap(poster, baseImgRect.size(), painter->device()->devicePixelRatioF());
-            qreal px = baseImgRect.x() + (baseImgRect.width() - scaled.deviceIndependentSize().width()) / 2;
-            qreal py = baseImgRect.y() + (baseImgRect.height() - scaled.deviceIndependentSize().height()) / 2;
-            painter->drawPixmap(QPointF(px, py), scaled);
-            painter->setClipping(false);
-        }
-        else
-        {
-            painter->setPen(placeholderTextColor);
-            painter->drawText(baseImgRect, Qt::AlignCenter, tr("No Image"));
-        }
+        drawCover(baseImgRect);
 
         if (isHovered && showPlayButton)
         {
             painter->setPen(Qt::NoPen);
             painter->setBrush(QColor(0, 0, 0, 70));
-            painter->drawRoundedRect(baseImgRect, imgRadius, imgRadius);
+            painter->drawRoundedRect(baseImgRect, coverRadius, coverRadius);
 
             int playSize = 48;
             QRect playRectCenter(baseImgRect.center().x() - playSize / 2, baseImgRect.center().y() - playSize / 2,
@@ -659,6 +718,9 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
             }
         }
 
+        drawFindBorder(baseImgRect);
+        if (isHovered && viewport)
+            m_hoverComet.paint(*painter, *viewport, baseImgRect, coverRadius, hoverCometColor);
         painter->restore();
         return;
     }
@@ -686,7 +748,7 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
 
     if (isHovered)
     {
-        targetImgRect = hoverImageRect(baseImgRect);
+        targetImgRect = hoverImageRect(baseImgRect, rect);
         const int expandH = targetImgRect.bottom() - baseImgRect.bottom();
         titleRect.translate(0, expandH);
         yearRect.translate(0, expandH);
@@ -698,32 +760,7 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
         painter->drawRoundedRect(targetImgRect.translated(0, 6), 12, 12);
     }
 
-    
-    int imgRadius = 8;
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(placeholderBg);
-    painter->drawRoundedRect(targetImgRect, imgRadius, imgRadius);
-
-    
-    if (!poster.isNull())
-    {
-        QPainterPath path;
-        path.addRoundedRect(targetImgRect, imgRadius, imgRadius);
-        painter->setClipPath(path);
-
-        
-        QPixmap scaled = ImageUtils::scaledCoverPixmap(poster, targetImgRect.size(), painter->device()->devicePixelRatioF());
-        qreal px = targetImgRect.x() + (targetImgRect.width() - scaled.deviceIndependentSize().width()) / 2;
-        qreal py = targetImgRect.y() + (targetImgRect.height() - scaled.deviceIndependentSize().height()) / 2;
-
-        painter->drawPixmap(QPointF(px, py), scaled);
-        painter->setClipping(false);
-    }
-    else
-    {
-        painter->setPen(placeholderTextColor);
-        painter->drawText(targetImgRect, Qt::AlignCenter, tr("No Image"));
-    }
+    drawCover(targetImgRect);
 
     
     
@@ -770,7 +807,7 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
         
         painter->setPen(Qt::NoPen);
         painter->setBrush(QColor(0, 0, 0, 70));
-        painter->drawRoundedRect(targetImgRect, imgRadius, imgRadius);
+        painter->drawRoundedRect(targetImgRect, coverRadius, coverRadius);
 
         const HoverButtonLayout buttonLayout =
             buildHoverButtonLayout(targetImgRect, showPlayButton, showFavoriteButton, showMoreButton);
@@ -861,6 +898,9 @@ void MediaCardDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opt
         painter->setBrush(Qt::NoBrush);
         painter->drawRoundedRect(targetImgRect.adjusted(-2, -2, 2, 2), 10, 10);
     }
+    drawFindBorder(targetImgRect);
+    if (isHovered && viewport)
+        m_hoverComet.paint(*painter, *viewport, targetImgRect, coverRadius, hoverCometColor);
 
     
     QFont titleFont = option.font;

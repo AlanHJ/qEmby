@@ -2,6 +2,7 @@
 #define MODERNTAGINPUT_H
 
 #include <QFrame>
+#include <QPointer>
 #include <QSize>
 #include <QStringList>
 
@@ -37,6 +38,8 @@ public:
     
     QString value() const;
     void setEditable(bool editable);
+    void setPlaceholderText(const QString &text);
+    void setPopupSurface(QWidget *surface);
 
     
     void setMaxPopupHeight(int height);
@@ -88,6 +91,7 @@ private:
     QWidget     *m_buttonSpacer = nullptr; 
     QToolButton *m_clearBtn;    
     QToolButton *m_moreBtn;     
+    QPointer<QWidget> m_popupSurface;
     QList<PresetItem> m_presets;
     QStringList m_selectedValues;
     bool m_isEditable = true;

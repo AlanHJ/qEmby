@@ -1,10 +1,14 @@
 #include "mediagridwidget.h"
+#include "mediagridlistview.h"
 #include "shimmerwidget.h"
+#include "../utils/layoututils.h"
+#include "../utils/mediaitemutils.h"
 #include "../utils/smoothscrollcontroller.h"
 #include "../utils/textwraputils.h"
 #include "../views/media/medialistmodel.h"
+#include <config/config_keys.h>
+#include <config/configstore.h>
 #include <QVBoxLayout>
-#include <QListView>
 #include <QResizeEvent>
 #include <QApplication>
 #include <QStyle>
@@ -12,20 +16,20 @@
 #include <QScrollerProperties>
 #include <QWheelEvent>
 #include <QScrollBar>
-#include <QSet>
 #include <QStyleOptionViewItem>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QDebug>
 #include <algorithm>
 
 MediaGridWidget::MediaGridWidget(QEmbyCore* core, QWidget* parent)
     : QWidget(parent), m_core(core), m_basePadding(20), m_currentStyle(MediaCardDelegate::Poster),
-    m_vScrollController(nullptr)
+    m_vScrollController(nullptr), m_findBorderAnimation(new QVariantAnimation(this))
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    m_listView = new QListView(this);
+    m_listView = new MediaGridListView(this);
     m_listView->setSelectionMode(QAbstractItemView::NoSelection);
     m_listView->setViewMode(QListView::IconMode);
     m_listView->setResizeMode(QListView::Adjust);
@@ -56,18 +60,44 @@ MediaGridWidget::MediaGridWidget(QEmbyCore* core, QWidget* parent)
     props.setScrollMetric(QScrollerProperties::VerticalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
     props.setScrollMetric(QScrollerProperties::HorizontalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
     
-    props.setScrollMetric(QScrollerProperties::DragStartDistance, 0.001);
+    props.setScrollMetric(QScrollerProperties::DragStartDistance, 0.0008);
+    props.setScrollMetric(QScrollerProperties::MinimumVelocity, 0.025);
+    props.setScrollMetric(QScrollerProperties::DragVelocitySmoothingFactor, 0.6);
+    props.setScrollMetric(QScrollerProperties::DecelerationFactor, 0.105);
     scroller->setScrollerProperties(props);
 
     m_vScrollController =
         new SmoothScrollController(m_listView->verticalScrollBar(), this);
     m_vScrollController->setDuration(160);
+    connect(scroller, &QScroller::stateChanged, this, [this](QScroller::State state) {
+        m_listView->setCoasting(state == QScroller::Scrolling);
+        if (state == QScroller::Pressed || state == QScroller::Dragging)
+            m_vScrollController->stop();
+    });
 
     
     m_listView->viewport()->installEventFilter(this);
 
     m_listModel = new MediaListModel(400, m_core, this);
     m_listDelegate = new MediaCardDelegate(m_currentStyle, this);
+    m_findBorderAnimation->setStartValue(0.0);
+    m_findBorderAnimation->setEndValue(1.0);
+    m_findBorderAnimation->setDuration(3000);
+    m_findBorderAnimation->setLoopCount(-1);
+    connect(m_findBorderAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        const QRect dirty = visibleFindMatchRect();
+        if (dirty.isEmpty()) {
+            updateFindBorderAnimation();
+            return;
+        }
+        m_listDelegate->setFindBorderPhase(value.toReal());
+        m_listView->viewport()->update(dirty);
+    });
+    connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
+            [this](const QString& key) {
+        if (key == ConfigKeys::UiAnimations)
+            updateFindBorderAnimation();
+    });
 
     m_listView->setModel(m_listModel);
     m_listView->setItemDelegate(m_listDelegate);
@@ -77,6 +107,32 @@ MediaGridWidget::MediaGridWidget(QEmbyCore* core, QWidget* parent)
             this, &MediaGridWidget::updateAutomaticArtworkLayout, Qt::QueuedConnection);
     connect(m_listModel, &QAbstractItemModel::rowsRemoved,
             this, &MediaGridWidget::updateAutomaticArtworkLayout, Qt::QueuedConnection);
+    connect(m_listModel, &QAbstractItemModel::modelReset, this, &MediaGridWidget::resetFindIndex);
+    connect(m_listModel, &QAbstractItemModel::rowsRemoved, this, &MediaGridWidget::resetFindIndex);
+    connect(m_listModel, &QAbstractItemModel::rowsMoved, this, &MediaGridWidget::resetFindIndex);
+    connect(m_listModel, &QAbstractItemModel::dataChanged, this, &MediaGridWidget::backdropChanged);
+    connect(m_listModel, &QAbstractItemModel::modelReset, this, &MediaGridWidget::backdropChanged);
+    connect(m_listModel, &QAbstractItemModel::rowsInserted, this, &MediaGridWidget::backdropChanged);
+    connect(m_listModel, &QAbstractItemModel::rowsRemoved, this, &MediaGridWidget::backdropChanged);
+    connect(m_listModel, &QAbstractItemModel::rowsMoved, this, &MediaGridWidget::backdropChanged);
+    connect(m_listModel, &QAbstractItemModel::rowsInserted, this,
+            [this](const QModelIndex&, int first, int last) {
+        if (m_findTerms.isEmpty())
+            return;
+        if (last + 1 == m_listModel->rowCount())
+            refreshFindMatches(first, m_findRows.isEmpty());
+        else
+            resetFindIndex();
+    });
+    connect(m_listModel, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex& first, const QModelIndex& last, const QList<int>& roles) {
+        if (m_findTerms.isEmpty() || (!roles.isEmpty() && !roles.contains(MediaListModel::ItemDataRole)))
+            return;
+        m_findTextByRow.resize(m_listModel->rowCount());
+        for (int row = first.row(); row <= last.row(); ++row)
+            m_findTextByRow[row].clear();
+        refreshFindMatches();
+    });
     layout->addWidget(m_listView);
 
     
@@ -86,10 +142,19 @@ MediaGridWidget::MediaGridWidget(QEmbyCore* core, QWidget* parent)
     connect(m_listView, &QListView::clicked, this, [this](const QModelIndex& index) {
         Q_EMIT itemClicked(m_listModel->getItem(index));
     });
+    
+    m_scrollPriorityTimer.setSingleShot(true);
+    m_scrollPriorityTimer.setInterval(50);
+    connect(&m_scrollPriorityTimer, &QTimer::timeout, this,
+            [this]() { updateVisibleImagePriority(false); });
     connect(m_listView->verticalScrollBar(), &QScrollBar::valueChanged, this,
-            [this](int) {
-                notifyLoadMoreIfNeeded();
-                updateVisibleImagePriority();
+            [this](int value) {
+                if (value > 0)
+                    notifyLoadMoreIfNeeded();
+                if (!m_scrollPriorityTimer.isActive())
+                    m_scrollPriorityTimer.start();
+                updateFindBorderAnimation();
+                Q_EMIT backdropChanged();
             });
 
     
@@ -104,6 +169,112 @@ MediaGridWidget::MediaGridWidget(QEmbyCore* core, QWidget* parent)
 void MediaGridWidget::setBasePadding(int padding) {
     m_basePadding = padding;
     adjustGrid();
+}
+
+void MediaGridWidget::setFindText(const QString& text)
+{
+    const QStringList terms = text.normalized(QString::NormalizationForm_KC).toCaseFolded()
+        .simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (terms == m_findTerms)
+        return;
+
+    m_findTerms = terms;
+    m_currentFindMatch = -1;
+    m_findRows.clear();
+    if (m_findTerms.isEmpty()) {
+        m_findTextByRow.clear();
+        updateFindHighlight(false);
+        return;
+    }
+
+    refreshFindMatches(0, true);
+}
+
+void MediaGridWidget::stepFindMatch(int direction)
+{
+    const int count = m_findRows.size();
+    if (count == 0)
+        return;
+    m_currentFindMatch = (m_currentFindMatch + count + direction) % count;
+    updateFindHighlight(true);
+}
+
+void MediaGridWidget::resetFindIndex()
+{
+    if (m_findTerms.isEmpty())
+        return;
+    const bool revealFirstMatch = m_findRows.isEmpty();
+    m_findTextByRow.clear();
+    m_findRows.clear();
+    m_currentFindMatch = -1;
+    refreshFindMatches(0, revealFirstMatch);
+}
+
+void MediaGridWidget::refreshFindMatches(int firstRow, bool reveal)
+{
+    const int currentRow = m_findRows.value(m_currentFindMatch, -1);
+    if (firstRow == 0)
+        m_findRows.clear();
+
+    const auto items = m_listModel->items();
+    m_findTextByRow.resize(items.size());
+    for (int row = firstRow; row < items.size(); ++row) {
+        QString& searchable = m_findTextByRow[row];
+        if (searchable.isEmpty())
+            searchable = MediaItemUtils::loadedSearchText(items.at(row));
+        if (std::all_of(m_findTerms.cbegin(), m_findTerms.cend(),
+                        [&searchable](const QString& term) { return searchable.contains(term); }))
+            m_findRows.append(row);
+    }
+
+    m_currentFindMatch = -1;
+    if (!m_findRows.isEmpty()) {
+        const auto next = std::lower_bound(m_findRows.cbegin(), m_findRows.cend(), currentRow);
+        m_currentFindMatch = next == m_findRows.cend() ? 0 : int(next - m_findRows.cbegin());
+    }
+    updateFindHighlight(reveal);
+}
+
+void MediaGridWidget::updateFindHighlight(bool reveal)
+{
+    const int row = m_findRows.value(m_currentFindMatch, -1);
+    m_listDelegate->setFindMatches(m_findRows, row);
+    m_listView->viewport()->update();
+    if (reveal && row >= 0)
+        m_listView->scrollTo(m_listModel->index(row, 0), QAbstractItemView::PositionAtCenter);
+    updateFindBorderAnimation();
+    Q_EMIT findMatchesChanged(m_currentFindMatch + 1, m_findRows.size());
+    Q_EMIT backdropChanged();
+}
+
+QRect MediaGridWidget::visibleFindMatchRect() const
+{
+    const int row = m_findRows.value(m_currentFindMatch, -1);
+    if (!isVisible() || row < 0)
+        return {};
+    const QRect card = m_listView->visualRect(m_listModel->index(row, 0));
+    if (card.isEmpty())
+        return {};
+    return card.adjusted(-4, -4, 4, 4).intersected(m_listView->viewport()->rect());
+}
+
+void MediaGridWidget::updateFindBorderAnimation()
+{
+    const QRect dirty = visibleFindMatchRect();
+    const bool running = m_findBorderAnimation->state() == QAbstractAnimation::Running;
+    const bool animate = !dirty.isEmpty() &&
+        !ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false);
+    if (animate == running)
+        return;
+    if (animate) {
+        m_listDelegate->setFindBorderPhase(0.0);
+        m_findBorderAnimation->start();
+    } else {
+        m_findBorderAnimation->stop();
+        m_listDelegate->setFindBorderPhase(-1.0);
+    }
+    if (!dirty.isEmpty())
+        m_listView->viewport()->update(dirty);
 }
 
 void MediaGridWidget::setLibraryArtworkPolicyEnabled(bool enabled)
@@ -208,11 +379,19 @@ void MediaGridWidget::setItems(const QList<MediaItem>& items) {
         QMetaObject::invokeMethod(
             this,
             [this]() {
-                notifyLoadMoreIfNeeded();
                 updateVisibleImagePriority();
             },
             Qt::QueuedConnection);
     }
+}
+
+void MediaGridWidget::appendItems(const QList<MediaItem>& items)
+{
+    m_listModel->appendItems(items);
+    QMetaObject::invokeMethod(this, [this]() {
+        updateAutomaticArtworkLayout();
+        updateVisibleImagePriority();
+    }, Qt::QueuedConnection);
 }
 
 
@@ -230,7 +409,6 @@ void MediaGridWidget::prependOrUpdateItem(const MediaItem& item, int maxItems) {
         QMetaObject::invokeMethod(
             this,
             [this]() {
-                notifyLoadMoreIfNeeded();
                 updateVisibleImagePriority();
             },
             Qt::QueuedConnection);
@@ -247,6 +425,11 @@ void MediaGridWidget::removeItem(const QString& itemId) {
 
 int MediaGridWidget::itemCount() const {
     return m_listModel ? m_listModel->rowCount() : 0;
+}
+
+QList<MediaItem> MediaGridWidget::items() const
+{
+    return m_listModel->items();
 }
 
 
@@ -274,8 +457,8 @@ void MediaGridWidget::resizeEvent(QResizeEvent *event) {
     if (m_shimmer && m_shimmer->isVisible()) {
         m_shimmer->setGeometry(m_listView->geometry());
     }
-    notifyLoadMoreIfNeeded();
     updateVisibleImagePriority();
+    updateFindBorderAnimation();
 }
 
 bool MediaGridWidget::eventFilter(QObject* obj, QEvent* event) {
@@ -286,10 +469,16 @@ bool MediaGridWidget::eventFilter(QObject* obj, QEvent* event) {
     
     if (event->type() == QEvent::Wheel && obj == m_listView->viewport()) {
         QWheelEvent* we = static_cast<QWheelEvent*>(event);
-        if (qAbs(we->angleDelta().y()) >= qAbs(we->angleDelta().x())) {
+        const QPoint delta = we->pixelDelta().isNull() ? we->angleDelta() : we->pixelDelta();
+        if (qAbs(delta.y()) >= qAbs(delta.x())) {
+            if (delta.y() != 0)
+                QScroller::scroller(m_listView->viewport())->stop();
             if (m_vScrollController) {
                 m_vScrollController->scrollByWheelEvent(we, Qt::Vertical);
             }
+            const auto* scrollBar = m_listView->verticalScrollBar();
+            if (delta.y() < 0 && scrollBar->value() == scrollBar->maximum())
+                notifyLoadMoreIfNeeded();
             return true;
         }
     }
@@ -307,9 +496,7 @@ void MediaGridWidget::notifyLoadMoreIfNeeded()
         return;
     }
 
-    constexpr int kLoadMoreThreshold = 160;
-    const int remaining = vBar->maximum() - vBar->value();
-    if (vBar->maximum() <= 0 || remaining <= kLoadMoreThreshold) {
+    if (vBar->value() == vBar->maximum()) {
         Q_EMIT loadMoreRequested();
     }
 }
@@ -353,6 +540,9 @@ void MediaGridWidget::restoreViewAnchor(const ViewAnchor& anchor)
 
 void MediaGridWidget::hideEvent(QHideEvent* event)
 {
+    m_scrollPriorityTimer.stop();
+    m_findBorderAnimation->stop();
+    m_listDelegate->setFindBorderPhase(-1.0);
     m_listModel->setPriorityRows({});
     QWidget::hideEvent(event);
 }
@@ -360,44 +550,23 @@ void MediaGridWidget::hideEvent(QHideEvent* event)
 void MediaGridWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    QTimer::singleShot(0, this, [this]() { updateVisibleImagePriority(); });
+    QTimer::singleShot(0, this, [this]() {
+        updateVisibleImagePriority();
+        updateFindBorderAnimation();
+    });
 }
 
-void MediaGridWidget::updateVisibleImagePriority()
+void MediaGridWidget::updateVisibleImagePriority(bool force)
 {
+    m_scrollPriorityTimer.stop();
     if (!m_listView || !m_listModel) {
-        return;
-    }
-
-    if (!isVisible() || visibleRegion().isEmpty()) {
-        m_listModel->setPriorityRows({});
-        return;
-    }
-
-    QWidget* viewport = m_listView->viewport();
-    if (!viewport) {
         return;
     }
 
     QStyleOptionViewItem option;
     const QSize cellSize = m_listDelegate->sizeHint(option, QModelIndex());
-    const int stepX = qMax(1, cellSize.width() / 2);
-    const int stepY = qMax(1, cellSize.height() / 2);
-
-    QSet<int> rowSet;
-    const QRect rect = viewport->rect();
-    for (int y = rect.top(); y <= rect.bottom(); y += stepY) {
-        for (int x = rect.left(); x <= rect.right(); x += stepX) {
-            const QModelIndex idx = m_listView->indexAt(QPoint(x, y));
-            if (idx.isValid()) {
-                rowSet.insert(idx.row());
-            }
-        }
-    }
-
-    QList<int> rows = rowSet.values();
-    std::sort(rows.begin(), rows.end());
-    m_listModel->setPriorityRows(rows);
+    const auto rows = LayoutUtils::visibleItemRows(m_listView, cellSize);
+    m_listModel->setPriorityRows(rows, force);
 }
 
 void MediaGridWidget::adjustGrid() {
@@ -414,7 +583,7 @@ void MediaGridWidget::adjustGrid() {
         
         
         
-        m_listView->setStyleSheet(QString("QListView { background: transparent; border: none; outline: none; padding-left: %1px; padding-right: 0px; }").arg(padding));
+        m_listView->setLeftInset(padding);
         
         
         
@@ -443,7 +612,7 @@ void MediaGridWidget::adjustGrid() {
         int remainder = availableWidth - (cols * cellWidth);
         int leftPad = m_basePadding + remainder / 2;
 
-        m_listView->setStyleSheet(QString("QListView { background: transparent; border: none; outline: none; padding-left: %1px; padding-right: 0px; }").arg(leftPad));
+        m_listView->setLeftInset(leftPad);
 
         int imgWidth = cellWidth - 16;
         int imgHeight = imgWidth;

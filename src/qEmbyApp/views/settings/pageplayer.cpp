@@ -1,7 +1,10 @@
 #include "pageplayer.h"
+#include "../../components/windowsizesettings.h"
+#include "../../components/asssubtitleoverridecombobox.h"
 #include "../../components/danmakuserverdialog.h"
 #include "../../components/danmakuoptionslider.h"
 #include "../../components/moderncombobox.h"
+#include "../../components/hwdecprioritydialog.h"
 #include "../../components/modernswitch.h"
 #include "../../components/moderntaginput.h"
 #include "../../components/moderntoast.h"
@@ -11,6 +14,9 @@
 #include "../../utils/danmakuoptionutils.h"
 #include "../../utils/danmakurendererutils.h"
 #include "../../utils/playerpreferenceutils.h"
+#include "../../utils/videoresize.h"
+#include "../../utils/subtitleoptionutils.h"
+#include "../../utils/gpudevicemanager.h"
 #include "../../managers/externalplayerdetector.h"
 #include "../../managers/thememanager.h"
 #include "config/config_keys.h"
@@ -35,12 +41,10 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QComboBox>
-#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
-#include <QStandardPaths>
 #include <QTextStream>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
@@ -52,25 +56,46 @@
 PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
     : SettingsPageBase(core, tr("Player"), parent) {
   const QString sid = m_core->serverManager()->activeProfile().id;
-  
-  auto *hwCombo = new ModernComboBox(this);
-  hwCombo->addItem(tr("Auto"), "auto-copy");
-  hwCombo->addItem(tr("D3D11VA"), "d3d11va-copy");
-  hwCombo->addItem(tr("DXVA2"), "dxva2-copy");
-  hwCombo->addItem(tr("CUDA (NVIDIA)"), "cuda-copy");
-  hwCombo->addItem(tr("None (Software)"), "no");
-  m_mainLayout->addWidget(
-      new SettingsCard(":/svg/dark/hw-decode.svg", tr("Hardware Decoding"),
-                       tr("Select GPU acceleration method for video decoding"),
-                       hwCombo, ConfigKeys::PlayerHwDec, this));
-
-  
-  auto *voCombo = new ModernComboBox(this);
-  voCombo->addItem(tr("libmpv (Embedded)"), "libmpv");
+  auto *decoderButton = new QPushButton(tr("Configure…"), this);
+  decoderButton->setObjectName(QStringLiteral("SettingsCardButton"));
   m_mainLayout->addWidget(new SettingsCard(
-      ":/svg/dark/video-output.svg", tr("Video Output Driver"),
-      tr("Rendering backend for embedded player (Render API mode)"), voCombo,
-      ConfigKeys::PlayerVo, this));
+      ":/svg/dark/hw-decode.svg", tr("Hardware Decoding"),
+      tr("Configure decoder priority and software fallback"), decoderButton, {}, this));
+  connect(decoderButton, &QPushButton::clicked, this, [this] {
+    HwdecPriorityDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    auto *store = ConfigStore::instance();
+    const auto priority = dialog.priorityChain();
+    store->set(ConfigKeys::PlayerHwDecPriority, priority.isEmpty() ? QStringLiteral("no") : priority);
+    store->set(ConfigKeys::PlayerHwDecEnabled, dialog.hwdecEnabled());
+  });
+
+  const auto gpuDevices = GpuDeviceManager::availableDevices();
+  if (!gpuDevices.isEmpty()) {
+    auto *gpu = new ModernComboBox(this);
+    gpu->addItem(tr("Auto"), QStringLiteral("auto"));
+    for (const auto &device : gpuDevices) gpu->addItem(device.label, device.id);
+    const auto configured = ConfigStore::instance()->get<QString>(ConfigKeys::PlayerGpuDevice);
+    if (!configured.isEmpty() && gpu->findData(configured) < 0)
+      gpu->addItem(tr("Configured (%1)").arg(configured), configured);
+    m_mainLayout->addWidget(new SettingsCard(
+        ":/svg/dark/video-output.svg", tr("Rendering GPU"),
+        tr("The GPU preference applies after restarting qEmby"), gpu,
+        ConfigKeys::PlayerGpuDevice, this, QStringLiteral("auto")));
+    connect(gpu, &QComboBox::activated, this, [gpu](int index) {
+      GpuDeviceManager::saveWindowsPreference(gpu->itemData(index).toString());
+    });
+  }
+
+#if defined(QEMBY_MPV_D3D11_RENDER)
+  auto *renderer = new ModernComboBox(this);
+  renderer->addItem(tr("OpenGL"), QStringLiteral("opengl"));
+  renderer->addItem(tr("Direct3D 11"), QStringLiteral("d3d11"));
+  m_mainLayout->addWidget(new SettingsCard(
+      ":/svg/dark/video-output.svg", tr("Video Rendering Backend"),
+      tr("The selected backend applies after restarting qEmby"), renderer,
+      ConfigKeys::PlayerRenderer, this, QStringLiteral("opengl")));
+#endif
 
   
   auto *vsyncCombo = new ModernComboBox(this);
@@ -119,10 +144,68 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       subLangInput, ConfigKeys::PlayerSubLang, this, QVariant("auto")));
 
   m_mainLayout->addWidget(new SettingsCard(
-      ":/svg/dark/subtitle-lang.svg", tr("Hide Subtitles"),
+      ":/svg/dark/subtitle-hide.svg", tr("Hide Subtitles"),
       tr("Keep subtitles hidden for all videos until this option is turned off"),
       new ModernSwitch(this), ConfigKeys::PlayerHideSubtitles, this,
       QVariant(false)));
+
+  
+  auto *assOverrideGroup = new QVBoxLayout;
+  assOverrideGroup->setSpacing(0);
+  m_mainLayout->addLayout(assOverrideGroup);
+  auto *assOverrideSwitch = new ModernSwitch(this);
+  assOverrideGroup->addWidget(new SettingsCard(
+      ":/svg/dark/subtitle-ass-style.svg", tr("Override ASS Subtitle Styles"),
+      tr("Keep native ASS effects and styles by default; enable to apply custom subtitle settings (mpv.conf takes highest priority)"),
+      assOverrideSwitch, ConfigKeys::PlayerSubtitleAssOverrideEnabled, this,
+      QVariant(false)));
+
+  auto *assOverrideReveal = new SettingsSubPanel(this);
+  assOverrideReveal->contentLayout()->setContentsMargins(0, 12, 0, 0);
+  auto *assOverrideModePanel =
+      new SettingsSubPanel(":/svg/dark/subtitle-ass-override-mode.svg", this);
+  assOverrideReveal->contentLayout()->addWidget(assOverrideModePanel);
+  assOverrideGroup->addWidget(assOverrideReveal);
+
+  auto *assOverrideTextContainer = new QWidget(assOverrideModePanel);
+  assOverrideTextContainer->setSizePolicy(QSizePolicy::Expanding,
+                                          QSizePolicy::Preferred);
+  auto *assOverrideTextLayout = new QVBoxLayout(assOverrideTextContainer);
+  assOverrideTextLayout->setContentsMargins(0, 0, 0, 0);
+  assOverrideTextLayout->setSpacing(2);
+
+  auto *assOverrideTitleLabel =
+      new QLabel(tr("ASS Override Mode"), assOverrideModePanel);
+  assOverrideTitleLabel->setObjectName("SettingsCardTitle");
+  assOverrideTitleLabel->setWordWrap(true);
+  assOverrideTextLayout->addWidget(assOverrideTitleLabel);
+
+  auto *assOverrideDescLabel = new QLabel(
+      tr("Choose how custom subtitle settings override ASS subtitles when enabled"),
+      assOverrideModePanel);
+  assOverrideDescLabel->setObjectName("SettingsCardDesc");
+  assOverrideDescLabel->setWordWrap(true);
+  assOverrideTextLayout->addWidget(assOverrideDescLabel);
+
+  assOverrideModePanel->contentLayout()->addWidget(assOverrideTextContainer, 1);
+
+  auto *assOverrideModeCombo = new AssSubtitleOverrideComboBox(assOverrideModePanel);
+  assOverrideModeCombo->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  assOverrideModePanel->contentLayout()->addWidget(assOverrideModeCombo, 0,
+                                                    Qt::AlignVCenter);
+  assOverrideModePanel->initExpanded();
+
+  if (ConfigStore::instance()->get<bool>(
+          ConfigKeys::PlayerSubtitleAssOverrideEnabled, false)) {
+    assOverrideReveal->initExpanded();
+  }
+  connect(ConfigStore::instance(), &ConfigStore::valueChanged, assOverrideReveal,
+          [assOverrideReveal](const QString &key, const QVariant &newValue) {
+            if (key == QLatin1String(
+                           ConfigKeys::PlayerSubtitleAssOverrideEnabled)) {
+              assOverrideReveal->setExpanded(newValue.toBool());
+            }
+          });
 
   
   auto *versionInput = new ModernTagInput(this);
@@ -142,6 +225,16 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       ":/svg/dark/video-version.svg", tr("Preferred Video Version"),
       tr("Choose keyword or sort rules in order; type custom keywords and press Enter"),
       versionInput, ConfigKeys::PlayerPreferredVersion, this));
+
+  auto *qualityCombo = new ModernComboBox(this);
+  for (const auto quality : PlayerPreferenceUtils::videoQualityOptions()) {
+    qualityCombo->addItem(PlayerPreferenceUtils::videoQualityLabel(quality),
+                          QString::number(quality.maxBitrate));
+  }
+  m_mainLayout->addWidget(new SettingsCard(
+      ":/svg/dark/image-quality.svg", tr("Default Video Quality"),
+      tr("Quality used when starting on-demand videos in the built-in player"),
+      qualityCombo, ConfigKeys::PlayerDefaultQuality, this, QVariant("0")));
 
   auto *speedCombo = new ModernComboBox(this);
   for (double speed : PlayerPreferenceUtils::playbackSpeedOptions()) {
@@ -339,6 +432,27 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       ":/svg/dark/window-pop.svg", tr("Independent Player Window"),
       tr("Open video in a separate detached window"), new ModernSwitch(this),
       ConfigKeys::PlayerIndependentWindow, this));
+  auto *embeddedSize = new WindowSizeSettings(WindowUtils::WindowRole::Embedded, this);
+  auto *independentSize = new WindowSizeSettings(WindowUtils::WindowRole::Independent, this);
+  m_mainLayout->addWidget(embeddedSize);
+  m_mainLayout->addWidget(independentSize);
+  const auto showWindowSettings = [embeddedSize, independentSize](bool independent) {
+    embeddedSize->setVisible(!independent);
+    independentSize->setVisible(independent);
+  };
+  showWindowSettings(ConfigStore::instance()->get<bool>(ConfigKeys::PlayerIndependentWindow));
+  connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
+          [showWindowSettings](const QString &key, const QVariant &value) {
+            if (key == ConfigKeys::PlayerIndependentWindow)
+              showWindowSettings(value.toBool());
+          });
+
+  if (WindowUtils::VideoResize::isSupported()) {
+    m_mainLayout->addWidget(new SettingsCard(
+        ":/svg/dark/window-width.svg", tr("Keep video aspect ratio when resizing"),
+        tr("Drag a window edge or corner to resize both dimensions to match the current video"),
+        new ModernSwitch(this), ConfigKeys::PlayerKeepVideoAspectOnResize, this, false));
+  }
 
   m_mainLayout->addWidget(new SettingsCard(
       ":/svg/dark/volume-normalize.svg", tr("Volume Normalization"),
@@ -346,19 +460,24 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       new ModernSwitch(this), ConfigKeys::PlayerVolNormal, this));
 
   
+  auto *mpvConfGroup = new QVBoxLayout;
+  mpvConfGroup->setSpacing(0);
+  m_mainLayout->addLayout(mpvConfGroup);
   auto *mpvConfSwitch = new ModernSwitch(this);
-  m_mainLayout->addWidget(new SettingsCard(
+  mpvConfGroup->addWidget(new SettingsCard(
       ":/svg/dark/mpv-conf.svg", tr("Use Custom mpv.conf"),
       tr("Load settings from an external mpv.conf configuration file"),
       mpvConfSwitch, ConfigKeys::PlayerUseMpvConf, this));
 
   
+  auto *confReveal = new SettingsSubPanel(this);
+  confReveal->contentLayout()->setContentsMargins(0, 12, 0, 0);
   auto *confPanel = new SettingsSubPanel(":/svg/dark/mpv-conf.svg", this);
+  confReveal->contentLayout()->addWidget(confPanel);
+  mpvConfGroup->addWidget(confReveal);
 
-  QString mpvConfDir =
-      QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-          .replace(QRegularExpression("[^/]+$"), "mpv");
-  QString mpvConfPath = mpvConfDir + "/mpv.conf";
+  QString mpvConfDir = SubtitleOptionUtils::mpvConfigDirPath();
+  QString mpvConfPath = SubtitleOptionUtils::mpvConfigFilePath();
 
   auto *confPathLabel = new QLabel(
       tr("Config path: %1").arg(QDir::toNativeSeparators(mpvConfPath)), this);
@@ -372,15 +491,15 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   openConfBtn->setFixedHeight(30);
   confPanel->contentLayout()->addWidget(openConfBtn, 0, Qt::AlignVCenter);
 
-  m_mainLayout->addWidget(confPanel);
+  confPanel->initExpanded();
 
   
   if (ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false)) {
-    confPanel->initExpanded();
+    confReveal->initExpanded();
   }
 
   
-  connect(mpvConfSwitch, &ModernSwitch::toggled, confPanel,
+  connect(mpvConfSwitch, &ModernSwitch::toggled, confReveal,
           &SettingsSubPanel::setExpanded);
 
   
@@ -475,9 +594,7 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
             });
   };
 
-  auto *danmakuTitle = new QLabel(tr("Danmaku"), this);
-  danmakuTitle->setObjectName("SettingsSubTitle");
-  m_mainLayout->addWidget(danmakuTitle);
+  addSectionTitle(tr("Danmaku"));
 
   const QString danmakuEnabledKey =
       ConfigKeys::forServer(sid, ConfigKeys::PlayerDanmakuEnabled);
@@ -491,9 +608,16 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       tr("Display streaming danmaku in the embedded player"),
       danmakuSwitch, danmakuEnabledKey, this,
       QVariant(danmakuEnabled));
-  m_mainLayout->addWidget(danmakuSettingsCard);
-
-  QList<SettingsSubPanel *> danmakuPanels;
+  auto *danmakuGroup = new QVBoxLayout;
+  danmakuGroup->setSpacing(0);
+  m_mainLayout->addLayout(danmakuGroup);
+  danmakuGroup->addWidget(danmakuSettingsCard);
+  auto *danmakuReveal = new SettingsSubPanel(this);
+  danmakuGroup->addWidget(danmakuReveal);
+  auto *danmakuContent = new QVBoxLayout;
+  danmakuContent->setContentsMargins(0, 12, 0, 0);
+  danmakuContent->setSpacing(m_mainLayout->spacing());
+  danmakuReveal->contentLayout()->addLayout(danmakuContent);
   auto addDanmakuSubPanel = [&](const QString &iconPath, const QString &title,
                                 const QString &description, QWidget *control,
                                 const QString &configKey = QString(),
@@ -542,8 +666,8 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       bindSettingsControl(control, configKey, defaultValue);
     }
 
-    m_mainLayout->addWidget(panel);
-    danmakuPanels.append(panel);
+    danmakuContent->addWidget(panel);
+    panel->initExpanded();
     return panel;
   };
 
@@ -599,8 +723,8 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   danmakuServerPanel->contentLayout()->addWidget(manageDanmakuServerBtn, 0,
                                                  Qt::AlignVCenter);
 
-  m_mainLayout->addWidget(danmakuServerPanel);
-  danmakuPanels.append(danmakuServerPanel);
+  danmakuContent->addWidget(danmakuServerPanel);
+  danmakuServerPanel->initExpanded();
 
   const QString danmakuServersKey =
       ConfigKeys::forServer(sid, ConfigKeys::DanmakuServers);
@@ -735,8 +859,8 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   localDanmakuPanel->contentLayout()->addWidget(openLocalDanmakuFolderBtn, 0,
                                                 Qt::AlignVCenter);
 
-  m_mainLayout->addWidget(localDanmakuPanel);
-  danmakuPanels.append(localDanmakuPanel);
+  danmakuContent->addWidget(localDanmakuPanel);
+  localDanmakuPanel->initExpanded();
 
   connect(openLocalDanmakuFolderBtn, &QPushButton::clicked, this,
           [sid]() {
@@ -892,35 +1016,15 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
     }
   });
 
-  const auto updateDanmakuPanels = [danmakuPanels](bool enabled) {
-    for (auto *panel : danmakuPanels) {
-      if (!panel) {
-        continue;
-      }
-      panel->setExpandedImmediately(enabled);
-    }
-  };
-
-  if (danmakuEnabled) {
-    updateDanmakuPanels(true);
-  }
-
-  connect(danmakuSwitch, &ModernSwitch::toggled, this,
-          [updateDanmakuPanels](bool enabled) {
-            updateDanmakuPanels(enabled);
-          });
-  connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
-          [danmakuEnabledKey, updateDanmakuPanels](const QString &key,
-                                                   const QVariant &newValue) {
-            if (key == danmakuEnabledKey) {
-              updateDanmakuPanels(newValue.toBool());
-            }
+  if (danmakuEnabled) danmakuReveal->initExpanded();
+  connect(danmakuSwitch, &ModernSwitch::toggled, danmakuReveal, &SettingsSubPanel::setExpanded);
+  connect(ConfigStore::instance(), &ConfigStore::valueChanged, danmakuReveal,
+          [danmakuEnabledKey, danmakuReveal](const QString &key, const QVariant &value) {
+            if (key == danmakuEnabledKey) danmakuReveal->setExpanded(value.toBool());
           });
 
   
-  auto *extTitle = new QLabel(tr("External Player"), this);
-  extTitle->setObjectName("SettingsSubTitle");
-  m_mainLayout->addWidget(extTitle);
+  addSectionTitle(tr("External Player"));
 
   QStringList supportedExternalPlayers;
 #ifdef Q_OS_WIN
@@ -942,8 +1046,11 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       tr("Supported players on this platform: %1")
           .arg(supportedExternalPlayers.join(QStringLiteral(", ")));
 
+  auto *externalGroup = new QVBoxLayout;
+  externalGroup->setSpacing(0);
+  m_mainLayout->addLayout(externalGroup);
   auto *extSwitch = new ModernSwitch(this);
-  m_mainLayout->addWidget(new SettingsCard(
+  externalGroup->addWidget(new SettingsCard(
       ":/svg/dark/external-player.svg", tr("Enable External Player"),
       externalPlayerSupportText, extSwitch, ConfigKeys::ExtPlayerEnable,
       this));
@@ -951,6 +1058,13 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   
 
   
+  auto *externalReveal = new SettingsSubPanel(this);
+  externalGroup->addWidget(externalReveal);
+  auto *externalContent = new QVBoxLayout;
+  externalContent->setContentsMargins(0, 12, 0, 0);
+  externalContent->setSpacing(m_mainLayout->spacing());
+  externalReveal->contentLayout()->addLayout(externalContent);
+
   auto *playerPanel =
       new SettingsSubPanel(":/svg/dark/external-player.svg", this);
   auto *playerCombo = new PlayerComboBox(this);
@@ -1074,7 +1188,7 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   playerPanel->contentLayout()->addWidget(playerCombo);
   playerPanel->contentLayout()->addWidget(searchBtn);
 
-  m_mainLayout->addWidget(playerPanel);
+  externalContent->addWidget(playerPanel);
 
   
   connect(
@@ -1222,7 +1336,7 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
 
   argsPanel->contentLayout()->addWidget(argsLabel);
   argsPanel->contentLayout()->addWidget(argsEdit, 1);
-  m_mainLayout->addWidget(argsPanel);
+  externalContent->addWidget(argsPanel);
 
   
   auto *quickPlayPanel =
@@ -1245,7 +1359,7 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   quickPlayPanel->contentLayout()->addWidget(quickPlayLabel);
   quickPlayPanel->contentLayout()->addWidget(quickPlayDesc, 1);
   quickPlayPanel->contentLayout()->addWidget(quickPlaySwitch);
-  m_mainLayout->addWidget(quickPlayPanel);
+  externalContent->addWidget(quickPlayPanel);
 
   
   auto *directPanel =
@@ -1268,7 +1382,7 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   directPanel->contentLayout()->addWidget(directLabel);
   directPanel->contentLayout()->addWidget(directDesc, 1);
   directPanel->contentLayout()->addWidget(directSwitch);
-  m_mainLayout->addWidget(directPanel);
+  externalContent->addWidget(directPanel);
 
   
   
@@ -1320,29 +1434,15 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   replaceVLayout->addWidget(replaceLabel);
   replaceVLayout->addWidget(replaceEdit);
   replaceOuterLayout->addLayout(replaceVLayout, 1);
-  m_mainLayout->addWidget(replaceFrame);
+  externalContent->addWidget(replaceFrame);
 
-  
-  bool extEnabled =
-      ConfigStore::instance()->get<bool>(ConfigKeys::ExtPlayerEnable, false);
-  if (extEnabled) {
-    playerPanel->initExpanded();
-    argsPanel->initExpanded();
-    directPanel->initExpanded();
-    quickPlayPanel->initExpanded();
-  }
-  replaceFrame->setVisible(extEnabled);
-
-  connect(extSwitch, &ModernSwitch::toggled, playerPanel,
-          &SettingsSubPanel::setExpanded);
-  connect(extSwitch, &ModernSwitch::toggled, argsPanel,
-          &SettingsSubPanel::setExpanded);
-  connect(extSwitch, &ModernSwitch::toggled, directPanel,
-          &SettingsSubPanel::setExpanded);
-  connect(extSwitch, &ModernSwitch::toggled, quickPlayPanel,
-          &SettingsSubPanel::setExpanded);
-  connect(extSwitch, &ModernSwitch::toggled, replaceFrame,
-          &QWidget::setVisible);
+  playerPanel->initExpanded();
+  argsPanel->initExpanded();
+  directPanel->initExpanded();
+  quickPlayPanel->initExpanded();
+  if (ConfigStore::instance()->get<bool>(ConfigKeys::ExtPlayerEnable, false))
+    externalReveal->initExpanded();
+  connect(extSwitch, &ModernSwitch::toggled, externalReveal, &SettingsSubPanel::setExpanded);
 
   
   m_mainLayout->addStretch();

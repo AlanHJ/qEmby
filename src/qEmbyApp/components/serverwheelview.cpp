@@ -1,340 +1,403 @@
 #include "serverwheelview.h"
-#include <QVariantAnimation>
+
+#include <QCursor>
 #include <QEasingCurve>
-#include <QGraphicsOpacityEffect>
+#include <QGraphicsProxyWidget>
+#include <QGraphicsScene>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QScreen>
 #include <QWheelEvent>
-#include <QDateTime>
-#include <QMap>
 #include <QtMath>
-#include <QLabel>
-#include <QPushButton>
-#include <QFont>
+#include <cmath>
+#include <utility>
 
-ServerWheelView::ServerWheelView(QWidget* parent) : QWidget(parent) {
-    setAttribute(Qt::WA_StyledBackground, true);
-    setStyleSheet("ServerWheelView { background: transparent; }");
+namespace {
+constexpr int CardHeight = 72;
+constexpr qreal CardPitch = 79.0;
+constexpr qreal ArcStep = qDegreesToRadians(30.0);
+constexpr qreal Damping = 26.0;
+}
 
-    m_scrollAnim = new QVariantAnimation(this);
-    
-    m_scrollAnim->setEasingCurve(QEasingCurve::OutExpo);
-    m_scrollAnim->setDuration(450);
-    connect(m_scrollAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& val){
-        m_scrollOffset = val.toReal();
+ServerWheelView::ServerWheelView(QWidget *parent) : QGraphicsView(parent)
+{
+    setScene(new QGraphicsScene(this));
+    setFrameShape(QFrame::NoFrame);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    viewport()->setAutoFillBackground(false);
+    setMouseTracking(true);
+    setRenderHint(QPainter::Antialiasing);
+    setRenderHint(QPainter::SmoothPixmapTransform);
+
+    m_reveal.setStartValue(0.0);
+    m_reveal.setEndValue(1.0);
+    m_reveal.setDuration(240);
+    m_reveal.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&m_reveal, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        m_spread = value.toReal();
         updateLayout();
     });
+
+    m_frameTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_frameTimer, &QTimer::timeout, this, &ServerWheelView::advanceMotion);
+    m_snapTimer.setSingleShot(true);
+    m_snapTimer.setInterval(100);
+    connect(&m_snapTimer, &QTimer::timeout, this, [this] { scrollTo(qRound(m_target)); });
 }
 
-ServerWheelView::~ServerWheelView() {
-    clear();
+void ServerWheelView::addCard(QWidget *card, std::function<void()> onActivate, QWidget *actions)
+{
+    
+    auto *surface = new QWidget;
+    surface->setAttribute(Qt::WA_TranslucentBackground);
+    surface->setFixedSize(width(), CardHeight);
+    card->setParent(surface);
+    card->setGeometry(surface->rect());
+    auto *proxy = scene()->addWidget(surface);
+    proxy->setTransformOriginPoint(width() / 2.0, CardHeight / 2.0);
+    proxy->setCacheMode(QGraphicsItem::ItemCoordinateCache);
+    proxy->setData(0, count());
+    proxy->hide();
+    m_cards.append(Card{proxy, actions, std::move(onActivate)});
 }
 
-void ServerWheelView::addCard(QWidget* card) {
-    card->setParent(this);
-    auto* effect = new QGraphicsOpacityEffect(card);
-    card->setGraphicsEffect(effect);
-
-    installFilterRecursively(card);
-    m_items.append(card);
-
-    updateLayout();
-}
-
-void ServerWheelView::clear() {
-    m_scrollAnim->stop();
-    m_scrollOffset = 0.0;
+void ServerWheelView::clear()
+{
+    stopMotion();
+    m_reveal.stop();
+    m_spread = 0.0;
+    m_offset = m_target = 0.0;
     m_currentIndex = 0;
-    qDeleteAll(m_items);
-    m_items.clear();
+    m_hoverIndex = -1;
+    m_cards.clear();
+    scene()->clear(); 
 }
 
-int ServerWheelView::count() const {
-    return m_items.size();
+int ServerWheelView::count() const
+{
+    return m_cards.size();
 }
 
-void ServerWheelView::setCurrentIndex(int index, bool animated) {
-    int N = m_items.size();
-    if (N == 0) return;
+void ServerWheelView::setCurrentIndex(int index, bool animated)
+{
+    if (m_cards.isEmpty())
+        return;
 
-    index = index % N;
-    if (index < 0) index += N;
-
+    const int n = count();
+    const qreal delta = index - m_offset;
     if (animated) {
-        qreal delta = index - m_scrollOffset;
-        qreal wrapped_delta = delta - N * qRound(delta / static_cast<qreal>(N));
-        scrollTo(m_scrollOffset + wrapped_delta);
+        m_snapTimer.stop();
+        scrollTo(m_offset + delta - n * qRound(delta / n));
     } else {
-        m_scrollAnim->stop();
-        m_scrollOffset = index;
+        stopMotion();
+        m_offset = m_target = (index % n + n) % n;
         updateLayout();
     }
 }
 
-int ServerWheelView::currentIndex() const {
+int ServerWheelView::currentIndex() const
+{
     return m_currentIndex;
 }
 
-void ServerWheelView::setTransitionMode(bool active) {
-    m_isTransitioning = active;
-    if (active) {
-        m_scrollAnim->stop();
-        m_scrollOffset = m_currentIndex;
-    }
-    updateLayout();
-}
-
-void ServerWheelView::resizeEvent(QResizeEvent*) {
-    updateLayout();
-}
-
-void ServerWheelView::handleMousePress(QPoint globalPos) {
-    if (m_items.isEmpty()) return;
-    m_scrollAnim->stop();
-    m_isDragging = true;
-    m_dragStarted = false;
-    m_lastPos = globalPos;
-    m_dragVelocity = 0.0;
-    m_lastTime = QDateTime::currentMSecsSinceEpoch();
-}
-
-void ServerWheelView::handleMouseMove(QPoint globalPos) {
-    if (!m_isDragging) return;
-    qreal dy = globalPos.y() - m_lastPos.y();
-    if (!m_dragStarted && qAbs(dy) > 5) m_dragStarted = true;
-    if (m_dragStarted) {
-        qreal deltaOffset = -dy / 80.0;
-        qint64 now = QDateTime::currentMSecsSinceEpoch();
-        qint64 dt = now - m_lastTime;
-        if (dt > 0) m_dragVelocity = deltaOffset / dt * 16.0;
-
-        m_scrollOffset += deltaOffset;
-
-        m_lastPos = globalPos;
-        m_lastTime = now;
+void ServerWheelView::revealCards(bool reducedMotion)
+{
+    m_reducedMotion = reducedMotion;
+    m_reveal.stop();
+    if (reducedMotion) {
+        m_spread = 1.0;
         updateLayout();
+    } else {
+        m_reveal.start();
     }
 }
 
-bool ServerWheelView::handleMouseRelease() {
-    if (!m_isDragging) return false;
-    m_isDragging = false;
-    if (m_dragStarted) {
-        if (!m_items.isEmpty()) {
-            qreal target = qRound(m_scrollOffset + m_dragVelocity * 10.0);
-            scrollTo(target);
-        }
-        return true;
+void ServerWheelView::collapseCards()
+{
+    stopMotion();
+    m_reveal.stop();
+    m_offset = m_target = m_currentIndex;
+    m_spread = 0.0;
+    updateLayout();
+}
+
+void ServerWheelView::resizeEvent(QResizeEvent *event)
+{
+    QGraphicsView::resizeEvent(event);
+    setSceneRect(QRectF(viewport()->rect()));
+    updateLayout();
+}
+
+void ServerWheelView::hideEvent(QHideEvent *event)
+{
+    stopMotion();
+    m_reveal.stop();
+    m_offset = m_target = m_currentIndex;
+    if (m_spread > 0.0)
+        m_spread = 1.0;
+    showActions(-1);
+    updateLayout();
+    QGraphicsView::hideEvent(event);
+}
+
+void ServerWheelView::stopMotion()
+{
+    m_frameTimer.stop();
+    m_snapTimer.stop();
+    m_velocity = 0.0;
+    m_pressed = m_dragging = false;
+    m_pressedIndex = -1;
+}
+
+void ServerWheelView::scrollTo(qreal target)
+{
+    m_target = target;
+    const qreal distance = m_target - m_offset;
+    if (m_reducedMotion || qAbs(distance) < 0.001) {
+        m_frameTimer.stop();
+        m_velocity = 0.0;
+        m_offset = m_target;
+        updateLayout();
+        return;
     }
-    return false;
-}
-
-void ServerWheelView::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) handleMousePress(event->globalPosition().toPoint());
-    QWidget::mousePressEvent(event);
-}
-
-void ServerWheelView::mouseMoveEvent(QMouseEvent* event) {
-    handleMouseMove(event->globalPosition().toPoint());
-    QWidget::mouseMoveEvent(event);
-}
-
-void ServerWheelView::mouseReleaseEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) handleMouseRelease();
-    QWidget::mouseReleaseEvent(event);
-}
-
-bool ServerWheelView::eventFilter(QObject* obj, QEvent* event) {
-    if (event->type() == QEvent::MouseButtonPress) {
-        auto* me = static_cast<QMouseEvent*>(event);
-        if (me->button() == Qt::LeftButton) handleMousePress(me->globalPosition().toPoint());
-    }
-    else if (event->type() == QEvent::MouseMove) {
-        auto* me = static_cast<QMouseEvent*>(event);
-        handleMouseMove(me->globalPosition().toPoint());
-        if (m_dragStarted) return true;
-    }
-    else if (event->type() == QEvent::MouseButtonRelease) {
-        auto* me = static_cast<QMouseEvent*>(event);
-        if (me->button() == Qt::LeftButton) {
-            if (handleMouseRelease()) return true;
-        }
-    }
-    return QWidget::eventFilter(obj, event);
-}
-
-void ServerWheelView::wheelEvent(QWheelEvent* event) {
-    if (m_items.isEmpty()) return;
 
     
-    
-    qreal angleDelta = event->angleDelta().y();
-    qreal step = -angleDelta / 120.0; 
-
-    
-    qreal baseTarget = m_scrollAnim->state() == QAbstractAnimation::Running ?
-                           m_scrollAnim->endValue().toReal() : qRound(m_scrollOffset);
-
-    scrollTo(baseTarget + step);
-}
-
-void ServerWheelView::installFilterRecursively(QWidget* w) {
-    w->installEventFilter(this);
-    for (auto* child : w->findChildren<QWidget*>()) {
-        child->installEventFilter(this);
+    const qreal bound = Damping * distance;
+    m_velocity = qBound(qMin(0.0, bound), m_velocity, qMax(0.0, bound));
+    if (!m_frameTimer.isActive()) {
+        showActions(-1);
+        const qreal hz = screen() ? screen()->refreshRate() : 60.0;
+        m_frameClock.start();
+        m_frameTimer.start(qBound(6, qRound(1000.0 / qMax(hz, 60.0)), 16));
     }
 }
 
-void ServerWheelView::scrollTo(qreal target) {
-    m_scrollAnim->stop();
-    m_scrollAnim->setStartValue(m_scrollOffset);
-    m_scrollAnim->setEndValue(target);
-    m_scrollAnim->start();
+void ServerWheelView::advanceMotion()
+{
+    
+    const qreal dt = m_frameClock.nsecsElapsed() * 1e-9;
+    m_frameClock.restart();
+    const qreal error = m_offset - m_target;
+    const qreal impulse = (m_velocity + Damping * error) * dt;
+    const qreal decay = std::exp(-Damping * dt);
+    m_offset = m_target + (error + impulse) * decay;
+    m_velocity = (m_velocity - Damping * impulse) * decay;
+    if (qAbs(m_target - m_offset) < 0.001 && qAbs(m_velocity) < 0.03) {
+        m_frameTimer.stop();
+        m_offset = m_target;
+        m_velocity = 0.0;
+    }
+    updateLayout();
 }
 
-void ServerWheelView::updateLayout() {
-    int N = m_items.size();
-    if (N == 0) return;
-
-    int vh = height();
-    int vw = width();
-    int centerY = vh / 2;
-    int baseItemHeight = 72;
-
-    QMap<qreal, QWidget*> zOrderMap;
-
-    int newIndex = qRound(m_scrollOffset) % N;
-    if (newIndex < 0) newIndex += N;
-
-    if (newIndex != m_currentIndex) {
-        m_currentIndex = newIndex;
-        Q_EMIT currentIndexChanged(m_currentIndex);
+void ServerWheelView::wheelEvent(QWheelEvent *event)
+{
+    if (m_cards.isEmpty() || m_pressed) {
+        event->ignore();
+        return;
     }
 
-    for (int i = 0; i < N; ++i) {
-        QWidget* card = m_items[i];
-
-        qreal rawDelta = i - m_scrollOffset;
-        qreal logicalIdx = rawDelta - N * qRound(rawDelta / static_cast<qreal>(N));
-        qreal distance = qAbs(logicalIdx);
-
-        qreal opacity = qMax(0.0, 1.0 - distance * 0.4);
-        bool shouldHide = (opacity <= 0.0 || (m_isTransitioning && i != m_currentIndex));
-
+    const int pixels = event->pixelDelta().y();
+    const int angle = event->angleDelta().y();
+    if (!pixels && !angle && event->phase() != Qt::ScrollEnd) {
+        event->ignore();
+        return;
+    }
+    event->accept();
+    m_snapTimer.stop();
+    if (pixels) {
         
-        if (shouldHide) {
-            if (card->isVisible()) card->hide();
-            continue;
-        } else {
-            if (!card->isVisible()) card->show();
-        }
-
-        if (card->testAttribute(Qt::WA_TransparentForMouseEvents)) {
-            card->setAttribute(Qt::WA_TransparentForMouseEvents, false);
-        }
-
-        bool isDepthCard = (distance > 1.5);
-        if (card->property("isDepthCard").toBool() != isDepthCard) {
-            card->setProperty("isDepthCard", isDepthCard);
-        }
-
-        
-        if (isDepthCard) {
-            QWidget* actionContainer = nullptr;
-            if (card->property("cachedActionPtr").isValid()) {
-                actionContainer = reinterpret_cast<QWidget*>(card->property("cachedActionPtr").toULongLong());
-            } else {
-                for (auto* btn : card->findChildren<QPushButton*>()) {
-                    if (btn->objectName() == "action-edit-btn" && btn->parentWidget()) {
-                        actionContainer = btn->parentWidget();
-                        card->setProperty("cachedActionPtr", reinterpret_cast<qulonglong>(actionContainer));
-                        break;
-                    }
-                }
-            }
-            if (actionContainer && actionContainer->isVisible()) {
-                actionContainer->hide();
-            }
-        }
-
-        qreal angle = logicalIdx * (M_PI / 6.0);
-        qreal R = vh / 2.0;
-        qreal scale = qMax(0.5, 1.0 - distance * 0.2);
-
-        int projectedW = vw * scale;
-        int projectedH = baseItemHeight * scale;
-        int projectedX = (vw - projectedW) / 2;
-        int projectedY = centerY + R * qSin(angle) - projectedH / 2.0;
-
-        
-        QRect newGeometry(projectedX, projectedY, projectedW, projectedH);
-        if (card->geometry() != newGeometry) {
-            card->setGeometry(newGeometry);
-        }
-
-        for (auto* child : card->findChildren<QWidget*>()) {
-
-            if (qobject_cast<QLabel*>(child) || qobject_cast<QPushButton*>(child)) {
-                if (!child->property("originalFontSize").isValid()) {
-                    QFont f = child->font();
-                    qreal size = f.pixelSize() > 0 ? f.pixelSize() : f.pointSizeF();
-                    child->setProperty("originalFontSize", size);
-                    child->setProperty("usePixel", f.pixelSize() > 0);
-                }
-
-                qreal origSize = child->property("originalFontSize").toReal();
-                bool usePixel = child->property("usePixel").toBool();
-                int newSizeInt = qMax(1, qRound(origSize * scale));
-                int lastSizeInt = child->property("lastAppliedFontSize").toInt();
-
-                if (newSizeInt != lastSizeInt) {
-                    child->setProperty("lastAppliedFontSize", newSizeInt);
-
-                    QFont newFont = child->font();
-                    if (usePixel) {
-                        newFont.setPixelSize(newSizeInt);
-                    } else {
-                        newFont.setPointSizeF(newSizeInt);
-                    }
-                    child->setFont(newFont);
-                }
-            }
-
-            if (QLabel* label = qobject_cast<QLabel*>(child)) {
-                if (!label->property("originalIconSize").isValid() &&
-                    label->minimumWidth() == label->maximumWidth() &&
-                    label->minimumHeight() == label->maximumHeight() &&
-                    label->minimumWidth() > 0) {
-                    label->setProperty("originalIconSize", label->minimumWidth());
-                }
-
-                if (label->property("originalIconSize").isValid()) {
-                    int origIconSize = label->property("originalIconSize").toInt();
-                    int newSize = qMax(1, qRound(origIconSize * scale));
-                    int lastIconSize = label->property("lastAppliedIconSize").toInt();
-
-                    if (newSize != lastIconSize) {
-                        label->setProperty("lastAppliedIconSize", newSize);
-                        label->setFixedSize(newSize, newSize);
-                    }
-                }
-            }
-        }
-
-        if (auto* effect = qobject_cast<QGraphicsOpacityEffect*>(card->graphicsEffect())) {
+        m_frameTimer.stop();
+        m_velocity = 0.0;
+        m_offset -= pixels / CardPitch;
+        m_target = m_offset;
+        m_snapTimer.start();
+        updateLayout();
+    } else if (angle) {
+        const qreal step = -angle / 120.0;
+        qreal base = m_target;
+        if (step * (m_target - m_offset) < 0.0) {
             
-            if (!qFuzzyCompare(effect->opacity(), opacity)) {
-                effect->setOpacity(opacity);
-            }
-            bool enableEffect = opacity < 0.99;
-            if (effect->isEnabled() != enableEffect) {
-                effect->setEnabled(enableEffect);
-            }
+            base = m_offset;
+            if (angle % 120 == 0)
+                base = step < 0.0 ? std::ceil(m_offset) : std::floor(m_offset);
+        }
+        const qreal target = base + step;
+        if (!qFuzzyIsNull(target - qRound(target)))
+            m_snapTimer.start();
+        scrollTo(target);
+    }
+    if (event->phase() == Qt::ScrollEnd) {
+        m_snapTimer.stop();
+        scrollTo(qRound(m_target));
+    }
+}
+
+void ServerWheelView::mousePressEvent(QMouseEvent *event)
+{
+    const QPoint pos = event->position().toPoint();
+    const int index = cardAt(pos);
+    if (event->button() != Qt::LeftButton || m_cards.isEmpty()) {
+        QGraphicsView::mousePressEvent(event);
+        return;
+    }
+    if (index >= 0) {
+        const auto &card = m_cards.at(index);
+        const QPointF local = card.proxy->mapFromScene(mapToScene(pos));
+        if (card.actions && card.actions->isVisible() && card.actions->geometry().contains(local.toPoint())) {
+            QGraphicsView::mousePressEvent(event);
+            return;
+        }
+    }
+
+    stopMotion();
+    m_pressed = true;
+    m_pressedIndex = index;
+    m_lastPos = event->position();
+    m_dragClock.start();
+    event->accept();
+}
+
+void ServerWheelView::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!m_pressed) {
+        showActions(cardAt(event->position().toPoint()));
+        QGraphicsView::mouseMoveEvent(event);
+        return;
+    }
+
+    event->accept();
+    const qreal dy = event->position().y() - m_lastPos.y();
+    if (!m_dragging && qAbs(dy) <= 4.0)
+        return;
+    m_dragging = true;
+
+    
+    const qreal dt = qMax(0.001, m_dragClock.nsecsElapsed() * 1e-9);
+    m_dragClock.restart();
+    const qreal delta = -dy / CardPitch;
+    m_velocity += (delta / dt - m_velocity) * (1.0 - std::exp(-dt / 0.045));
+    m_lastPos = event->position();
+    m_offset += delta;
+    updateLayout();
+}
+
+void ServerWheelView::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton || !m_pressed) {
+        QGraphicsView::mouseReleaseEvent(event);
+        return;
+    }
+
+    event->accept();
+    m_pressed = false;
+    if (m_dragging) {
+        m_dragging = false;
+        m_velocity *= std::exp(-m_dragClock.elapsed() / 45.0);
+        const qreal coast = m_reducedMotion ? 0.0 : qBound(-2.5, m_velocity * 0.115, 2.5);
+        scrollTo(qRound(m_offset + coast));
+        return;
+    }
+
+    const int index = cardAt(event->position().toPoint());
+    if (index < 0 || index != m_pressedIndex) {
+        scrollTo(qRound(m_offset));
+        return;
+    }
+
+    
+    const bool activate = isNearCenter(index);
+    const auto onActivate = m_cards.at(index).onActivate;
+    setCurrentIndex(index, true);
+    if (activate)
+        onActivate();
+}
+
+bool ServerWheelView::viewportEvent(QEvent *event)
+{
+    if (event->type() == QEvent::Leave)
+        showActions(-1);
+    return QGraphicsView::viewportEvent(event);
+}
+
+int ServerWheelView::cardAt(const QPoint &position) const
+{
+    auto *item = itemAt(position);
+    return item ? item->data(0).toInt() : -1;
+}
+
+bool ServerWheelView::isNearCenter(int index) const
+{
+    const int diff = qAbs(index - m_currentIndex);
+    return qMin(diff, count() - diff) <= 1;
+}
+
+bool ServerWheelView::isSettled() const
+{
+    return !m_dragging && !m_frameTimer.isActive() && !m_snapTimer.isActive() && m_spread == 1.0;
+}
+
+void ServerWheelView::showActions(int index)
+{
+    if (index >= 0 && (!isSettled() || !isNearCenter(index)))
+        index = -1;
+    if (index == m_hoverIndex)
+        return;
+    if (m_hoverIndex >= 0 && m_cards.at(m_hoverIndex).actions)
+        m_cards.at(m_hoverIndex).actions->hide();
+    m_hoverIndex = index;
+    if (index >= 0 && m_cards.at(index).actions)
+        m_cards.at(index).actions->show();
+}
+
+void ServerWheelView::updateLayout()
+{
+    const int n = count();
+    if (!n)
+        return;
+
+    const int center = (qRound(m_offset) % n + n) % n;
+    const bool changed = center != m_currentIndex;
+    m_currentIndex = center;
+
+    const qreal centerY = viewport()->height() / 2.0;
+    if (centerY <= 0.0)
+        return;
+    const qreal centerCorrection = CardPitch - centerY * ArcStep;
+    for (int i = 0; i < n; ++i) {
+        auto *proxy = m_cards.at(i).proxy;
+        const qreal delta = i - m_offset;
+        const qreal position = delta - n * qRound(delta / n);
+        const qreal distance = qAbs(position);
+        if (distance >= 2.5 || (m_spread == 0.0 && i != center)) {
+            if (proxy->isVisible())
+                proxy->hide();
+            continue;
         }
 
-        zOrderMap.insert(-distance, card);
+        
+        const qreal t = distance / 2.5;
+        const qreal depth = t * t * (3.0 - 2.0 * t);
+        const qreal side = qMin(1.0, distance);
+        const qreal reveal = 1.0 - (1.0 - m_spread) * side;
+
+        
+        
+        const qreal focus = 1.0 - side * side * (3.0 - 2.0 * side);
+        const qreal y = centerY * std::sin(position * ArcStep) + position * centerCorrection * focus;
+        proxy->setPos(0.0, centerY - CardHeight / 2.0 + y * (0.88 + 0.12 * reveal));
+        proxy->setScale(1.0 - 0.50 * depth);
+        proxy->setOpacity((1.0 - depth) * (1.0 + 0.8 * depth * depth) * reveal);
+        proxy->setZValue(-distance);
+        if (!proxy->isVisible())
+            proxy->show();
     }
 
-    for (auto* card : zOrderMap.values()) {
-        card->raise();
-    }
+    if (isSettled() && isVisible() && viewport()->underMouse())
+        showActions(cardAt(viewport()->mapFromGlobal(QCursor::pos())));
+    else
+        showActions(-1);
+    if (changed)
+        Q_EMIT currentIndexChanged(center);
 }

@@ -65,6 +65,7 @@ public:
     
     
     static QString toMpvHttpProxy(const QNetworkProxy& proxy);
+    static bool isLoopbackOrLocal(const QString& host);
 
     
     QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) const;
@@ -83,8 +84,6 @@ private:
     
     
     const ServerProfile* findServerByHost(const QString& host) const;
-
-    static bool isLoopbackOrLocal(const QString& host);
 
     void onConfigStoreChanged(const QString& key);
 

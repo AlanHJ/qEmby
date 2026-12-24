@@ -11,7 +11,10 @@ class MediaItemUtils
     Q_DECLARE_TR_FUNCTIONS(MediaItemUtils)
 public:
     static QString releaseDateText(const MediaItem& item);
+    
+    static QString recoveredPathText(const QString &text, const QList<MediaSourceInfo> &sources);
     static QStringList displayTags(const MediaItem& item);
+    static QString loadedSearchText(const MediaItem& item);
     static MediaItem withMissingDisplayMetadata(MediaItem item, const MediaItem& detail);
     static QStringList personBiographicalDetails(const MediaItem& item);
     static QString effectiveSeriesTitle(

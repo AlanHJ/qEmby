@@ -2,7 +2,11 @@
 #define PLAYERVIEW_H
 
 #include "../baseview.h"
+#include "../../utils/windowplacement.h"
+#include "../../utils/videoresize.h"
+#include <QElapsedTimer>
 #include "../../components/mpvwidget.h"
+#include "../../components/playereffecttransition.h"
 #include "../../components/modernslider.h"
 #include "../../components/loadingoverlay.h" 
 #include "../../components/playerdanmakucontroller.h"
@@ -11,6 +15,7 @@
 #include <services/introdb/introdbservice.h>
 
 #include <QVariant>
+#include <QUrl>
 #include <QFuture>
 #include <QPromise>
 #include <QSharedPointer>
@@ -29,16 +34,26 @@
 #include <QKeyEvent>
 #include <QProgressBar>
 #include <QHash>
+#include <QList>
 #include <QPointer>
+#include <optional>
 
 class QEmbyCore;
+class ElidedLabel;
+class RecognitionStatusLabel;
 class PlayerOverlayDialog;
+class ModernScrollPanel;
 class PlayerMediaSwitcherPanel;
 class PlayerOsdLayer;
+namespace QEmbyPluginPlayback { class Session; }
+namespace QEmbyPluginPlaybackHud { struct Provider; struct Options; struct QuickToggle; struct Reveal; }
+class QHBoxLayout;
+class QScrollArea;
 class PlayerSeekIndicator;
 class PlayerPreviewController;
 class PlayerLongPressHandler;
 class PlayerStatisticsOverlay;
+class MpvInfoDialog;
 class NativeDanmakuOverlay;
 class DanmakuProgressSlider;
 class QVBoxLayout;
@@ -49,8 +64,15 @@ public:
     explicit PlayerView(QEmbyCore *core, QWidget *parent = nullptr);
     ~PlayerView() override;
     void prepareForStackLeave() override;
+#ifdef Q_OS_WIN
+    bool handleWindowSizing(void *message, qintptr *result) const
+    {
+        return m_videoResize.handleSizing(message, result);
+    }
+#endif
 
     
+    void showPlaybackPreparation(quint64 intent, const QString &title, QElapsedTimer elapsed);
     void playMedia(const QString &mediaId, const QString &title, const QString &streamUrl, long long startPositionTicks = 0, const QVariant& sourceInfoVar = QVariant());
 
     
@@ -89,6 +111,7 @@ private slots:
     void onVolumeSliderMoved(int value);
 
     void showSpeedMenu();
+    void showQualityMenu();
     void showAudioMenu();
     void showSubtitleMenu();
     void showDanmakuMenu();
@@ -116,7 +139,10 @@ private slots:
 private:
     void setupUi();
     void updateTitleElision();
+    void adjustWindowToVideo(QSize displaySize);
     void updateOverlayLayout();
+    void updateHudDensity();
+    void updateDanmakuInsets();
     void syncWindowControlIcons();
     void clearMediaSwitcherCache();
     void setMediaSwitcherError(const QString &message);
@@ -168,7 +194,18 @@ private:
 
     QPushButton* createHudButton(const QString& iconPath, const QSize& size = QSize(24, 24));
     QString formatTime(double seconds, double totalSeconds) const;
-    void applySubtitleStyleSettings();
+    void capturePlaybackTracks();
+    void applyPlaybackTracks(const QVariantList &tracks);
+    void reloadCurrentStream(bool shouldPlay);
+    MpvWidget::SourceKind playbackSourceKind() const;
+    bool supportsVideoQuality() const;
+    bool isCurrentPlayback(quint64 generation) const;
+    void updateQualityButton();
+    void applyVideoQuality(VideoQuality quality, const MediaSourceInfo &source, int audioIndex);
+    QCoro::Task<MediaSourceInfo> negotiateVideoQuality(VideoQuality quality, int audioIndex);
+    QCoro::Task<void> openInitialStream(QString url, QString session, long long startTicks);
+    QCoro::Task<void> switchVideoQuality(VideoQuality quality, int audioIndex = -2);
+    QCoro::Task<void> startPlaybackSession(QString negotiatedSession, long long ticks);
     void resumePlaybackAfterFinishedSeek();
 
     
@@ -183,8 +220,13 @@ private:
     int findSubtitleTrackIdByPath(const QString &absPath) const;
     
     void showToast(const QString& msg);
-    void updateStatisticsDisplay();
-    void setScaleIcon(); 
+    void requestPlaybackMetrics();
+    void discardPlaybackMetrics();
+    void updateStatisticsDisplay(const QVariantMap &metrics);
+    void setScaleIcon();
+    void applyVideoScale(int mode);
+    void syncFullscreenScale();
+    void preparePlaybackWindow(bool newItem);
     QString formatDanmakuProviderLabel(QString provider) const;
     QString formatDanmakuSourceServiceLabel(QString provider,
                                             QString serverName) const;
@@ -196,8 +238,10 @@ private:
     QCoro::Task<void> requestIntroDBSegments();
     void checkAndSkipSegment(double position);
 
-    void showCenteredPopup(QWidget* popup, QPushButton* btn); 
-    QWidget* m_activePopup = nullptr; 
+    void showPlayerMenu(ModernScrollPanel *panel, QPushButton *anchor);
+    void closePlayerMenu();
+    QPointer<ModernScrollPanel> m_activePopup;
+    QPointer<QPushButton> m_menuAnchor;
     QPointer<PlayerOverlayDialog> m_activePlayerDialog;
 
     
@@ -216,7 +260,13 @@ private:
     QWidget *m_topHUD;
     QWidget *m_bottomHUD;
     QVBoxLayout *m_bottomControlsLayout = nullptr;
+    QHBoxLayout *m_controlGroups = nullptr;
+    QHBoxLayout *m_transportLayout = nullptr;
+    QHBoxLayout *m_actionLayout = nullptr;
+    QList<QPushButton *> m_hudIconButtons;
+    bool m_compactHud = false;
     PlayerStatisticsOverlay *m_statisticsOverlay;
+    QPointer<MpvInfoDialog> m_mpvInfoDialog;
     LoadingOverlay *m_loadingOverlay; 
 
     
@@ -244,6 +294,7 @@ private:
 
     QPushButton *m_backBtn;
     QLabel *m_titleLabel;
+    RecognitionStatusLabel *m_recognitionStatus = nullptr;
     QPushButton *m_minBtn;
     QPushButton *m_maxBtn;
     QPointer<QWidget> m_observedPlayerWindow;
@@ -270,6 +321,7 @@ private:
     QTimer *m_toastTimer;
 
     QPushButton *m_speedBtn = nullptr;
+    QPushButton *m_qualityBtn = nullptr;
     QPushButton *m_mediaSwitchBtn = nullptr;
     QPushButton *m_audioBtn = nullptr;
     QPushButton *m_subtitleBtn = nullptr;
@@ -278,9 +330,35 @@ private:
     QPushButton *m_scaleBtn = nullptr;      
     QPushButton *m_fullscreenBtn = nullptr; 
     PlayerMediaSwitcherPanel *m_mediaSwitchDrawer = nullptr;
+    QScrollArea *m_mediaSwitchScroll = nullptr;
     int m_bottomHudBaseHeight = 110;
 
     PlayerDanmakuController *m_danmakuController = nullptr;
+    QList<QPointer<QEmbyPluginPlayback::Session>> m_playbackPlugins;
+    struct PlaybackHudToggle {
+        QPointer<QEmbyPluginPlayback::Session> session;
+        const QEmbyPluginPlaybackHud::Provider *provider;
+        const QEmbyPluginPlaybackHud::Options *options;
+        const QEmbyPluginPlaybackHud::QuickToggle *quickToggle;
+        const QEmbyPluginPlaybackHud::Reveal *reveal;
+        bool applied = false;
+        std::optional<bool> pendingTransition;
+        QString unavailableReason;
+    };
+    QHash<QString, PlaybackHudToggle> m_playbackHudToggles;
+    bool m_playbackPluginAnimation = false;
+    PlayerEffectTransition *m_playbackEffectTransition = nullptr;
+    PlayerEffectTransition::HudButton m_pendingEffectButton;
+    bool m_playbackEffectEnabled = false;
+    QString m_revealId;
+    double m_revealCoverage = 0;
+    void finishPlaybackReveal();
+    void cancelPlaybackEffect();
+    void addPlaybackQuickToggles(QHBoxLayout *layout);
+    void setPlaybackPluginAnimation(bool animation);
+    void showPlaybackPluginOptions(const QString &id, bool settings);
+    QCoro::Task<void> resolvePlaybackPluginSeriesAnimation(QString seriesId);
+    QPointer<QEmbyPluginPlayback::Session> m_aiSubtitles;
 
     QGraphicsOpacityEffect *m_topOpacity;
     QGraphicsOpacityEffect *m_bottomOpacity;
@@ -297,21 +375,29 @@ private:
     QString m_currentPlaySessionId; 
     MediaItem m_currentMediaItem;
     MediaSourceInfo m_currentMediaSourceInfo;
+    MediaSourceInfo m_transcodeSource;
+    VideoQuality m_videoQuality;
+    bool m_qualityChanging = false;
+    quint64 m_cardIntent = 0;
+    QElapsedTimer m_cardElapsed;
+    bool m_waitingForInitialStream = false;
+    QHash<QUrl, int> m_externalSubtitleIndices;
     
     
     QString m_originalStreamUrl; 
     QVariant m_currentSourceInfoVar; 
 
     bool m_isPlaying;
-    bool m_isBuffering = false; 
+    bool m_openingStream = false;
+    bool m_isBuffering = false;
     bool m_isSeeking = false;   
     bool m_playerChromeVisible = true;
     
     double m_currentPosition;
     double m_totalDuration = 0.0; 
     double m_pendingSeekSeconds = 0.0;
-    bool m_windowRestorePending = false;
-    bool m_windowRestoreShouldPlay = false;
+    bool m_reloadPending = false;
+    bool m_reloadShouldPlay = false;
     double m_osdSeekPreviewPosition = -1.0;
     
     double m_currentSpeed = 1.0;
@@ -324,8 +410,14 @@ private:
     bool m_showNetworkSpeed = true; 
     bool m_useRelayNetworkSpeed = false;
     bool m_showStatisticsOverlay = false; 
+    bool m_fileLoaded = false;
+    quint64 m_metricsScope = 0;
+    qsizetype m_metricsPending = 0;
+    QVariantMap m_playbackMetrics;
     qint64 m_effectiveNetworkSpeed = 0;
-    bool m_hasSetVideoSize = false; 
+    bool m_hasSetVideoSize = false;
+    QSize m_pendingVideoSize;
+    WindowUtils::Placement m_pendingPlacement;
     bool m_hasReportedStop = false; 
     bool m_isPlaybackFinished = false;
     bool m_autoPlayAdvanceInProgress = false;
@@ -353,6 +445,7 @@ private:
     
     QString m_switcherCacheMediaId;
     bool m_switcherCacheReady = false;
+    bool m_switcherHudPrepared = false;
     QFuture<void> m_switcherLoadFuture;
     QSharedPointer<QPromise<void>> m_switcherLoadPromise;
     quint64 m_switcherLoadGeneration = 0;
@@ -369,8 +462,9 @@ private:
 
     QString m_fullTitle;
     
-    QRect m_originalGeometry;
-    bool m_wasMaximized = false;
+    WindowUtils::WindowPreferences m_windowPrefs;
+    WindowUtils::VideoResize m_videoResize{this};
+    bool m_fullscreenScaleActive = false;
     QPoint m_dragPos;
     QPoint m_lastMousePos; 
     bool m_didDrag = false; 

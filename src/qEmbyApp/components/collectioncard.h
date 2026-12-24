@@ -1,6 +1,8 @@
 #ifndef COLLECTIONCARD_H
 #define COLLECTIONCARD_H
 
+#include "../utils/cardhovercomet.h"
+
 #include <QFrame>
 #include <QPoint>
 #include <QPixmap>
@@ -15,6 +17,7 @@ class QResizeEvent;
 
 class CollectionCard : public QFrame {
     Q_OBJECT
+    Q_PROPERTY(QColor hoverCometColor MEMBER m_hoverCometColor)
 
 public:
     explicit CollectionCard(const QString& itemId,
@@ -54,6 +57,8 @@ private:
     int m_childCount;
     QString m_type;        
     QPixmap m_image;
+    CardHoverComet m_hoverComet;
+    QColor m_hoverCometColor;
     bool m_selected = false;
     bool m_dragging = false;
     bool m_pressCandidate = false;

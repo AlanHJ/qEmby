@@ -4,6 +4,7 @@
 #include <QCache>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
+#include <QHash>
 #include <QObject>
 #include <QPixmap>
 #include <QPointer>
@@ -30,9 +31,27 @@ public:
     bool hasComments() const;
     void setDanmakuVisible(bool visible);
     void setBottomSubtitleProtected(bool enabled);
+    void setHudInsets(int top, int bottom);
     bool isActive() const;
+    bool isDrivingRepaints() const;
     qreal beginFrame();
     void paint(QPainter &painter, qreal positionMs);
+    
+    
+    
+    struct SpritePlacement {
+        int spriteId = -1;
+        int source = -1;
+        qreal x = 0.0;
+        qreal y = 0.0;
+    };
+    bool collectActiveSprites(qreal positionMs, QVector<SpritePlacement> *out);
+    void recordSpriteDraw(int source, bool drawn, qreal x = 0.0);
+    QImage spriteImage(int spriteId) const;      
+    QRectF clipSurface() const;                  
+    QRectF videoRect() const;
+    qreal contentOpacity() const;                
+    quint64 spriteCacheEpoch() const;            
     void invalidateGraphicsCache();
     void setGraphicsAvailable(bool available);
 
@@ -50,6 +69,10 @@ private:
     void invalidateWork();
     void updatePresentation();
     void updateActiveItems(qreal positionMs, bool rebuild = false);
+    void updateResizeHold(qreal positionMs);
+    void advanceFrameStats(qreal position);
+    const QPixmap *visibleSprite(const NativeDanmakuLayout::Item &item, qreal position,
+                                 const QRectF &clip, QPointF &origin);
     void prepareSprites();
     void syncPlaybackClock(bool anchor = false);
     void synchronizePosition(double seconds, bool discontinuity = false);
@@ -75,10 +98,13 @@ private:
     
     QSizeF m_motionReferenceSize;
     NativeDanmakuLayout::Cancellation m_cancelled;
+    NativeDanmakuLayout::Cancellation m_spriteCancelled;
     QFutureWatcher<NativeDanmakuLayout::Schedule> m_layoutWatcher;
     QFutureWatcher<QVector<PreparedSprite>> m_spriteWatcher;
     QCache<int, QPixmap> m_spriteCache{64 * 1024}; 
     QSet<int> m_failedSprites;
+    QHash<int, QElapsedTimer> m_waitingForDraw; 
+    qreal m_maxFirstDrawWaitMs = 0.0;
     QVector<int> m_activeIndexes;
     QTimer m_rebuildTimer;
     QTimer m_frameWatchdog;
@@ -95,12 +121,14 @@ private:
     qreal m_maxSpriteInstallMs = 0.0;
     qreal m_maxSpriteBatchMs = 0.0;
     QSizeF m_videoSize;
+    int m_hudTop = 0;
+    int m_hudBottom = 0;
     qreal m_panscan = 0.0;
     bool m_keepAspect = true;
     bool m_videoUnscaled = false;
     quint64 m_generation = 0;
     quint64 m_layoutGeneration = 0;
-    quint64 m_spriteGeneration = 0;
+    quint64 m_spriteCacheEpoch = 0;
     qreal m_spriteDpr = 1.0;
     qreal m_lastPositionMs = -1.0;
     int m_nextIndex = 0;
@@ -109,6 +137,16 @@ private:
     int m_spriteMisses = 0;
     qreal m_maxFrameGapMs = 0.0;
     qreal m_lastFramePositionMs = -1.0;
+    qreal m_resizeHoldMs = 0.0;
+    struct ScrollSample {
+        int source = -1;
+        qreal x = 0.0;
+    };
+    ScrollSample m_pendingScroll;
+    ScrollSample m_submittedScroll;
+    qreal m_scrollDistancePx = 0.0;
+    qreal m_scrollElapsedMs = 0.0;
+    qreal m_maxScrollStepPx = 0.0;
     qreal m_frozenFramePositionMs = -1.0;
     qreal m_minFrameStepMs = -1.0;
     qreal m_maxFrameStepMs = 0.0;

@@ -26,6 +26,19 @@ FavoritesView::FavoritesView(QEmbyCore* core, QWidget *parent)
     
     
     setupUi();
+    connect(m_core->serverManager(), &ServerManager::activeServerChanged, this,
+            [this](const ServerProfile &profile) {
+                if (m_serverId.isEmpty() || (profile.id == m_serverId && profile.userId == m_userId))
+                    return;
+                ++m_loadGeneration;
+                m_serverId.clear();
+                m_userId.clear();
+                for (auto *gallery : {m_moviesGallery, m_seriesGallery, m_collectionsGallery,
+                                      m_playlistsGallery, m_peopleGallery, m_foldersGallery}) {
+                    gallery->setItems({});
+                    gallery->parentWidget()->hide();
+                }
+            });
 }
 
 void FavoritesView::setupUi()
@@ -180,103 +193,54 @@ void FavoritesView::showEvent(QShowEvent* event)
 
 QCoro::Task<void> FavoritesView::loadFavoritesData()
 {
-    auto* mediaService = m_core->mediaService();
-    
     QPointer<FavoritesView> guard(this);
+    QPointer<MediaService> service(m_core->mediaService());
+    const auto profile = m_core->serverManager()->activeProfile();
+    if (!profile.isValid())
+        co_return;
+
+    m_serverId = profile.id;
+    m_userId = profile.userId;
+    const quint64 generation = ++m_loadGeneration;
+    const bool isTile = LibraryArtworkManager::instance()->fallbackViewMode() == QLatin1String("tile");
+    const bool showFolders = ConfigStore::instance()->get<bool>(
+        ConfigKeys::forServer(profile.id, ConfigKeys::ShowFavoriteFolders), false);
 
     
-    bool isTileFav = LibraryArtworkManager::instance()->fallbackViewMode() == QLatin1String("tile");
-    MediaCardDelegate::CardStyle favStyle = isTileFav ? MediaCardDelegate::LibraryTile : MediaCardDelegate::Poster;
-    int favGalleryHeight = isTileFav ? 230 : 300;
-    auto applyStyle = [&](HorizontalListViewGallery* g) {
-        if (g) { g->setCardStyle(favStyle); g->setFixedHeight(favGalleryHeight); }
+    struct Section {
+        QPointer<HorizontalListViewGallery> gallery;
+        QCoro::Task<QList<MediaItem>> (*fetch)(MediaService *);
     };
-    applyStyle(m_moviesGallery);
-    applyStyle(m_seriesGallery);
-    applyStyle(m_collectionsGallery);
-    applyStyle(m_playlistsGallery);
-    applyStyle(m_foldersGallery);
-    
+    const Section sections[] = {
+        {m_moviesGallery, [](MediaService *s) { return s->getFavoriteMovies(50); }},
+        {m_seriesGallery, [](MediaService *s) { return s->getFavoriteSeries(50); }},
+        {m_collectionsGallery, [](MediaService *s) { return s->getFavoriteCollections(50); }},
+        {m_playlistsGallery, [](MediaService *s) { return s->getFavoritePlaylists(50); }},
+        {m_peopleGallery, [](MediaService *s) { return s->getFavoritePeople(50); }},
+        {m_foldersGallery, [](MediaService *s) { return s->getFavoriteFolders(50); }},
+    };
 
-    
-    try {
-        QList<MediaItem> movies = co_await mediaService->getFavoriteMovies(50);
-        if (!guard) co_return; 
-        m_moviesGallery->setItems(movies);
-        if (m_moviesHeader && m_moviesHeader->parentWidget()) {
-            m_moviesHeader->parentWidget()->setVisible(!movies.isEmpty());
+    for (const auto section : sections) {
+        if (!guard || !service || !section.gallery || generation != m_loadGeneration)
+            co_return;
+        if (section.gallery == m_foldersGallery && !showFolders) {
+            section.gallery->parentWidget()->hide();
+            continue;
         }
-    } catch (const std::exception& e) {
-        qDebug() << "Failed to fetch favorite movies: " << e.what();
-    }
-
-    
-    try {
-        QList<MediaItem> series = co_await mediaService->getFavoriteSeries(50);
-        if (!guard) co_return;
-        m_seriesGallery->setItems(series);
-        if (m_seriesHeader && m_seriesHeader->parentWidget()) {
-            m_seriesHeader->parentWidget()->setVisible(!series.isEmpty());
+        if (section.gallery != m_peopleGallery) {
+            section.gallery->setCardStyle(isTile ? MediaCardDelegate::LibraryTile : MediaCardDelegate::Poster);
+            section.gallery->setFixedHeight(isTile ? 230 : 300);
         }
-    } catch (const std::exception& e) {
-        qDebug() << "Failed to fetch favorite series: " << e.what();
-    }
-
-    
-    try {
-        QList<MediaItem> collections = co_await mediaService->getFavoriteCollections(50);
-        if (!guard) co_return;
-        m_collectionsGallery->setItems(collections);
-        if (m_collectionsHeader && m_collectionsHeader->parentWidget()) {
-            m_collectionsHeader->parentWidget()->setVisible(!collections.isEmpty());
-        }
-    } catch (const std::exception& e) {
-        qDebug() << "Failed to fetch favorite collections: " << e.what();
-    }
-
-    
-    try {
-        QList<MediaItem> playlists = co_await mediaService->getFavoritePlaylists(50);
-        if (!guard) co_return;
-        m_playlistsGallery->setItems(playlists);
-        if (m_playlistsHeader && m_playlistsHeader->parentWidget()) {
-            m_playlistsHeader->parentWidget()->setVisible(!playlists.isEmpty());
-        }
-    } catch (const std::exception& e) {
-        qDebug() << "Failed to fetch favorite playlists: " << e.what();
-    }
-
-    
-    try {
-        QList<MediaItem> people = co_await mediaService->getFavoritePeople(50);
-        if (!guard) co_return;
-        m_peopleGallery->setItems(people);
-        if (m_peopleHeader && m_peopleHeader->parentWidget()) {
-            m_peopleHeader->parentWidget()->setVisible(!people.isEmpty());
-        }
-    } catch (const std::exception& e) {
-        qDebug() << "Failed to fetch favorite people: " << e.what();
-    }
-    
-    
-    
-    QString sid = m_core->serverManager()->activeProfile().id;
-    bool showFavFolders = ConfigStore::instance()->get<bool>(
-        ConfigKeys::forServer(sid, ConfigKeys::ShowFavoriteFolders), false);
-
-    if (!showFavFolders) {
-        if (m_foldersHeader && m_foldersHeader->parentWidget())
-            m_foldersHeader->parentWidget()->setVisible(false);
-    } else {
         try {
-            QList<MediaItem> folders = co_await mediaService->getFavoriteFolders(50);
-            if (!guard) co_return;
-            m_foldersGallery->setItems(folders);
-            if (m_foldersHeader && m_foldersHeader->parentWidget()) {
-                m_foldersHeader->parentWidget()->setVisible(!folders.isEmpty());
-            }
-        } catch (const std::exception& e) {
-            qDebug() << "Failed to fetch favorite folders: " << e.what();
+            const auto items = co_await section.fetch(service.data());
+            if (!guard || generation != m_loadGeneration || !section.gallery)
+                co_return;
+            section.gallery->setItems(items);
+            section.gallery->parentWidget()->setVisible(!items.isEmpty());
+        } catch (const std::exception &) {
+            if (!guard || generation != m_loadGeneration)
+                co_return;
+            qWarning() << "[FavoritesView] Failed to load favorites section | generation:" << generation;
         }
     }
 }

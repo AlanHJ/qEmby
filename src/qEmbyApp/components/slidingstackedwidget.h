@@ -8,8 +8,6 @@
 #include <QList>
 #include <QPointer>
 
-class QLabel;
-
 
 class SlidingStackedWidget : public QStackedWidget
 {
@@ -31,6 +29,7 @@ public:
     
     void slideInIdx(int idx, SlideDirection direction = Automatic);
     void slideInWgt(QWidget *widget, SlideDirection direction = Automatic);
+    void finishAnimation();
     void disposeWidgetWhenSafe(QWidget *widget);
 
 Q_SIGNALS:
@@ -50,7 +49,6 @@ private:
     bool m_isAnimating;
     int m_nextIndex;
     QList<QPointer<QWidget>> m_pendingWidgetDisposals;
-    QLabel* m_snapshotLabel = nullptr; 
 };
 
 #endif 

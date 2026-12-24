@@ -1,11 +1,17 @@
 #include "homeview.h"
+#include <memory>
+#include <QElapsedTimer>
 #include "../../utils/servericonutils.h"
 #include "../../components/minimusicplayer.h"
 #include "../../managers/musicplaybackmanager.h"
 #include "../../components/sidebarlibraryrow.h"
 #include "../../components/searchcompleterpopup.h"
+#include "../../components/searchscopelineedit.h"
 #include "../../components/downloadmanagerdialog.h"
 #include "../../components/elidedlabel.h"
+#include "../../components/fieldpopup.h"
+#include "../../components/loadingoverlay.h"
+#include "../../components/sidebarserverdelegate.h"
 #include "../../components/moderntoast.h"
 #include "../../components/slidingstackedwidget.h"
 #include "../../components/webdavsyncdialog.h"
@@ -13,6 +19,7 @@
 #include "../../managers/searchhistorymanager.h"
 #include "../../managers/playbackmanager.h"
 #include "../../utils/smoothscrollcontroller.h"
+#include "../../utils/windowutils.h"
 #include "../admin/manageview.h" 
 #include "../media/detailview.h"
 #include "../media/libraryview.h"
@@ -30,15 +37,18 @@
 #include <QApplication>
 #include <QAbstractItemView>
 #include <QAbstractItemModel>
-#include <QBoxLayout>
 #include <QCompleter>
 #include <QCursor>
 #include <QDebug>
 #include <QEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
+#include <QGridLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QHideEvent>
+#include <QIcon>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -49,24 +59,31 @@
 #include <QScrollBar>
 #include <QSize>
 #include <QShowEvent>
+#include <QShortcut>
 #include <QStringListModel>
+#include <QStyle>
 #include <QTimer>
+#include <QTransform>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <models/profile/serverprofile.h>
 #include <qembycore.h>
 #include <qcorotask.h>
+#include <services/auth/authservice.h>
 #include <services/manager/servermanager.h>
 #include <services/media/mediaservice.h>
 
 namespace
 {
 constexpr int kFloatingSidebarWidth = 240;
-constexpr int kPinnedSidebarWidth = 136;
+constexpr int kPinnedSidebarWidth = 152;
+constexpr int kServerIconSize = 32;
 constexpr int kSidebarHiddenOffset = 30;
 constexpr int kLeftEdgeTriggerWidth = 15;
 constexpr int kRightEdgeTriggerWidth = 20;
 constexpr int kSidebarLibraryNameRole = Qt::UserRole + 1;
+const auto kServerAddressFormat = QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment;
 } 
 
 HomeView::HomeView(QEmbyCore *core, QWidget *parent) : QWidget(parent), m_core(core)
@@ -86,10 +103,15 @@ HomeView::HomeView(QEmbyCore *core, QWidget *parent) : QWidget(parent), m_core(c
     }
 
     connect(ThemeManager::instance(), &ThemeManager::themeChanged, this,
-            [this](ThemeManager::Theme) { applySidebarIcons(); });
+            [this](ThemeManager::Theme) {
+                applySidebarMetrics(m_sidebarPinned);
+                applySidebarIcons();
+            });
 
     
     PlaybackManager::instance()->init(m_core);
+    connect(PlaybackManager::instance(), &PlaybackManager::prepareEmbeddedPlayer,
+            this, &HomeView::prepareEmbeddedPlayer);
     connect(PlaybackManager::instance(), &PlaybackManager::requestEmbeddedPlay, this,
             [this](const QString &id, const QString &title, const QString &url, long long ticks,
                    const QVariant &extraData) { pushView(createPlayerView(id, title, url, ticks, extraData)); });
@@ -222,23 +244,35 @@ void HomeView::setupUi()
 
     m_contentSwitcher->addWidget(m_dashboardView);
     m_contentSwitcher->addWidget(m_favoritesView);
+    auto* findShortcut = new QShortcut(QKeySequence(QKeySequence::Find), this);
+    findShortcut->setEnabled(false);
+    connect(findShortcut, &QShortcut::activated, this, [this]() {
+        if (auto* view = qobject_cast<BaseView*>(m_contentSwitcher->currentWidget()))
+            view->openFindBar();
+    });
     m_lastRouteType = m_contentSwitcher->currentWidget()
                           ? m_contentSwitcher->currentWidget()->property("routeType").toString()
                           : QString();
 
     connect(m_contentSwitcher, &QStackedWidget::currentChanged, this,
-            [this](int )
+            [this, findShortcut](int )
             {
                 QWidget *current = m_contentSwitcher->currentWidget();
+                const auto* baseView = qobject_cast<BaseView*>(current);
+                findShortcut->setEnabled(baseView && baseView->supportsPageFind());
                 const QString currentRouteType = current ? current->property("routeType").toString() : QString();
 
-                if (m_lastRouteType == "ManageView" && currentRouteType != "ManageView")
+                if (m_lastRouteType == "ManageView" && currentRouteType != "ManageView" &&
+                    !m_switchingServer)
                 {
                     qDebug() << "[HomeView] Left management view — refreshing sidebar library list";
                     scheduleProfileRefresh();
                 }
                 m_lastRouteType = currentRouteType;
+                if (m_sidebarPinned)
+                    syncSidebarSelection();
 
+                Q_EMIT searchScopeChanged();
                 Q_EMIT homeContentSwitched();
 
                 if (current)
@@ -313,7 +347,7 @@ QWidget *HomeView::createDetailView(const QString &itemId, const QString &itemNa
             [this](const QString &seriesId, const QString &seasonId, const QString &seasonName)
             { pushView(createSeasonView(seriesId, seasonId, seasonName)); });
 
-    connect(view, &DetailView::triggerSearch, this, &HomeView::triggerSearch);
+    connect(view, &DetailView::triggerSearch, this, &HomeView::triggerGlobalSearch);
     connect(view, &BaseView::navigateToFilteredView, this,
             [this](const QString &type, const QString &value)
             { pushView(createFilteredView(type, value)); });
@@ -354,13 +388,15 @@ QWidget *HomeView::createCategoryView(const QString &categoryId, const QString &
     return view;
 }
 
-QWidget *HomeView::createLibraryView(const QString &libraryId, const QString &title)
+QWidget *HomeView::createLibraryView(const QString &libraryId, const QString &title,
+                                    const QString &owningLibraryId)
 {
     auto *view = new LibraryView(m_core, this);
     view->setProperty("isDynamic", true);
     view->setProperty("routeType", "LibraryView");
     view->setProperty("routeId", libraryId);
     view->setProperty("routeTitle", title);
+    view->setProperty("owningLibraryId", owningLibraryId.isEmpty() ? libraryId : owningLibraryId);
 
     view->loadLibrary(libraryId, title);
 
@@ -368,7 +404,9 @@ QWidget *HomeView::createLibraryView(const QString &libraryId, const QString &ti
             [this](const QString &id, const QString &name, const MediaItem &seed) { pushView(createDetailView(id, name, seed)); });
 
     connect(view, &LibraryView::navigateToFolder, this,
-            [this](const QString &id, const QString &name) { pushView(createLibraryView(id, name)); });
+            [this, view](const QString &id, const QString &name) {
+                pushView(createLibraryView(id, name, view->property("owningLibraryId").toString()));
+            });
 
     connect(view, &BaseView::navigateToPerson, this,
             [this](const QString &id, const QString &name) { pushView(createPersonView(id, name)); });
@@ -420,7 +458,7 @@ QWidget *HomeView::createPersonView(const QString &personId, const QString &pers
             { pushView(createSeasonView(seriesId, seasonId, seasonName)); });
 
     
-    connect(view, &BaseView::triggerSearch, this, [this](const QString &query) { triggerSearch(query); });
+    connect(view, &BaseView::triggerSearch, this, &HomeView::triggerGlobalSearch);
 
     
     
@@ -430,14 +468,15 @@ QWidget *HomeView::createPersonView(const QString &personId, const QString &pers
     return view;
 }
 
-QWidget *HomeView::createSearchView(const QString &query)
+QWidget *HomeView::createSearchView(const QString &query, const QStringList &libraryIds)
 {
     auto *view = new SearchView(m_core, this);
     view->setProperty("isDynamic", true);
     view->setProperty("routeType", "SearchView");
+    view->setProperty("searchLibraryIds", libraryIds);
     view->setProperty("routeId", query);
 
-    view->performSearch(query);
+    view->performSearch(query, libraryIds);
 
     connect(view, &SearchView::navigateToDetail, this,
             [this](const QString &id, const QString &name, const MediaItem &seed) { pushView(createDetailView(id, name, seed)); });
@@ -521,10 +560,13 @@ QWidget *HomeView::createSeasonView(const QString &seriesId, const QString &seas
     return view;
 }
 
-QWidget *HomeView::createPlayerView(const QString &mediaId, const QString &title, const QString &streamUrl,
-                                    long long startPositionTicks, const QVariant &extraData)
+PlayerView *HomeView::createPlayerShell(const QString &mediaId, const QString &title)
 {
-    auto *view = new PlayerView(m_core, this);
+    
+    QWidget *host = this;
+    if (m_contentSwitcher && WindowUtils::useNativeEmbeddedPlayer())
+        host = m_contentSwitcher;
+    auto *view = new PlayerView(m_core, host);
     PlaybackManager::instance()->registerVideoOwner(view);
     view->setProperty("isDynamic", true);
     view->setProperty("routeType", "PlayerView");
@@ -547,6 +589,67 @@ QWidget *HomeView::createPlayerView(const QString &mediaId, const QString &title
                 }
             });
 
+    return view;
+}
+
+void HomeView::prepareEmbeddedPlayer(quint64 intent, const QString &id, const QString &title,
+                                     QElapsedTimer elapsed)
+{
+    if (m_preparingPlayer) navigateBack();
+    m_contentSwitcher->finishAnimation();
+    
+    struct PendingLaunch {
+        QElapsedTimer timer;
+        bool visible = false;
+        bool resolved = false;
+        QString id, title, url;
+        long long ticks = 0;
+        QVariant data;
+    };
+    auto pending = std::make_shared<PendingLaunch>();
+    pending->timer = elapsed;
+    auto *view = createPlayerShell(id, title);
+    m_preparingPlayer = view;
+    view->showPlaybackPreparation(intent, title, pending->timer);
+    auto launch = [home = QPointer<HomeView>(this), view, pending, intent]() {
+        if (!home || home->m_preparingPlayer != view || !pending->visible || !pending->resolved ||
+            home->activePlayerView() != view)
+            return;
+        if (pending->url.isEmpty() || !PlaybackManager::instance()->isCurrentVideoIntent(intent)) {
+            home->navigateBack();
+            return;
+        }
+        home->m_preparingPlayer.clear();
+        view->setProperty("routeId", pending->id);
+        view->setProperty("routeTitle", pending->title);
+        qDebug() << "[QuickPlay] launch intent=" << intent << "ms=" << pending->timer.elapsed();
+        view->playMedia(pending->id, pending->title, pending->url, pending->ticks, pending->data);
+    };
+    connect(m_contentSwitcher, &SlidingStackedWidget::animationFinished, view,
+            [pending, launch, intent]() {
+                qDebug() << "[QuickPlay] page visible intent=" << intent << "ms=" << pending->timer.elapsed();
+                pending->visible = true;
+                launch();
+            }, Qt::SingleShotConnection);
+    connect(PlaybackManager::instance(), &PlaybackManager::embeddedCardResolved, view,
+            [pending, launch, intent](quint64 generation, const QString &mediaId, const QString &playTitle,
+                                      const QString &url, long long ticks, const QVariant &data) {
+                if (generation != intent) return;
+                pending->id = mediaId;
+                pending->title = playTitle;
+                pending->url = url;
+                pending->ticks = ticks;
+                pending->data = data;
+                pending->resolved = true;
+                launch();
+            }, Qt::SingleShotConnection);
+    pushView(view);
+}
+
+QWidget *HomeView::createPlayerView(const QString &mediaId, const QString &title, const QString &streamUrl,
+                                    long long startPositionTicks, const QVariant &extraData)
+{
+    auto *view = createPlayerShell(mediaId, title);
     
     
     
@@ -618,6 +721,7 @@ void HomeView::setupSidebar()
 {
     m_sidebar = new QWidget(this);
     m_sidebar->setObjectName("floating-sidebar");
+    m_sidebar->setProperty("pinned", m_sidebarPinned);
     m_sidebar->setProperty("sidebarSide", m_sidebarOnRight ? "right" : "left");
 
     
@@ -635,32 +739,52 @@ void HomeView::setupSidebar()
     layout->setSpacing(6);
 
     
+    m_serverHeaderLayout = new QGridLayout();
+    m_serverButton = new QPushButton(m_sidebar);
+    m_serverButton->setObjectName("sidebar-server-button");
+    m_serverButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_serverButton->setCursor(Qt::PointingHandCursor);
+    m_serverButton->setFocusPolicy(Qt::TabFocus);
+    m_serverButton->setAccessibleName(tr("Switch server"));
+    connect(m_serverButton, &QPushButton::clicked, this, &HomeView::openServerMenu);
+    m_serverHeaderLayout->addWidget(m_serverButton, 0, 0);
+
     auto *serverInfoWidget = new QWidget(m_sidebar);
-    m_serverInfoLayout = new QBoxLayout(QBoxLayout::LeftToRight, serverInfoWidget);
-    m_serverInfoLayout->setContentsMargins(8, 0, 8, 10);
-    m_serverInfoLayout->setSpacing(10);
+    serverInfoWidget->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_serverInfoLayout = new QHBoxLayout(serverInfoWidget);
 
     m_serverIconLabel = new QLabel(serverInfoWidget);
-    m_serverIconLabel->setFixedSize(32, 32);
     m_serverIconLabel->setScaledContents(true);
 
-    m_serverNameLayout = new QVBoxLayout();
-    m_serverNameLayout->setContentsMargins(0, 0, 0, 0);
-    m_serverNameLayout->setSpacing(0);
-    m_serverNameLayout->setAlignment(Qt::AlignVCenter);
+    auto *serverNameLayout = new QVBoxLayout();
+    serverNameLayout->setContentsMargins(0, 0, 0, 0);
+    serverNameLayout->setSpacing(0);
+    serverNameLayout->setAlignment(Qt::AlignVCenter);
 
     m_serverNameLabel = new ElidedLabel(serverInfoWidget);
     m_serverNameLabel->setObjectName("sidebar-server-name");
+    m_serverNameLabel->setTextFormat(Qt::PlainText);
 
     m_serverAddressLabel = new ElidedLabel(serverInfoWidget);
     m_serverAddressLabel->setObjectName("sidebar-server-address");
 
-    m_serverNameLayout->addWidget(m_serverNameLabel);
-    m_serverNameLayout->addWidget(m_serverAddressLabel);
+    serverNameLayout->addWidget(m_serverNameLabel);
+    serverNameLayout->addWidget(m_serverAddressLabel);
 
     m_serverInfoLayout->addWidget(m_serverIconLabel, 0, Qt::AlignVCenter);
-    m_serverInfoLayout->addLayout(m_serverNameLayout);
-    layout->addWidget(serverInfoWidget);
+    m_serverInfoLayout->addLayout(serverNameLayout);
+    m_serverHeaderLayout->addWidget(serverInfoWidget, 0, 0);
+    m_serverArrow = new QLabel(m_sidebar);
+    m_serverArrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_serverHeaderLayout->addWidget(m_serverArrow, 0, 0, Qt::AlignRight | Qt::AlignVCenter);
+    layout->addLayout(m_serverHeaderLayout);
+
+    m_serverSwitchOverlay = new LoadingOverlay(this);
+    m_serverSwitchOverlay->setObjectName("login-loading-overlay");
+    m_serverSwitchOverlay->setAmbientMode(true);
+    m_serverSwitchOverlay->setCancellable(true);
+    m_serverSwitchOverlay->setStatusText(tr("Switching server..."));
+    connect(m_serverSwitchOverlay, &LoadingOverlay::cancelRequested, this, &HomeView::cancelServerSwitch);
 
     
     m_navArea = new QWidget(m_sidebar);
@@ -668,12 +792,13 @@ void HomeView::setupSidebar()
     navLayout->setContentsMargins(0, 0, 16, 0);
     navLayout->setSpacing(0);
 
-    m_searchBox = new QLineEdit(m_navArea);
+    m_searchBox = new SearchScopeLineEdit(m_navArea);
     m_searchBox->setObjectName("sidebar-search");
     m_searchBox->setPlaceholderText(tr("Search..."));
     m_searchAction = new QAction(this);
     m_searchAction->setText(tr("Search"));
     m_searchBox->addAction(m_searchAction, QLineEdit::LeadingPosition);
+    attachSearchScopePicker(m_searchBox);
     navLayout->addWidget(m_searchBox);
     m_searchSpacer = new QWidget(m_navArea);
     m_searchSpacer->setFixedHeight(10);
@@ -686,7 +811,7 @@ void HomeView::setupSidebar()
                 if (m_searchCompleter && m_searchCompleter->popup()) {
                     m_searchCompleter->popup()->hide();
                 }
-                triggerSearch(m_searchBox->text());
+                triggerScopedSearch(m_searchBox->text());
                 m_searchBox->clear(); 
                 if (m_searchCompleter && m_searchCompleter->popup()) {
                     m_searchCompleter->popup()->hide();
@@ -716,12 +841,19 @@ void HomeView::setupSidebar()
     auto *libTitle = new QLabel(tr("MEDIA (%1 total)").arg(0), m_sidebar);
     libTitle->setObjectName("sidebar-title");
     libTitle->setWordWrap(true);
-    layout->addWidget(libTitle);
+    auto *libraryCount = new QLabel(m_sidebar);
+    libraryCount->setObjectName("sidebar-library-count");
+    libraryCount->setAlignment(Qt::AlignCenter);
+    auto *libraryHeading = new QHBoxLayout();
+    libraryHeading->setSpacing(4);
+    libraryHeading->addWidget(libTitle, 1);
+    libraryHeading->addWidget(libraryCount, 0, Qt::AlignVCenter);
+    layout->addLayout(libraryHeading);
 
     m_libraryList = new QListWidget(m_sidebar);
     m_libraryList->setObjectName("sidebar-list");
     
-    const auto updateLibraryCount = [this, libTitle]() {
+    const auto updateLibraryCount = [this, libTitle, libraryCount, libraryHeading]() {
         const QStringList hiddenIds = ConfigStore::instance()->get<QStringList>(
             ConfigKeys::forServer(m_sidebarLibraryServerId, ConfigKeys::HiddenHomeLibraries));
         QStringList hiddenNames;
@@ -732,11 +864,13 @@ void HomeView::setupSidebar()
             }
         }
         const bool pinned = ConfigStore::instance()->get<bool>(ConfigKeys::SidebarPinned, false);
+        libraryHeading->setContentsMargins(0, 0, pinned ? 12 : 0, 0);
+        libraryCount->setVisible(pinned);
         if (pinned) {
-            libTitle->setText(hiddenNames.isEmpty()
-                                  ? tr("MEDIA %1").arg(m_libraryList->count())
-                                  : tr("MEDIA %1 (-%2)")
-                                        .arg(m_libraryList->count()).arg(hiddenNames.size()));
+            libTitle->setText(tr("MEDIA"));
+            libraryCount->setText(hiddenNames.isEmpty()
+                                      ? QString::number(m_libraryList->count())
+                                      : tr("%1 (-%2)").arg(m_libraryList->count()).arg(hiddenNames.size()));
         } else {
             libTitle->setText(hiddenNames.isEmpty()
                                   ? tr("MEDIA (%1 total)").arg(m_libraryList->count())
@@ -752,6 +886,7 @@ void HomeView::setupSidebar()
             libTitle->setToolTip(QStringLiteral("<qt>%1</qt>").arg(
                 details.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"))));
         }
+        libraryCount->setToolTip(libTitle->toolTip());
     };
     connect(m_libraryList->model(), &QAbstractItemModel::rowsInserted,
             libTitle, updateLibraryCount);
@@ -768,6 +903,20 @@ void HomeView::setupSidebar()
                 }
             });
     updateLibraryCount();
+    connect(m_libraryList->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            [this](const QItemSelection &selected, const QItemSelection &deselected) {
+                const auto updateRows = [this](const QItemSelection &items, bool active) {
+                    for (const auto &index : items.indexes()) {
+                        auto *item = m_libraryList->item(index.row());
+                        if (!item)
+                            continue;
+                        if (auto *row = qobject_cast<SidebarLibraryRow *>(m_libraryList->itemWidget(item)))
+                            row->setSelected(active);
+                    }
+                };
+                updateRows(deselected, false);
+                updateRows(selected, true);
+            });
     m_libraryList->setFocusPolicy(Qt::NoFocus);
     m_libraryList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_libraryList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -949,22 +1098,7 @@ void HomeView::setupSidebar()
     m_sidebarAutoHideTimer = new QTimer(this);
     m_sidebarAutoHideTimer->setSingleShot(true);
     m_sidebarAutoHideTimer->setInterval(5000);
-    connect(m_sidebarAutoHideTimer, &QTimer::timeout, this,
-            [this]()
-            {
-                
-                QPoint globalPos = QCursor::pos();
-                QPoint localPos = m_sidebar->mapFromGlobal(globalPos);
-                if (!m_sidebar->rect().contains(localPos))
-                {
-                    hideSidebar();
-                }
-                else
-                {
-                    
-                    m_sidebarAutoHideTimer->start();
-                }
-            });
+    connect(m_sidebarAutoHideTimer, &QTimer::timeout, this, &HomeView::checkSidebarAutoHide);
 
     
     connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
@@ -995,6 +1129,197 @@ void HomeView::setupSidebar()
     applySidebarCustomVisibility();
 }
 
+void HomeView::checkSidebarAutoHide()
+{
+    if (m_sidebarPinned || !m_sidebar->isVisible() || isCurrentViewImmersive())
+        return;
+
+    
+    const QPoint cursor = QCursor::pos();
+    const bool overMenu = m_serverMenu && m_serverMenu->isVisible() &&
+                          m_serverMenu->rect().contains(m_serverMenu->mapFromGlobal(cursor));
+    if (overMenu || m_sidebar->rect().contains(m_sidebar->mapFromGlobal(cursor)) ||
+        m_searchBox->isScopeMenuVisible()) {
+        m_sidebarAutoHideTimer->start();
+        return;
+    }
+    hideSidebar();
+}
+
+void HomeView::openServerMenu()
+{
+    if (m_switchingServer || (m_serverMenu && m_serverMenu->isVisible()))
+        return;
+
+    const auto servers = m_core->serverManager()->servers();
+    const QString activeId = m_core->serverManager()->activeProfile().id;
+    if (servers.isEmpty())
+        return;
+
+    auto *popup = new FieldPopup(m_serverButton, this);
+    m_serverMenu = popup;
+    popup->setObjectName("sidebar-server-menu");
+    popup->installEventFilter(this);
+    auto *shadow = new QGraphicsDropShadowEffect(popup);
+    shadow->setBlurRadius(18);
+    shadow->setOffset(0, 5);
+    auto shadowColor = popup->palette().shadow().color();
+    shadowColor.setAlpha(70);
+    shadow->setColor(shadowColor);
+    popup->setGraphicsEffect(shadow);
+    constexpr int maxRows = 5;
+    const int rightInset = servers.size() > maxRows ? 1 : 5;
+    auto *layout = new QVBoxLayout(popup);
+    layout->setContentsMargins(5, 5, rightInset, 5);
+    layout->setSpacing(0);
+    auto *list = new QListWidget(popup);
+    list->setAccessibleName(tr("Switch server"));
+    list->setItemDelegate(new SidebarServerDelegate(list));
+    const int iconSize = m_sidebarPinned ? 16 : 20;
+    list->setIconSize(QSize(iconSize, iconSize));
+    list->setCursor(Qt::PointingHandCursor);
+    list->setMouseTracking(true);
+    list->setUniformItemSizes(true);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    layout->addWidget(list);
+
+    auto *detail = new ElidedLabel(popup);
+    detail->setObjectName("sidebar-server-detail");
+    detail->setTextFormat(Qt::PlainText);
+    detail->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto *footer = new QHBoxLayout();
+    const int detailInset = m_sidebarPinned ? 5 : 9;
+    footer->setContentsMargins(detailInset, 0, detailInset + 5 - rightInset, 0);
+    footer->addWidget(detail);
+    layout->addLayout(footer);
+    connect(list, &QListWidget::currentItemChanged, detail, [detail](QListWidgetItem *item) {
+        if (!item)
+            return;
+        detail->setFullText(item->data(SidebarServerDelegate::Detail).toString());
+        detail->setToolTip(item->toolTip());
+    });
+    connect(list, &QListWidget::itemEntered, list, [list](QListWidgetItem *item) {
+        list->setCurrentItem(item);
+    });
+
+    QHash<QString, int> names;
+    QHash<QPair<QString, QString>, int> accounts;
+    for (const auto &server : servers) {
+        ++names[server.name];
+        ++accounts[{server.name, server.userName}];
+    }
+    for (const auto &server : servers) {
+        const QString name = server.name.isEmpty() ? tr("My Server") : server.name;
+        const QString title = server.userName.isEmpty() ? name : tr("%1 · %2").arg(name, server.userName);
+        const QUrl url = QUrl(server.url).adjusted(kServerAddressFormat);
+        const QString address = url.toDisplayString();
+        const QString host = url.authority();
+        const auto icon = ServerIconUtils::loadIcon(server, list->iconSize(), list->devicePixelRatioF());
+        auto *item = new QListWidgetItem(QIcon(icon), name, list);
+        if (server.isValid() && !server.userId.isEmpty() && !server.url.isEmpty())
+            item->setData(SidebarServerDelegate::ServerId, server.id);
+        if (names.value(server.name) > 1) {
+            const bool sameAccount = accounts.value({server.name, server.userName}) > 1;
+            item->setData(SidebarServerDelegate::Disambiguation,
+                          sameAccount || server.userName.isEmpty() ? host + url.path() : server.userName);
+        }
+        item->setData(SidebarServerDelegate::Detail,
+                      server.userName.isEmpty() ? host : tr("%1 · %2").arg(server.userName, host));
+        item->setData(Qt::AccessibleTextRole, title);
+        item->setData(Qt::AccessibleDescriptionRole, address);
+        item->setToolTip(QStringLiteral("<qt>%1<br/>%2</qt>").arg(title.toHtmlEscaped(), address.toHtmlEscaped()));
+        if (server.id == activeId) {
+            item->setData(SidebarServerDelegate::Active, true);
+            item->setData(Qt::AccessibleTextRole, tr("%1 · %2").arg(tr("Current"), title));
+            list->setCurrentItem(item);
+        }
+    }
+    if (!list->currentItem())
+        list->setCurrentRow(0);
+
+    const auto choose = [this, popup](QListWidgetItem *item) {
+        if (!item || !popup->isVisible())
+            return;
+        const QString serverId = item->data(SidebarServerDelegate::ServerId).toString();
+        popup->dismiss();
+        if (serverId != m_core->serverManager()->activeProfile().id)
+            QCoro::connect(switchServer(serverId), this, []() {});
+    };
+    connect(list, &QListWidget::itemClicked, this, choose);
+    connect(list, &QListWidget::itemActivated, this, choose);
+    popup->ensurePolished();
+    const int rows = qMin(list->count(), maxRows);
+    const auto margins = layout->contentsMargins();
+    detail->setFixedHeight(detail->fontMetrics().height() + 15);
+    popup->open(rows * list->sizeHintForRow(0) + margins.top() + margins.bottom()
+                    + detail->height() + 2 * popup->frameWidth(), list);
+    if (list->currentItem())
+        list->scrollToItem(list->currentItem(), QAbstractItemView::PositionAtCenter);
+}
+
+void HomeView::setServerSwitching(bool switching)
+{
+    m_switchingServer = switching;
+    if (switching) {
+        m_serverSwitchOverlay->setGeometry(rect());
+        m_serverSwitchOverlay->setReducedMotion(ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false));
+        m_serverSwitchOverlay->start(150);
+    } else {
+        m_serverSwitchOverlay->forceStop();
+    }
+    Q_EMIT serverSwitchingChanged(switching);
+}
+
+void HomeView::cancelServerSwitch()
+{
+    if (!m_switchingServer)
+        return;
+    ++m_serverSwitchAttempt;
+    m_core->authService()->cancelPendingAuthentication();
+    setServerSwitching(false);
+    qInfo() << "[HomeView] Server switch cancelled";
+}
+
+QCoro::Task<void> HomeView::switchServer(QString serverId)
+{
+    if (m_switchingServer)
+        co_return;
+    if (serverId.isEmpty()) {
+        ModernToast::showMessage(tr("Sign in to this server again before switching."), 3000);
+        co_return;
+    }
+
+    QPointer<HomeView> guard(this);
+    const quint64 attempt = ++m_serverSwitchAttempt;
+    setServerSwitching(true);
+    qInfo() << "[HomeView] Validating saved session for server switch | attempt:" << attempt;
+
+    bool validated = false;
+    try {
+        const auto profile = co_await m_core->authService()->validateSession(serverId);
+        validated = profile.isValid() && profile.id == serverId;
+    } catch (const std::exception &) {
+        
+    }
+    if (!guard || attempt != m_serverSwitchAttempt)
+        co_return;
+    if (!validated || m_core->serverManager()->activeProfile().id != serverId) {
+        setServerSwitching(false);
+        qWarning() << "[HomeView] Saved session validation failed | attempt:" << attempt;
+        ModernToast::showMessage(tr("Could not switch servers. Check the connection or sign in again."), 3500);
+        co_return;
+    }
+
+    ConfigStore::instance()->set(ConfigKeys::LastSelectedServerId, serverId);
+    resetToView(m_dashboardView, false);
+    Q_EMIT serverSwitched();
+    scheduleProfileRefresh();
+    hideSidebar();
+    setServerSwitching(false);
+    qInfo() << "[HomeView] Server switched | attempt:" << attempt;
+}
+
 void HomeView::openCloudSyncDialog()
 {
     if (!m_webdavStore)
@@ -1010,8 +1335,64 @@ void HomeView::openCloudSyncDialog()
     dialog.exec();
 }
 
+void HomeView::triggerScopedSearch(const QString &query)
+{
+    triggerSearch(query, m_searchLibraryIds);
+}
 
-void HomeView::triggerSearch(const QString &query)
+void HomeView::triggerGlobalSearch(const QString &query)
+{
+    triggerSearch(query, {});
+}
+
+void HomeView::attachSearchScopePicker(SearchScopeLineEdit *picker)
+{
+    const auto syncPicker = [this, picker]() {
+        picker->setSearchScope(availableSearchLibraries(), currentSearchLibraryId(), m_searchLibraryIds);
+    };
+    connect(this, &HomeView::searchScopeChanged, picker, syncPicker);
+    connect(this, &HomeView::serverSwitched, picker, &QLineEdit::clear);
+    connect(picker, &SearchScopeLineEdit::scopeMenuOpening, this, syncPicker);
+    connect(picker, &SearchScopeLineEdit::scopeSelectionRequested, this, &HomeView::setSearchLibraryIds);
+    syncPicker();
+}
+
+QList<QPair<QString, QString>> HomeView::availableSearchLibraries() const
+{
+    const auto profile = m_core->serverManager()->activeProfile();
+    if (!m_libraryList || profile.id != m_sidebarLibraryServerId ||
+        profile.userId != m_sidebarLibraryUserId)
+        return {};
+
+    QList<QPair<QString, QString>> libraries;
+    for (int row = 0; row < m_libraryList->count(); ++row) {
+        const auto* item = m_libraryList->item(row);
+        const QString id = item->data(Qt::UserRole).toString();
+        if (!id.isEmpty())
+            libraries.append({id, item->data(kSidebarLibraryNameRole).toString()});
+    }
+    return libraries;
+}
+
+QString HomeView::currentSearchLibraryId() const
+{
+    const auto* view = m_contentSwitcher ? m_contentSwitcher->currentWidget() : nullptr;
+    return view ? view->property("owningLibraryId").toString() : QString();
+}
+
+void HomeView::setSearchLibraryIds(const QStringList &libraryIds)
+{
+    QStringList selection;
+    const auto libraries = availableSearchLibraries();
+    for (const auto& library : libraries) {
+        if (libraryIds.contains(library.first) && !selection.contains(library.first))
+            selection.append(library.first);
+    }
+    m_searchLibraryIds = selection;
+    Q_EMIT searchScopeChanged();
+}
+
+void HomeView::triggerSearch(const QString &query, const QStringList &libraryIds)
 {
     const QString trimmedQuery = query.trimmed();
     if (trimmedQuery.isEmpty())
@@ -1022,7 +1403,7 @@ void HomeView::triggerSearch(const QString &query)
 
     
     m_libraryList->clearSelection();
-    pushView(createSearchView(trimmedQuery));
+    pushView(createSearchView(trimmedQuery, libraryIds));
 }
 
 void HomeView::setupSearchHistory()
@@ -1069,7 +1450,9 @@ void HomeView::setupSearchHistory()
     if (m_core && m_core->serverManager()) {
         connect(m_core->serverManager(), &ServerManager::activeServerChanged, this,
                 [this](const ServerProfile &profile) {
-                    Q_UNUSED(profile);
+                    if (profile.id != m_sidebarLibraryServerId ||
+                        profile.userId != m_sidebarLibraryUserId)
+                        setSearchLibraryIds({});
                     updateSearchCompleter(m_searchBox ? m_searchBox->text()
                                                       : QString());
                 });
@@ -1149,6 +1532,7 @@ void HomeView::pushView(QWidget *view)
         
         info.routeExtraId = current->property("routeExtraId").toString();
         info.owningLibraryId = current->property("owningLibraryId").toString();
+        info.searchLibraryIds = current->property("searchLibraryIds").toStringList();
         m_navStack.push(info);
     }
 
@@ -1182,6 +1566,12 @@ void HomeView::pushView(QWidget *view)
 
 void HomeView::navigateBack()
 {
+    if (m_preparingPlayer) {
+        
+        
+        m_preparingPlayer.clear();
+        m_contentSwitcher->finishAnimation();
+    }
     QWidget *current = m_contentSwitcher->currentWidget();
 
     
@@ -1220,7 +1610,7 @@ void HomeView::navigateBack()
             }
             else if (prevInfo.routeType == "LibraryView")
             {
-                targetView = createLibraryView(prevInfo.routeId, prevInfo.routeTitle);
+                targetView = createLibraryView(prevInfo.routeId, prevInfo.routeTitle, prevInfo.owningLibraryId);
             }
             else if (prevInfo.routeType == "CategoryView")
             {
@@ -1228,7 +1618,7 @@ void HomeView::navigateBack()
             }
             else if (prevInfo.routeType == "SearchView")
             {
-                targetView = createSearchView(prevInfo.routeId);
+                targetView = createSearchView(prevInfo.routeId, prevInfo.searchLibraryIds);
             }
             else if (prevInfo.routeType == "SettingsView")
             {
@@ -1304,9 +1694,11 @@ void HomeView::goFav()
     resetToView(m_favoritesView);
 }
 
-void HomeView::resetToView(QWidget *view)
+void HomeView::resetToView(QWidget *view, bool animate)
 {
-    if (m_contentSwitcher->currentWidget() == view)
+    if (!animate)
+        m_contentSwitcher->finishAnimation();
+    if (m_contentSwitcher->currentWidget() == view && (animate || m_navStack.isEmpty()))
         return;
 
     
@@ -1338,7 +1730,10 @@ void HomeView::resetToView(QWidget *view)
     
     QMetaObject::invokeMethod(view, "scrollToTop", Qt::QueuedConnection);
 
-    m_contentSwitcher->slideInWgt(view, SlidingStackedWidget::Automatic);
+    if (animate)
+        m_contentSwitcher->slideInWgt(view, SlidingStackedWidget::Automatic);
+    else
+        m_contentSwitcher->setCurrentWidget(view);
     Q_EMIT canNavigateBackChanged(false);
 
     
@@ -1396,6 +1791,11 @@ QCoro::Task<void> HomeView::refreshProfile()
         m_sidebarLibraryServerId == activeProfile.id &&
         m_sidebarLibraryUserId == activeProfile.userId;
     const int previousLibraryCount = m_libraryList ? m_libraryList->count() : 0;
+    if (!canReuseExistingLibraries) {
+        m_sidebarLibraryServerId = activeProfile.id;
+        m_sidebarLibraryUserId = activeProfile.userId;
+        m_libraryList->clear();
+    }
     auto isRefreshStillCurrent = [this, guard, refreshGeneration, activeProfile]()
     {
         if (!guard)
@@ -1407,12 +1807,17 @@ QCoro::Task<void> HomeView::refreshProfile()
                currentProfile.userId == activeProfile.userId;
     };
 
+    
     m_serverIconLabel->setPixmap(ServerIconUtils::loadIcon(
-        activeProfile, m_serverIconLabel->size(), m_serverIconLabel->devicePixelRatioF()));
+        activeProfile, QSize(kServerIconSize, kServerIconSize), m_serverIconLabel->devicePixelRatioF()));
 
     QString displayName = activeProfile.name.isEmpty() ? tr("My Server") : activeProfile.name;
     m_serverNameLabel->setFullText(displayName);
-    m_serverAddressLabel->setFullText(activeProfile.url);
+    const QString address = QUrl(activeProfile.url).toDisplayString(kServerAddressFormat);
+    m_serverAddressLabel->setFullText(address);
+    m_serverButton->setAccessibleDescription(displayName);
+    m_serverButton->setToolTip(QStringLiteral("<qt>%1<br/>%2<br/>%3</qt>").arg(
+        displayName.toHtmlEscaped(), address.toHtmlEscaped(), tr("Switch server").toHtmlEscaped()));
 
     applySidebarIcons();
 
@@ -1462,42 +1867,25 @@ QCoro::Task<void> HomeView::refreshProfile()
         QWidget *currentView = m_contentSwitcher ? m_contentSwitcher->currentWidget() : nullptr;
         const QString currentRouteType = currentView ? currentView->property("routeType").toString() : QString();
         const QString currentRouteId = currentView ? currentView->property("routeId").toString() : QString();
-        QListWidgetItem *selectedLibraryItem = nullptr;
         const bool shouldKeepExistingLibraries =
             views.isEmpty() && previousLibraryCount > 0 && canReuseExistingLibraries;
 
         if (!shouldKeepExistingLibraries)
         {
-            
-            m_sidebarLibraryServerId = activeProfile.id;
-            m_sidebarLibraryUserId = activeProfile.userId;
-            m_libraryList->clear();
+            if (canReuseExistingLibraries)
+                m_libraryList->clear();
             for (const auto &view : views)
             {
-                QString iconStr = "📁 ";
-                if (view.collectionType == "movies")
-                    iconStr = "🎬 ";
-                else if (view.collectionType == "tvshows")
-                    iconStr = "📺 ";
-                else if (view.collectionType == "music")
-                    iconStr = "🎵 ";
-                else if (view.collectionType == "homevideos" || view.collectionType == "photos")
-                    iconStr = "🎞️ ";
-
+                auto *row = new SidebarLibraryRow(activeProfile.id, view.id, view.collectionType,
+                                                  view.name, m_sidebarPinned, m_libraryList);
                 auto *item = new QListWidgetItem();
-                item->setSizeHint(QSize(0, 40));
+                item->setSizeHint(row->sizeHint());
                 item->setData(Qt::UserRole, view.id);
                 item->setData(kSidebarLibraryNameRole, view.name);
                 item->setData(Qt::ToolTipRole, view.name);
                 item->setData(Qt::AccessibleTextRole, view.name);
                 m_libraryList->addItem(item);
-                m_libraryList->setItemWidget(item, new SidebarLibraryRow(
-                    activeProfile.id, view.id, iconStr + view.name, m_libraryList));
-
-                if (currentRouteType == "LibraryView" && view.id == currentRouteId)
-                {
-                    selectedLibraryItem = item;
-                }
+                m_libraryList->setItemWidget(item, row);
             }
         }
         else
@@ -1509,28 +1897,7 @@ QCoro::Task<void> HomeView::refreshProfile()
                      << "| routeId=" << currentRouteId;
         }
 
-        if (!selectedLibraryItem && currentRouteType == "LibraryView")
-        {
-            for (int i = 0; i < m_libraryList->count(); ++i)
-            {
-                QListWidgetItem *item = m_libraryList->item(i);
-                if (item && item->data(Qt::UserRole).toString() == currentRouteId)
-                {
-                    selectedLibraryItem = item;
-                    break;
-                }
-            }
-        }
-
-        if (selectedLibraryItem)
-        {
-            m_libraryList->setCurrentItem(selectedLibraryItem);
-            selectedLibraryItem->setSelected(true);
-        }
-        else
-        {
-            m_libraryList->clearSelection();
-        }
+        syncSidebarSelection();
 
         qDebug() << "[HomeView] Sidebar library refresh applied"
                  << "| generation=" << refreshGeneration
@@ -1539,6 +1906,7 @@ QCoro::Task<void> HomeView::refreshProfile()
                  << "| preservedExisting=" << shouldKeepExistingLibraries
                  << "| routeType=" << currentRouteType
                  << "| routeId=" << currentRouteId;
+        setSearchLibraryIds(m_searchLibraryIds);
     }
     catch (const std::exception &e)
     {
@@ -1591,6 +1959,7 @@ void HomeView::showEvent(QShowEvent *event)
 
 void HomeView::hideEvent(QHideEvent *event)
 {
+    cancelServerSwitch();
     
     
     if (m_sidebarPinned && m_sidebarPinnedApplied)
@@ -1605,6 +1974,8 @@ void HomeView::hideEvent(QHideEvent *event)
 void HomeView::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
+    if (m_serverSwitchOverlay)
+        m_serverSwitchOverlay->setGeometry(rect());
 
     
     if (m_sidebarPinned)
@@ -1646,6 +2017,10 @@ void HomeView::resizeEvent(QResizeEvent *event)
 
 bool HomeView::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_serverMenu.data() && (event->type() == QEvent::Show || event->type() == QEvent::Hide)) {
+        m_serverButton->setDown(event->type() == QEvent::Show);
+        updateServerArrow();
+    }
     if (m_libraryList && watched == m_libraryList->viewport() &&
         event->type() == QEvent::Wheel)
     {
@@ -1669,26 +2044,15 @@ bool HomeView::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
-    if (watched == m_sidebar)
+    if ((watched == m_sidebar && event->type() == QEvent::Leave) ||
+        (watched == m_serverMenu.data() &&
+         (event->type() == QEvent::Leave || event->type() == QEvent::Hide)))
     {
-        if (event->type() == QEvent::Leave)
-        {
-            QPoint globalPos = QCursor::pos();
-            QPoint localPos = m_sidebar->mapFromGlobal(globalPos);
-            if (!m_sidebar->rect().contains(localPos))
-            {
-                hideSidebar();
-            }
-            return false;
-        }
         
-        if (event->type() == QEvent::MouseMove)
-        {
+        QTimer::singleShot(0, this, [this]() {
             if (m_sidebarAutoHideTimer->isActive())
-            {
-                m_sidebarAutoHideTimer->start(); 
-            }
-        }
+                checkSidebarAutoHide();
+        });
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -1737,6 +2101,10 @@ void HomeView::hideSidebar()
     if (m_sidebarPinned)
         return;
 
+    m_sidebarAutoHideTimer->stop();
+    if (m_serverMenu && m_serverMenu->isVisible())
+        m_serverMenu->dismiss();
+
     
     bool reduceAnimations = ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false);
     if (reduceAnimations)
@@ -1752,7 +2120,6 @@ void HomeView::hideSidebar()
         return;
     }
 
-    m_sidebarAutoHideTimer->stop(); 
     if (m_sidebarAnim->state() == QAbstractAnimation::Running)
         m_sidebarAnim->stop();
     m_sidebarAnim->setStartValue(m_sidebar->pos());
@@ -1776,7 +2143,10 @@ bool HomeView::isCurrentViewImmersive() const
 
 int HomeView::sidebarWidthForMode(bool pinned) const
 {
-    return pinned ? kPinnedSidebarWidth : kFloatingSidebarWidth;
+    if (!pinned)
+        return kFloatingSidebarWidth;
+    
+    return qMax(kPinnedSidebarWidth, qRound(kPinnedSidebarWidth * ThemeManager::fontScaleFactor()));
 }
 
 void HomeView::applySidebarMetrics(bool pinned)
@@ -1789,13 +2159,13 @@ void HomeView::applySidebarMetrics(bool pinned)
     m_sidebar->setFixedWidth(sidebarWidthForMode(pinned));
 
     auto *layout = qobject_cast<QVBoxLayout *>(m_sidebar->layout());
-    const int horizontalInset = pinned ? 12 : 16;
+    const int horizontalInset = pinned ? 7 : 16;
     if (layout)
     {
         if (pinned)
         {
-            layout->setContentsMargins(horizontalInset, 18, 0, 18);
-            layout->setSpacing(4);
+            layout->setContentsMargins(horizontalInset, 12, 0, 12);
+            layout->setSpacing(5);
         }
         else
         {
@@ -1812,69 +2182,48 @@ void HomeView::applySidebarMetrics(bool pinned)
     if (m_sidebarFooterActionsLayout)
     {
         m_sidebarFooterActionsLayout->setContentsMargins(0, 0, horizontalInset, 0);
-        m_sidebarFooterActionsLayout->setSpacing(pinned ? 4 : 6);
+        m_sidebarFooterActionsLayout->setSpacing(pinned ? 2 : 6);
     }
 
     if (m_serverInfoLayout)
     {
-        m_serverInfoLayout->setDirection(pinned ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        m_serverInfoLayout->setContentsMargins(pinned ? QMargins(4, 0, horizontalInset + 4, 10)
-                                                       : QMargins(8, 0, horizontalInset + 8, 10));
-        m_serverInfoLayout->setSpacing(pinned ? 8 : 10);
-        m_serverInfoLayout->setAlignment(m_serverIconLabel, pinned ? Qt::AlignHCenter : Qt::AlignVCenter);
-        if (m_serverNameLayout)
-        {
-            m_serverInfoLayout->setAlignment(m_serverNameLayout, pinned ? Qt::AlignHCenter : Qt::AlignVCenter);
-        }
-    }
-
-    if (m_serverNameLayout)
-    {
-        m_serverNameLayout->setAlignment(pinned ? Qt::AlignHCenter : Qt::AlignVCenter);
+        m_serverHeaderLayout->setContentsMargins(0, 0, horizontalInset, 0);
+        m_serverArrow->setContentsMargins(0, 0, pinned ? 6 : 8, 0);
+        m_serverInfoLayout->setContentsMargins(pinned ? QMargins(4, 8, 22, 8)
+                                                      : QMargins(8, 5, 28, 5));
+        m_serverInfoLayout->setSpacing(pinned ? 4 : 10);
+        const int iconSize = pinned ? 20 : kServerIconSize;
+        m_serverIconLabel->setFixedSize(iconSize, iconSize);
+        updateServerArrow();
     }
 
     if (m_serverNameLabel)
     {
-        m_serverNameLabel->setAlignment(pinned ? Qt::AlignHCenter : Qt::AlignLeft);
-        const QString serverName = m_serverNameLabel->fullText();
-        const QString serverAddress = m_serverAddressLabel ? m_serverAddressLabel->fullText() : QString();
-
-        if (pinned && !serverAddress.isEmpty())
-        {
-            m_serverNameLabel->setToolTip(serverName.isEmpty() ? serverAddress : serverName + "\n" + serverAddress);
-        }
-        else
-        {
-            m_serverNameLabel->setToolTip(serverName);
-        }
+        m_serverNameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     }
 
     if (m_serverAddressLabel)
     {
-        m_serverAddressLabel->setAlignment(pinned ? Qt::AlignHCenter : Qt::AlignLeft);
+        m_serverAddressLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         m_serverAddressLabel->setVisible(!pinned);
-        if (!pinned)
-        {
-            m_serverAddressLabel->setToolTip(m_serverAddressLabel->fullText());
-        }
     }
 
     if (m_userInfoLayout)
     {
-        m_userInfoLayout->setContentsMargins(pinned ? QMargins(4, 0, horizontalInset + 4, 8)
+        m_userInfoLayout->setContentsMargins(pinned ? QMargins(6, 0, horizontalInset + 2, 4)
                                                     : QMargins(0, 0, horizontalInset, 10));
-        m_userInfoLayout->setSpacing(pinned ? 4 : 8);
+        m_userInfoLayout->setSpacing(pinned ? 6 : 8);
         m_userInfoLayout->setAlignment(Qt::AlignVCenter);
     }
 
     if (m_userAvatarLabel)
     {
-        const int avatarSize = pinned ? 12 : 20;
+        const int avatarSize = pinned ? 16 : 20;
         m_userAvatarLabel->setFixedSize(avatarSize, avatarSize);
         m_userAvatarLabel->setVisible(true);
     }
 
-    const int sidebarActionIconSize = pinned ? 19 : 22;
+    const int sidebarActionIconSize = pinned ? 16 : 22;
     auto applySidebarActionIconSize = [sidebarActionIconSize](QPushButton* button)
     {
         if (button)
@@ -1888,18 +2237,10 @@ void HomeView::applySidebarMetrics(bool pinned)
     applySidebarActionIconSize(m_btnManage);
     applySidebarActionIconSize(m_btnLogout);
 
-    const int utilityButtonSize = pinned ? 16 : 20;
-    const int utilityIconSize = pinned ? 11 : 13;
-    auto applySidebarUtilityMetrics = [utilityButtonSize, utilityIconSize](QPushButton* button)
-    {
-        if (button)
-        {
-            button->setFixedSize(utilityButtonSize, utilityButtonSize);
-            button->setIconSize(QSize(utilityIconSize, utilityIconSize));
-        }
-    };
-    applySidebarUtilityMetrics(m_btnCloudSync);
-    applySidebarUtilityMetrics(m_btnDownloads);
+    for (auto *button : {m_btnCloudSync, m_btnDownloads}) {
+        button->setFixedSize(20, 20);
+        button->setIconSize(QSize(13, 13));
+    }
 
     if (m_userNameLabel)
     {
@@ -1915,6 +2256,47 @@ void HomeView::applySidebarMetrics(bool pinned)
             m_userNameLabel->setToolTip(userName);
         }
     }
+}
+
+void HomeView::syncSidebarSelection()
+{
+    auto *current = m_contentSwitcher->currentWidget();
+    const auto markPage = [](QPushButton *button, bool active) {
+        if (button->property("activePage").toBool() == active)
+            return;
+        button->setProperty("activePage", active);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+        button->update();
+    };
+    if (m_sidebarPinned) {
+        markPage(m_btnHome, current == m_dashboardView);
+        markPage(m_btnFavorites, current == m_favoritesView);
+        markPage(m_btnSettings, m_lastRouteType == "SettingsView");
+        markPage(m_btnManage, m_lastRouteType == "ManageView");
+    }
+
+    const QString libraryId = currentSearchLibraryId();
+    if (!libraryId.isEmpty()) {
+        for (int i = 0; i < m_libraryList->count(); ++i) {
+            auto *item = m_libraryList->item(i);
+            if (item->data(Qt::UserRole).toString() == libraryId) {
+                if (!item->isSelected())
+                    m_libraryList->setCurrentItem(item, QItemSelectionModel::ClearAndSelect);
+                return;
+            }
+        }
+    }
+    m_libraryList->clearSelection();
+}
+
+void HomeView::updateServerArrow()
+{
+    const int side = m_sidebarPinned ? 13 : 16;
+    auto arrow = ThemeManager::getAdaptiveIcon(":/svg/light/chevron-down.svg").pixmap(side, side);
+    if (m_serverMenu && m_serverMenu->isVisible())
+        arrow = arrow.transformed(QTransform().rotate(180));
+    m_serverArrow->setPixmap(arrow);
 }
 
 void HomeView::applySidebarIcons()
@@ -2104,6 +2486,28 @@ void HomeView::applySidebarPinned(bool pinned)
     qDebug() << "[HomeView] Sidebar pinned mode changed:" << pinned
              << "position:" << (m_sidebarOnRight ? "right" : "left");
 
+    if (m_sidebar->property("pinned").toBool() != pinned) {
+        m_sidebar->setProperty("pinned", pinned);
+        m_sidebar->style()->unpolish(m_sidebar);
+        m_sidebar->style()->polish(m_sidebar);
+        
+        const auto children = m_sidebar->findChildren<QWidget *>();
+        for (auto *widget : children) {
+            if (widget != m_libraryList->verticalScrollBar() &&
+                !widget->objectName().startsWith(QLatin1String("sidebar-")))
+                continue;
+            widget->style()->unpolish(widget);
+            widget->style()->polish(widget);
+            widget->update();
+        }
+        for (int i = 0; i < m_libraryList->count(); ++i) {
+            auto *item = m_libraryList->item(i);
+            if (auto *row = qobject_cast<SidebarLibraryRow *>(m_libraryList->itemWidget(item))) {
+                row->setPinned(pinned);
+                item->setSizeHint(row->sizeHint());
+            }
+        }
+    }
     if (pinned)
     {
         
@@ -2115,12 +2519,8 @@ void HomeView::applySidebarPinned(bool pinned)
         m_sidebar->setGraphicsEffect(nullptr);
 
         
-        m_sidebar->setProperty("pinned", true);
-        m_sidebar->style()->unpolish(m_sidebar);
-        m_sidebar->style()->polish(m_sidebar);
-
-        
         applySidebarMetrics(true);
+        syncSidebarSelection();
         m_sidebar->setMinimumHeight(0);
         m_sidebar->setMaximumHeight(QWIDGETSIZE_MAX);
 
@@ -2148,11 +2548,6 @@ void HomeView::applySidebarPinned(bool pinned)
         shadow->setColor(QColor(0, 0, 0, 30));
         shadow->setOffset(m_sidebarOnRight ? -4 : 4, 0);
         m_sidebar->setGraphicsEffect(shadow);
-
-        
-        m_sidebar->setProperty("pinned", false);
-        m_sidebar->style()->unpolish(m_sidebar);
-        m_sidebar->style()->polish(m_sidebar);
 
         
         applySidebarMetrics(false);

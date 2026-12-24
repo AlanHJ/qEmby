@@ -8,6 +8,11 @@
 
 namespace MediaSourcePreferenceUtils {
 
+bool hasReadySingleSource(const QList<MediaSourceInfo> &sources);
+bool hasAudioTracks(const MediaSourceInfo &source);
+bool completeAudioTracks(QList<MediaSourceInfo> &sources,
+                         const QList<MediaSourceInfo> &fallback);
+
 QStringList splitPreferredVersionRules(const QString &rawRules);
 
 QList<int> preferredMediaSourceOrder(const QList<MediaSourceInfo> &mediaSources,

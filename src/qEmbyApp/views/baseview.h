@@ -13,6 +13,8 @@
 #include <models/media/mediaitem.h> 
 
 class QEmbyCore;
+class MediaFindBar;
+class MediaGridWidget;
 
 class BaseView : public QWidget
 {
@@ -26,6 +28,9 @@ public:
 
     
     virtual void prepareForStackLeave() {}
+
+    bool supportsPageFind() const { return m_findBar != nullptr; }
+    void openFindBar();
 
 public Q_SLOTS:
     virtual void scrollToTop() {}
@@ -72,6 +77,10 @@ Q_SIGNALS:
     void navigateToSeason(const QString& seriesId, const QString& seasonId, const QString& seasonName);
 
 protected:
+    void enablePageFind(MediaGridWidget* grid);
+    void hideEvent(QHideEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
     
     virtual CardContextMenuRequest showCardContextMenu(const MediaItem& item,
                                                        const QPoint& globalPos);
@@ -102,6 +111,10 @@ protected:
     QEmbyCore* m_core;
 
 private:
+    void positionFindBar();
+    void closeFindBar(bool restoreFocus);
+    MediaFindBar* m_findBar = nullptr;
+    QPointer<QWidget> m_focusBeforeFind;
     QSet<QString> m_pendingFavoriteIds;
     QSet<QString> m_pendingIdentificationIds;
     void launchTask(QCoro::Task<void>&& task);
@@ -123,7 +136,7 @@ private:
         QString itemId, QString itemName, bool triggerServerRefresh,
         bool replaceAllMetadata = false, bool replaceAllImages = false);
     QCoro::Task<void> executeRemoveMedia(MediaItem item);
-    QCoro::Task<MediaItem> resolvePlaybackItem(MediaItem item);
+    QCoro::Task<MediaItem> resolvePlaybackItem(MediaItem item, quint64 intent);
     bool isJellyfinServer() const;
 };
 

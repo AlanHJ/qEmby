@@ -1,17 +1,26 @@
 #include "mpvcontroller.h"
+#include "../managers/logmanager.h"
+#include "../utils/subtitleoptionutils.h"
 #include "../utils/subtitlestyleutils.h"
 #include "../utils/playerpreferenceutils.h"
+#include <QByteArrayView>
 #include <QDebug>
 #include <QMetaType>
 #include <QElapsedTimer>
-#include <QThreadPool>
+#include <QCoreApplication>
+#include <QFutureWatcher>
+#include <QThread>
+#include <QPromise>
+#include <QtConcurrentRun>
+#ifdef Q_OS_WIN
+#include "../utils/mpvshaderwarmup.h"
+#endif
 #include <clocale>
 #include <config/configstore.h>
 #include <config/config_keys.h>
-#include <QStandardPaths>
-#include <QRegularExpression>
 #ifdef Q_OS_WIN
-#include <QThread>
+#include <QDir>
+#include <QStandardPaths>
 #include <windows.h>
 #endif
 
@@ -26,7 +35,10 @@ struct node_autofree {
 };
 
 MpvController::MpvController(QObject *parent)
-    : QObject(parent), m_mpv(nullptr) {
+    : QObject(parent), m_mpv(nullptr), m_initialTracksScope(reserveRequestId()) {
+    m_playbackDiagnosticsTimer.setInterval(10000);
+    connect(&m_playbackDiagnosticsTimer, &QTimer::timeout,
+            this, &MpvController::requestPlaybackDiagnostics);
 }
 
 MpvController::~MpvController() {
@@ -34,8 +46,16 @@ MpvController::~MpvController() {
 }
 
 void MpvController::forceCleanup() {
+    cancelVideoSnapshot();
+    m_playbackDiagnosticsTimer.stop();
+    m_playbackDiagnosticsRequest = 0;
+    m_bufferingTimer.invalidate();
     m_propertyRequests.clear();
     m_latestPropertyRequests.clear();
+    m_supportedOptions.clear();
+    m_mpvConfLockedOptions.clear();
+    m_useMpvConf = false;
+    m_danmakuPrimarySubtitleBackup.clear();
     if (m_mpv) {
         
         this->blockSignals(true);
@@ -50,6 +70,11 @@ void MpvController::forceCleanup() {
 }
 
 void MpvController::warmupOnce() {
+    auto *app = QCoreApplication::instance();
+    if (QThread::currentThread() != app->thread()) {
+        QMetaObject::invokeMethod(app, &MpvController::warmupOnce, Qt::QueuedConnection);
+        return;
+    }
     
     
     if (!s_warmedUp.testAndSetOrdered(0, 1)) {
@@ -76,28 +101,36 @@ void MpvController::warmupOnce() {
     
     
     
+    auto *watcher = new QFutureWatcher<void>(app);
+#ifdef Q_OS_WIN
+    const bool localSession = !GetSystemMetrics(SM_REMOTESESSION);
+    const bool d3d11 = PlayerPreferenceUtils::usesD3D11Renderer();
     
-    
-    
-    
-    
-    QThreadPool::globalInstance()->start([]() {
+    auto *surface = localSession && !d3d11 && !ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false)
+        ? MpvShaderWarmup::createOpenGLSurface(watcher) : nullptr;
+#endif
+    auto work = QtConcurrent::run([=](QPromise<void> &task) {
+        if (task.isCanceled()) return;
         QElapsedTimer timer;
         timer.start();
-
-        {
-            MpvController warmup;
-            const bool ok = warmup.init();
-            qDebug() << "[MpvController::warmupOnce] mpv_initialize completed"
-                     << "| ok=" << ok
-                     << "| elapsed=" << timer.elapsed() << "ms";
+        MpvController warmup;
+        const bool ok = warmup.init();
+        qDebug() << "[MpvController::warmupOnce] mpv_initialize completed"
+                 << "| ok=" << ok << "| elapsed=" << timer.elapsed() << "ms";
+#ifdef Q_OS_WIN
+        if (ok && !task.isCanceled() && !warmup.m_useMpvConf && localSession && (d3d11 || surface) &&
+            warmup.getProperty(QStringLiteral("options/gpu-shader-cache")).toBool() &&
+            !warmup.getProperty(QStringLiteral("options/gpu-shader-cache-dir")).toString().isEmpty()) {
+            MpvShaderWarmup::renderStartupFrame(warmup, task, surface);
         }
-        
-
-        qDebug() << "[MpvController::warmupOnce] total elapsed" << timer.elapsed() << "ms"
-                 << "(libmpv DLLs + codec tables now resident in process memory;"
-                 << "next mpv_initialize will run on hot path)";
+#endif
     });
+    QObject::connect(app, &QCoreApplication::aboutToQuit, watcher, [watcher] {
+        watcher->cancel();
+        watcher->waitForFinished();
+    });
+    QObject::connect(watcher, &QFutureWatcher<void>::finished, watcher, &QObject::deleteLater);
+    watcher->setFuture(work);
 }
 
 bool MpvController::init() {
@@ -139,39 +172,47 @@ bool MpvController::init() {
     mpv_set_option_string(m_mpv, "sub-ass-hinting", "none");
     mpv_request_log_messages(m_mpv, "info");
 
-    
-    
-    
+    const auto setVideoOption = [this](const char *option, const char *value) {
+        const int result = mpv_set_option_string(m_mpv, option, value);
+        if (result < 0) {
+            qWarning() << "[MpvController] Video option rejected | option:" << option
+                       << "| error:" << mpv_error_string(result);
+        }
+        return result;
+    };
     QString vsyncMode = ConfigStore::instance()->get<QString>(
         ConfigKeys::PlayerVideoSync, "display-resample");
-    mpv_set_option_string(m_mpv, "video-sync", vsyncMode.toUtf8().constData());
-    
-    mpv_set_option_string(m_mpv, "interpolation", vsyncMode == "display-resample" ? "yes" : "no");
-    qDebug() << "[MpvController] Applied video sync mode"
-             << "| video-sync=" << vsyncMode
-             << "| interpolation=" << (vsyncMode == "display-resample");
-
-    
-    
-    
-    QString hwdec = ConfigStore::instance()->get<QString>(ConfigKeys::PlayerHwDec, "auto-copy");
+    QString hwdec = PlayerPreferenceUtils::hardwareDecodingOption();
 
 #ifdef Q_OS_WIN
-    mpv_set_option_string(m_mpv, "gpu-api", "opengl");
-    mpv_set_option_string(m_mpv, "opengl-es", "no");
-    bool isRDP = GetSystemMetrics(SM_REMOTESESSION) != 0;
-    if (isRDP) {
+    if (PlayerPreferenceUtils::usesD3D11Renderer()) {
+        setVideoOption("gpu-api", "d3d11");
+        setVideoOption("video-timing-offset", "0");
+        if (vsyncMode.startsWith(QLatin1String("display-"))) {
+            qInfo() << "[MpvController] Using audio timing for nonblocking D3D11 presentation"
+                    << "| configured" << vsyncMode;
+            vsyncMode = QStringLiteral("audio");
+        }
+    } else {
+        setVideoOption("gpu-api", "opengl");
+        setVideoOption("opengl-es", "no");
+    }
+    if (GetSystemMetrics(SM_REMOTESESSION) != 0) {
+        
         
         hwdec = "no";
-        mpv_set_option_string(m_mpv, "profile", "sw-fast");
-
-        
-        mpv_set_option_string(m_mpv, "gpu-dumb-mode", "yes");
-        mpv_set_option_string(m_mpv, "opengl-pbo", "no");
-        mpv_set_option_string(m_mpv, "dither-depth", "no");
+        vsyncMode = "audio";
+        setVideoOption("profile", "sw-fast");
+        setVideoOption("gpu-dumb-mode", "yes");
+        if (!PlayerPreferenceUtils::usesD3D11Renderer()) setVideoOption("opengl-pbo", "no");
+        setVideoOption("dither-depth", "no");
+        qInfo() << "[MpvController] Using software decoding and audio sync for remote desktop";
     }
 #endif
-    mpv_set_option_string(m_mpv, "hwdec", hwdec.toUtf8().constData());
+    setVideoOption("hwdec", hwdec.toUtf8().constData());
+    setVideoOption("video-sync", vsyncMode.toUtf8().constData());
+    setVideoOption("interpolation", vsyncMode == "display-resample" ? "yes" : "no");
+    qInfo() << "[MpvController] Video options" << "| hwdec" << hwdec << "| video-sync" << vsyncMode;
 
     
     
@@ -215,17 +256,44 @@ bool MpvController::init() {
     
     
     
-    bool useMpvConf = ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false);
-    if (useMpvConf) {
-        QString mpvConfDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-                                 .replace(QRegularExpression("[^/]+$"), "mpv");
+    m_useMpvConf = ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false);
+    if (m_useMpvConf) {
+        const QString mpvConfDir = SubtitleOptionUtils::mpvConfigDirPath();
         mpv_set_option_string(m_mpv, "config-dir", mpvConfDir.toUtf8().constData());
         mpv_set_option_string(m_mpv, "config", "yes");
+        mpv_request_log_messages(m_mpv, "v");
     }
+#ifdef Q_OS_WIN
+    
+    if (!m_useMpvConf) {
+        const bool d3d11 = PlayerPreferenceUtils::usesD3D11Renderer();
+        const char *backend = d3d11 ? "D3D11" : "OpenGL";
+        const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        const QDir cache(QDir(root).filePath(d3d11 ? QStringLiteral("mpv-shaders")
+                                                   : QStringLiteral("mpv-shaders/opengl")));
+        if (!root.isEmpty() && QDir().mkpath(cache.absolutePath())) {
+            if (setVideoOption("gpu-shader-cache-dir", cache.absolutePath().toUtf8().constData()) >= 0 &&
+                setVideoOption("gpu-shader-cache", "yes") >= 0) {
+                qInfo() << "[MpvController] Shader disk cache configured | backend:" << backend << "| existing files:"
+                        << !cache.isEmpty(QDir::Files);
+            }
+        } else {
+            qWarning() << "[MpvController] Cannot create shader cache directory | backend:" << backend;
+        }
+    }
+#endif
 
     if (mpv_initialize(m_mpv) < 0) {
         emit errorOccurred(tr("Failed to initialize MPV context."));
         return false;
+    }
+
+    for (const auto &option : getProperty(QStringLiteral("options")).toList()) {
+        m_supportedOptions.insert(option.toString());
+    }
+    if (m_useMpvConf) {
+        captureMpvConfOptions();
+        mpv_request_log_messages(m_mpv, "info");
     }
 
     SubtitleStyleUtils::applyToController(this);
@@ -243,6 +311,7 @@ bool MpvController::init() {
     observeProperty("mute", MPV_FORMAT_FLAG);
     observeProperty("speed", MPV_FORMAT_DOUBLE);
     observeProperty("track-list", MPV_FORMAT_NODE);
+    observeProperty("aid", MPV_FORMAT_NODE);
     observeProperty("sid", MPV_FORMAT_NODE);
     observeProperty("secondary-sid", MPV_FORMAT_NODE);
     
@@ -271,7 +340,40 @@ void MpvController::eventHandler() {
         dispatchTime.start();
 
         switch (event->event_id) {
+        case MPV_EVENT_SEEK:
+            emit playbackSeeked();
+            break;
+        case MPV_EVENT_PLAYBACK_RESTART:
+            requestPlaybackDiagnostics();
+            emit playbackRestarted();
+            break;
+        case MPV_EVENT_COMMAND_REPLY: {
+            if (m_videoSnapshotRequest != 0 && event->reply_userdata == m_videoSnapshotRequest) {
+                m_videoSnapshotRequest = 0;
+                const auto *reply = static_cast<const mpv_event_command *>(event->data);
+                const auto image = event->error >= 0 && reply ? decodeVideoSnapshot(reply->result) : QImage();
+                qDebug() << "[MpvController] Transition video snapshot" << "| result:" << event->error
+                         << "| sample:" << image.size();
+                if (!image.isNull()) emit videoSnapshotReady(image);
+            } else if (event->reply_userdata == m_playbackDiagnosticsRequest &&
+                m_playbackDiagnosticsRequest != 0) {
+                m_playbackDiagnosticsRequest = 0;
+                const auto *reply = static_cast<const mpv_event_command *>(event->data);
+                if (!m_discardPlaybackDiagnosticsReply && LogManager::instance()->isEnabled() &&
+                    event->error >= 0 && reply && reply->result.format == MPV_FORMAT_STRING &&
+                    reply->result.u.string) {
+                    qInfo().noquote() << "[MpvController][Playback] Sample |"
+                                      << QString::fromUtf8(reply->result.u.string);
+                }
+            } else {
+                emit commandCompleted(event->reply_userdata, event->error);
+            }
+            break;
+        }
         case MPV_EVENT_START_FILE:
+            m_fileOpened = false;
+            cancelVideoSnapshot();
+            leaveDanmakuPrimarySubtitleProtection();
             m_propertyRequests.clear();
             m_latestPropertyRequests.clear();
             emit playbackStarting();
@@ -280,43 +382,73 @@ void MpvController::eventHandler() {
             emit videoOutputChanged();
             break;
         case MPV_EVENT_FILE_LOADED:
+            m_fileOpened = true;
+            m_playbackDiagnosticsTimer.start();
             emit fileLoaded();
+            requestProperty(QStringLiteral("track-list"), m_initialTracksScope);
             break;
         case MPV_EVENT_END_FILE: {
+            m_playbackDiagnosticsTimer.stop();
+            m_discardPlaybackDiagnosticsReply = true;
+            const auto *prop = static_cast<const mpv_event_end_file *>(event->data);
+            if (LogManager::instance()->isEnabled() && prop) {
+                qInfo() << "[MpvController][Playback] End"
+                        << "| reason:" << static_cast<int>(prop->reason)
+                        << "| error:" << mpv_error_string(prop->error)
+                        << "| activeBufferMs:"
+                        << (m_bufferingTimer.isValid() ? m_bufferingTimer.elapsed() : 0);
+            }
+            m_bufferingTimer.invalidate();
             m_propertyRequests.clear();
             m_latestPropertyRequests.clear();
             
             emit playbackStopped();
-            auto *prop = static_cast<mpv_event_end_file *>(event->data);
             if (prop && prop->reason == MPV_END_FILE_REASON_EOF) {
-                emit endOfFile("eof");
+                emit endOfFile("eof", 0);
             } else if (prop && prop->reason == MPV_END_FILE_REASON_ERROR) {
-                emit endOfFile("error");
+                emit endOfFile("error", m_fileOpened ? 0 : prop->playlist_entry_id);
             }
             break;
         }
         case MPV_EVENT_GET_PROPERTY_REPLY: {
-            const QString property = m_propertyRequests.take(event->reply_userdata);
-            if (property.isEmpty() ||
-                m_latestPropertyRequests.value(property) != event->reply_userdata) {
+            const auto request = m_propertyRequests.take(event->reply_userdata);
+            if (m_latestPropertyRequests.value(request) != event->reply_userdata ||
+                event->reply_userdata == 0) {
                 break;
             }
-            m_latestPropertyRequests.remove(property);
+            m_latestPropertyRequests.remove(request);
             const auto *prop = static_cast<mpv_event_property *>(event->data);
             QVariant value;
             if (event->error >= 0 && prop && prop->data && prop->format == MPV_FORMAT_NODE) {
                 value = nodeToVariant(static_cast<mpv_node *>(prop->data));
             }
-            emit propertyRead(property, value);
+            deliverPropertyRead(request.first, request.second, value);
             break;
         }
         case MPV_EVENT_PROPERTY_CHANGE: {
             auto *prop = static_cast<mpv_event_property *>(event->data);
             
             
-            if (!prop || !prop->data || prop->format == MPV_FORMAT_NONE) break;
+            if (!prop) break;
+            const QString propName = QString::fromUtf8(prop->name);
+            if (!prop->data || prop->format == MPV_FORMAT_NONE) {
+                if (event->reply_userdata != 0)
+                    emit observedPropertyChanged(event->reply_userdata, propName, {});
+                else if (propName == "sub-text" || propName == "secondary-sub-text")
+                    emit propertyChanged(propName, {});
+                break;
+            }
 
-            QString propName = QString::fromUtf8(prop->name);
+            if (event->reply_userdata != 0) {
+                
+                if (prop->format == MPV_FORMAT_STRING) {
+                    const auto text = *static_cast<char **>(prop->data);
+                    emit observedPropertyChanged(event->reply_userdata, propName,
+                                                 text ? QString::fromUtf8(text) : QString());
+                }
+                break;
+            }
+
             QVariant data;
 
             if (prop->format == MPV_FORMAT_DOUBLE) {
@@ -324,8 +456,25 @@ void MpvController::eventHandler() {
                 if (propName == "time-pos") emit positionChanged(data.toDouble());
                 else if (propName == "duration") emit durationChanged(data.toDouble());
             } else if (prop->format == MPV_FORMAT_FLAG) {
-                data = *static_cast<bool *>(prop->data);
+                data = *static_cast<const int *>(prop->data) != 0;
                 if (propName == "pause") emit playbackStateChanged(data.toBool());
+                if (propName == QLatin1String("paused-for-cache") &&
+                    m_playbackDiagnosticsTimer.isActive() &&
+                    data.toBool() != m_bufferingTimer.isValid()) {
+                    const bool buffering = data.toBool();
+                    const qint64 elapsed = buffering ? 0 : m_bufferingTimer.elapsed();
+                    if (buffering) {
+                        m_bufferingTimer.start();
+                    } else {
+                        m_bufferingTimer.invalidate();
+                    }
+                    emit cachePauseChanged(buffering);
+                    if (LogManager::instance()->isEnabled()) {
+                        qInfo() << "[MpvController][Playback] Cache pause"
+                                << "| active:" << buffering << "| elapsedMs:" << elapsed;
+                        requestPlaybackDiagnostics();
+                    }
+                }
             } else if (prop->format == MPV_FORMAT_NODE) {
                 data = nodeToVariant(static_cast<mpv_node *>(prop->data));
             } else if (prop->format == MPV_FORMAT_STRING) {
@@ -342,7 +491,15 @@ void MpvController::eventHandler() {
             auto *msg = static_cast<mpv_event_log_message *>(event->data);
             if (msg) {
                 
-                qDebug().noquote() << QString("[MPV %1] %2").arg(msg->prefix, QString::fromUtf8(msg->text).trimmed());
+                
+                const auto line = QString::fromUtf8(msg->text).trimmed();
+                if (line.contains(QLatin1String("://")) || line.contains(QLatin1Char('?')) ||
+                    line.contains(QLatin1String("api_key"), Qt::CaseInsensitive) ||
+                    line.contains(QLatin1String("token"), Qt::CaseInsensitive) ||
+                    line.contains(QLatin1String("cookie"), Qt::CaseInsensitive) ||
+                    line.contains(QLatin1String("authorization"), Qt::CaseInsensitive))
+                    break;
+                qDebug().noquote() << QString("[MPV %1] %2").arg(msg->prefix, line);
             }
             break;
         }
@@ -359,10 +516,34 @@ void MpvController::eventHandler() {
     }
 }
 
-void MpvController::observeProperty(const QString &property, mpv_format format, uint64_t id) {
-    if (m_mpv) {
-        mpv_observe_property(m_mpv, id, property.toUtf8().constData(), format);
+void MpvController::requestPlaybackDiagnostics() {
+    if (!m_playbackDiagnosticsTimer.isActive() || m_playbackDiagnosticsRequest ||
+        !LogManager::instance()->isEnabled()) {
+        return;
     }
+
+    
+    
+    m_discardPlaybackDiagnosticsReply = false;
+    m_playbackDiagnosticsRequest = commandAsync({
+        QStringLiteral("expand-text"),
+        QStringLiteral("positionSec=${=time-pos:n/a} cachePause=${paused-for-cache:n/a}"
+                       " bufferSec=${=demuxer-cache-duration:n/a}"
+                       " inputBytesPerSec=${=cache-speed:n/a}"
+                       " cacheIdle=${demuxer-cache-idle:n/a} seeking=${seeking:n/a}"
+                       " networkTimeoutSec=${=options/network-timeout:n/a}"
+                       " streamBufferBytes=${=options/stream-buffer-size:n/a}"
+                       " cachePauseWaitSec=${=options/cache-pause-wait:n/a}"
+                       " hwdec=${hwdec-current:n/a} videoSync=${options/video-sync:n/a}"
+                       " interpolation=${options/interpolation:n/a} displaySync=${display-sync-active:n/a}"
+                       " outputDrops=${=frame-drop-count:n/a}"
+                       " decoderDrops=${=decoder-frame-drop-count:n/a}")
+    });
+}
+
+int MpvController::observeProperty(const QString &property, mpv_format format, uint64_t id) {
+    return m_mpv ? mpv_observe_property(m_mpv, id, property.toUtf8().constData(), format)
+                 : MPV_ERROR_UNINITIALIZED;
 }
 
 int MpvController::setProperty(const QString &property, const QVariant &value) {
@@ -386,18 +567,47 @@ int MpvController::setProperty(const QString &property, const QVariant &value) {
     return err;
 }
 
-void MpvController::requestProperty(const QString &property) {
-    if (!m_mpv) return;
-    const quint64 id = ++m_propertyRequestSerial;
-    m_propertyRequests.insert(id, property);
-    m_latestPropertyRequests.insert(property, id);
+quint64 MpvController::reserveRequestId() {
+    return ++m_propertyRequestSerial;
+}
+
+void MpvController::deliverPropertyRead(quint64 scope, const QString &property, const QVariant &value) {
+    if (scope == m_initialTracksScope)
+        emit fileTracksReady(value.toList());
+    else if (scope != 0)
+        emit scopedPropertyRead(scope, property, value);
+    else
+        emit propertyRead(property, value);
+}
+
+void MpvController::requestProperty(const QString &property, quint64 scope) {
+    if (!m_mpv) {
+        if (scope != 0) deliverPropertyRead(scope, property, {});
+        return;
+    }
+    const quint64 id = reserveRequestId();
+    const PropertyRequest request{scope, property};
+    m_propertyRequests.remove(m_latestPropertyRequests.value(request));
+    m_propertyRequests.insert(id, request);
+    m_latestPropertyRequests.insert(request, id);
     const int error = mpv_get_property_async(m_mpv, id, property.toUtf8().constData(), MPV_FORMAT_NODE);
     if (error < 0) {
         m_propertyRequests.remove(id);
-        m_latestPropertyRequests.remove(property);
+        m_latestPropertyRequests.remove(request);
         qDebug() << "[MpvController] Async property request failed | property:"
                  << property << "| error:" << error;
-        emit propertyRead(property, QVariant());
+        deliverPropertyRead(scope, property, {});
+    }
+}
+
+void MpvController::discardPropertyRequests(quint64 scope) {
+    for (auto it = m_latestPropertyRequests.begin(); it != m_latestPropertyRequests.end();) {
+        if (it.key().first == scope) {
+            m_propertyRequests.remove(it.value());
+            it = m_latestPropertyRequests.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
@@ -419,6 +629,113 @@ QVariant MpvController::getProperty(const QString &property) {
     return nodeToVariant(&node);
 }
 
+void MpvController::captureMpvConfOptions() {
+    
+    
+    const QByteArray prefix("Setting option '");
+    for (auto *event = mpv_wait_event(m_mpv, 0); event->event_id != MPV_EVENT_NONE;
+         event = mpv_wait_event(m_mpv, 0)) {
+        if (event->event_id != MPV_EVENT_LOG_MESSAGE) {
+            continue;
+        }
+        const auto *message = static_cast<const mpv_event_log_message *>(event->data);
+        if (!message || !message->text || message->log_level != MPV_LOG_LEVEL_V) {
+            continue;
+        }
+        const QByteArray line(message->text);
+        if (!line.startsWith(prefix)) {
+            continue;
+        }
+        const auto end = line.indexOf('\'', prefix.size());
+        if (end < 0) {
+            continue;
+        }
+        QString option = QString::fromUtf8(line.mid(prefix.size(), end - prefix.size()));
+        if (!option.startsWith(QLatin1String("sub-")) &&
+            !option.startsWith(QLatin1String("secondary-sub-")) &&
+            !option.startsWith(QLatin1String("ass-"))) {
+            continue;
+        }
+        if (option.startsWith(QLatin1String("sub-ass-style-overrides-"))) {
+            option = QStringLiteral("sub-ass-style-overrides");
+        } else if (option.startsWith(QLatin1String("sub-ass-force-style-"))) {
+            option = QStringLiteral("sub-ass-force-style");
+        }
+        const QString canonical = getProperty(
+            QStringLiteral("option-info/%1/name").arg(option)).toString();
+        m_mpvConfLockedOptions.insert(canonical.isEmpty() ? option : canonical);
+    }
+    if (!m_mpvConfLockedOptions.isEmpty()) {
+        QStringList sorted = m_mpvConfLockedOptions.values();
+        sorted.sort();
+        qInfo().noquote()
+            << "[MpvController] Respecting mpv.conf subtitle options | locked:"
+            << sorted.join(QStringLiteral(", "));
+    }
+}
+
+bool MpvController::supportsOption(const QString &option) const {
+    return m_supportedOptions.contains(option);
+}
+
+bool MpvController::isOptionLockedByMpvConf(const QString &property) {
+    return m_useMpvConf && supportsOption(property) &&
+        (m_mpvConfLockedOptions.contains(property) ||
+         getProperty(QStringLiteral("option-info/%1/set-locally").arg(property)).toBool());
+}
+
+QVariant MpvController::subtitleOptionBeforeDanmaku(const QString &option) {
+    const QVariant current = getProperty(option);
+    const auto it = m_danmakuPrimarySubtitleBackup.constFind(option);
+    if (it != m_danmakuPrimarySubtitleBackup.cend() &&
+        current == SubtitleStyleUtils::danmakuPrimarySubtitleOptions().value(option)) {
+        return it.value();
+    }
+    return current;
+}
+
+void MpvController::enterDanmakuPrimarySubtitleProtection() {
+    if (!m_mpv) {
+        return;
+    }
+
+    const auto &protectedValues = SubtitleStyleUtils::danmakuPrimarySubtitleOptions();
+    QStringList changedOptions;
+    for (auto it = protectedValues.cbegin(); it != protectedValues.cend(); ++it) {
+        const QVariant current = getProperty(it.key());
+        if (current.isValid() && current != it.value() && setProperty(it.key(), it.value()) >= 0) {
+            m_danmakuPrimarySubtitleBackup.insert(it.key(), current);
+            changedOptions.append(it.key());
+        }
+    }
+    if (!changedOptions.isEmpty()) {
+        qDebug() << "[MpvController] Applied danmaku primary subtitle protection | saved:"
+                 << changedOptions;
+    }
+}
+
+void MpvController::leaveDanmakuPrimarySubtitleProtection() {
+    if (m_danmakuPrimarySubtitleBackup.isEmpty()) {
+        return;
+    }
+
+    QStringList restoredOptions;
+    if (m_mpv) {
+        const auto &protectedValues = SubtitleStyleUtils::danmakuPrimarySubtitleOptions();
+        for (auto it = m_danmakuPrimarySubtitleBackup.cbegin();
+             it != m_danmakuPrimarySubtitleBackup.cend(); ++it) {
+            
+            if (getProperty(it.key()) == protectedValues.value(it.key()) &&
+                setProperty(it.key(), it.value()) >= 0) {
+                restoredOptions.append(it.key());
+            }
+        }
+    }
+    qDebug() << "[MpvController] Left danmaku primary subtitle protection | restored:"
+             << restoredOptions;
+    m_danmakuPrimarySubtitleBackup.clear();
+}
+
 int MpvController::command(const QVariant &params, QVariant *resultOut) {
     if (!m_mpv) return MPV_ERROR_UNINITIALIZED;
 
@@ -434,7 +751,7 @@ int MpvController::command(const QVariant &params, QVariant *resultOut) {
     node_autofree f(&mpvResult);
 
     if (err < 0) {
-        QString commandName;
+        QString commandName = params.toMap().value(QStringLiteral("name")).toString();
         const QVariantList args = params.toList();
         if (!args.isEmpty()) {
             commandName = args.first().toString();
@@ -457,6 +774,54 @@ QVariant MpvController::command(const QVariant &params) {
     QVariant result;
     const int err = command(params, &result);
     return err < 0 ? QVariant() : result;
+}
+
+quint64 MpvController::commandAsync(const QVariantList &params) {
+    if (!m_mpv) return 0;
+    const quint64 id = reserveRequestId();
+    mpv_node node{};
+    setNode(&node, params);
+    const int error = mpv_command_node_async(m_mpv, id, &node);
+    freeNode(&node);
+    return error < 0 ? 0 : id;
+}
+
+void MpvController::requestVideoSnapshot() {
+    cancelVideoSnapshot();
+    m_videoSnapshotRequest = commandAsync({QStringLiteral("screenshot-raw"),
+                                           QStringLiteral("video"), QStringLiteral("rgba")});
+}
+
+void MpvController::cancelVideoSnapshot() {
+    if (m_mpv && m_videoSnapshotRequest)
+        mpv_abort_async_command(m_mpv, m_videoSnapshotRequest);
+    m_videoSnapshotRequest = 0;
+}
+
+QImage MpvController::decodeVideoSnapshot(const mpv_node &result) const {
+    if (result.format != MPV_FORMAT_NODE_MAP || !result.u.list) return {};
+
+    qint64 width = 0, height = 0, stride = 0;
+    QByteArrayView pixelFormat;
+    const mpv_byte_array *pixels = nullptr;
+    const auto *fields = result.u.list;
+    for (int index = 0; index < fields->num; ++index) {
+        const QByteArrayView key(fields->keys[index]);
+        const auto &value = fields->values[index];
+        if (key == "w" && value.format == MPV_FORMAT_INT64) width = value.u.int64;
+        else if (key == "h" && value.format == MPV_FORMAT_INT64) height = value.u.int64;
+        else if (key == "stride" && value.format == MPV_FORMAT_INT64) stride = value.u.int64;
+        else if (key == "format" && value.format == MPV_FORMAT_STRING) pixelFormat = QByteArrayView(value.u.string);
+        else if (key == "data" && value.format == MPV_FORMAT_BYTE_ARRAY) pixels = value.u.ba;
+    }
+    if (!pixels || !pixels->data || pixelFormat != "rgba" || width <= 0 || height <= 0 ||
+        width > 32768 || height > 32768 || stride < width * 4 ||
+        stride > qint64(pixels->size) / height) return {};
+
+    const QImage frame(static_cast<const uchar *>(pixels->data), int(width), int(height),
+                       qsizetype(stride), QImage::Format_RGBA8888);
+    
+    return frame.scaled(QSize(256, 144), Qt::KeepAspectRatio, Qt::FastTransformation).copy();
 }
 
 

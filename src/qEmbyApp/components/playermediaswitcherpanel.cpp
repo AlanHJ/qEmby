@@ -7,28 +7,29 @@
 #include <qembycore.h>
 
 #include <QDebug>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
-#include <QResizeEvent>
 #include <QShowEvent>
 #include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
 
-constexpr int kMovieGalleryHeight = 162;
-constexpr int kSeasonGalleryHeight = 136;
+constexpr int kMovieCardHeight = 154;
+constexpr int kMovieGalleryHeight = kMovieCardHeight + 2;
+constexpr int kSeasonCardHeight = 128;
+constexpr int kSeasonGalleryHeight = kSeasonCardHeight + 2;
 
 
 constexpr int kLandscapeCardWidth = 154;
-constexpr int kLandscapeCardHeight = 116;
-constexpr int kLandscapeGalleryHeight = kLandscapeCardHeight + 4;
-constexpr int kSpinnerSize = 28;
-constexpr int kSpinnerContainerHeight = 60;
-constexpr int kStatusPanelMinimumHeight = 120;
+constexpr int kLandscapeCardHeight = 110;
+constexpr int kLandscapeGalleryHeight = kLandscapeCardHeight + 2;
+constexpr int kSpinnerSize = 20;
+constexpr int kErrorPanelMinimumHeight = 120;
 
 class SpinnerPainter : public QWidget {
 public:
@@ -48,7 +49,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
 
-        const qreal penWidth = 3.0;
+        const qreal penWidth = 2.0;
         const qreal margin = penWidth / 2.0;
         const QRectF arcRect(margin, margin,
                              width() - penWidth, height() - penWidth);
@@ -80,32 +81,33 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     setAttribute(Qt::WA_StyledBackground, true);
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(10, 6, 10, 6);
+    layout->setContentsMargins(12, 8, 12, 6);
     layout->setSpacing(3);
 
     m_titleLabel = new QLabel(this);
     m_titleLabel->setObjectName("playerMediaSwitcherTitle");
+    m_titleLabel->setTextFormat(Qt::PlainText);
     m_titleLabel->setWordWrap(true);
     layout->addWidget(m_titleLabel);
 
-    m_statusLabel = new QLabel(this);
-    m_statusLabel->setObjectName("playerMediaSwitcherStatus");
-    m_statusLabel->setWordWrap(true);
-    layout->addWidget(m_statusLabel);
+    auto *statusRow = new QWidget(this);
+    statusRow->setObjectName("playerMediaSwitcherStatusRow");
+    m_statusLayout = new QHBoxLayout(statusRow);
+    m_statusLayout->setContentsMargins(0, 8, 0, 8);
+    m_statusLayout->setSpacing(4);
+    m_statusLayout->addStretch(1);
 
-    
-    m_spinnerContainer = new QWidget(this);
-    m_spinnerContainer->setObjectName("playerMediaSwitcherLoading");
-    m_spinnerContainer->setFixedHeight(kSpinnerContainerHeight);
-
-    auto *spinnerLayout = new QHBoxLayout(m_spinnerContainer);
-    spinnerLayout->setContentsMargins(0, 0, 0, 0);
-    spinnerLayout->addStretch();
-
-    auto *spinner = new SpinnerPainter(m_spinnerContainer);
+    auto *spinner = new SpinnerPainter(statusRow);
     m_spinnerWidget = spinner;
-    spinnerLayout->addWidget(spinner);
-    spinnerLayout->addStretch();
+    m_statusLayout->addWidget(spinner, 0, Qt::AlignVCenter);
+
+    m_statusLabel = new QLabel(statusRow);
+    m_statusLabel->setObjectName("playerMediaSwitcherStatus");
+    m_statusLabel->setTextFormat(Qt::PlainText);
+    m_statusLabel->setWordWrap(true);
+    m_statusLayout->addWidget(m_statusLabel, 0, Qt::AlignVCenter);
+    m_statusLayout->addStretch(1);
+    layout->addWidget(statusRow);
 
     m_spinnerTimer = new QTimer(this);
     m_spinnerTimer->setInterval(16); 
@@ -115,8 +117,6 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
             m_spinnerAngle += 360.0;
         spinner->setAngle(m_spinnerAngle);
     });
-
-    layout->addWidget(m_spinnerContainer);
 
     m_retryButton = new QPushButton(tr("Retry"), this);
     m_retryButton->setObjectName("playerMediaSwitcherRetry");
@@ -133,7 +133,7 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     m_partsGallery->setObjectName("playerMediaSwitcherEpisodeGallery");
     m_partsGallery->setCardStyle(MediaCardDelegate::LibraryTile);
     m_partsGallery->setTileSize(QSize(kLandscapeCardWidth, kLandscapeCardHeight));
-    m_partsGallery->setTextPixelSizes(10, 9);
+    m_partsGallery->setTextPixelSizes(11, 10);
     m_partsGallery->setContentPadding(6);
     m_partsGallery->setHoverControls(MediaCardDelegate::HoverControlPlay);
     m_partsGallery->setFixedHeight(kLandscapeGalleryHeight);
@@ -150,9 +150,9 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     m_movieGallery = new HorizontalListViewGallery(core, this);
     m_movieGallery->setObjectName("playerMediaSwitcherMovieGallery");
     m_movieGallery->setCardStyle(MediaCardDelegate::Poster);
-    m_movieGallery->setTileSize(QSize(90, 154));
-    m_movieGallery->setTextPixelSizes(10, 9);
-    m_movieGallery->setContentPadding(5);
+    m_movieGallery->setTileSize(QSize(94, kMovieCardHeight));
+    m_movieGallery->setTextPixelSizes(11, 10);
+    m_movieGallery->setContentPadding(7);
     m_movieGallery->setHoverControls(MediaCardDelegate::HoverControlPlay);
     m_movieGallery->setFixedHeight(kMovieGalleryHeight);
     layout->addWidget(m_movieGallery);
@@ -164,9 +164,9 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     m_seasonGallery = new HorizontalListViewGallery(core, this);
     m_seasonGallery->setObjectName("playerMediaSwitcherSeasonGallery");
     m_seasonGallery->setCardStyle(MediaCardDelegate::Poster);
-    m_seasonGallery->setTileSize(QSize(74, 132));
-    m_seasonGallery->setTextPixelSizes(10, 9);
-    m_seasonGallery->setContentPadding(4);
+    m_seasonGallery->setTileSize(QSize(78, kSeasonCardHeight));
+    m_seasonGallery->setTextPixelSizes(11, 10);
+    m_seasonGallery->setContentPadding(6);
     m_seasonGallery->setHoverControls(
         MediaCardDelegate::HoverControls());
     m_seasonGallery->setFixedHeight(kSeasonGalleryHeight);
@@ -180,7 +180,7 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     m_episodeGallery->setObjectName("playerMediaSwitcherEpisodeGallery");
     m_episodeGallery->setCardStyle(MediaCardDelegate::LibraryTile);
     m_episodeGallery->setTileSize(QSize(kLandscapeCardWidth, kLandscapeCardHeight));
-    m_episodeGallery->setTextPixelSizes(10, 9);
+    m_episodeGallery->setTextPixelSizes(11, 10);
     m_episodeGallery->setContentPadding(6);
     m_episodeGallery->setHoverControls(MediaCardDelegate::HoverControlPlay);
     m_episodeGallery->setFixedHeight(kLandscapeGalleryHeight);
@@ -210,45 +210,35 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
 }
 
 int PlayerMediaSwitcherPanel::preferredDrawerHeight(int availableWidth) const {
-    auto *rootLayout = qobject_cast<QVBoxLayout *>(layout());
-    if (!rootLayout) {
-        return sizeHint().height();
+    ensurePolished();
+    const QLayout *rootLayout = layout();
+    const int preferredHeight = rootLayout->hasHeightForWidth()
+                                    ? rootLayout->totalHeightForWidth(availableWidth)
+                                    : rootLayout->totalSizeHint().height();
+    const int height = qMax(preferredHeight, rootLayout->totalMinimumSize().height());
+
+    return m_displayState == DisplayState::Error ? qMax(height, kErrorPanelMinimumHeight) : height;
+}
+
+void PlayerMediaSwitcherPanel::prefetchInitialArtwork(const QString &currentPartId)
+{
+    if (m_displayState != DisplayState::Content || isVisible()) return;
+
+    if (!m_seasonGallery->isHidden())
+        m_seasonGallery->prefetchImagesAround(currentSelectedSeasonId(), 4);
+    if (!m_episodeGallery->isHidden())
+        m_episodeGallery->prefetchImagesAround(m_currentMediaId, 8);
+    if (!m_movieGallery->isHidden())
+        m_movieGallery->prefetchImagesAround(m_currentMediaId, 8);
+    if (!m_partsGallery->isHidden())
+        m_partsGallery->prefetchImagesAround(currentPartId, 4);
+}
+
+void PlayerMediaSwitcherPanel::clearArtworkCache()
+{
+    for (auto *gallery : {m_seasonGallery, m_episodeGallery, m_movieGallery, m_partsGallery}) {
+        gallery->clearImageCache();
     }
-
-    const QMargins margins = rootLayout->contentsMargins();
-    const QMargins frameMargins = contentsMargins();
-    const int contentWidth = qMax(1, (availableWidth > 0 ? availableWidth : width()) -
-                                       margins.left() - margins.right() -
-                                       frameMargins.left() - frameMargins.right());
-    int height = margins.top() + margins.bottom() + frameMargins.top() + frameMargins.bottom();
-    bool hasVisibleWidget = false;
-
-    const auto accumulateHeight = [&](const QWidget *widget) {
-        const int widgetHeight = visibleHeightForWidget(widget, contentWidth);
-        if (widgetHeight <= 0) {
-            return;
-        }
-        if (hasVisibleWidget) {
-            height += rootLayout->spacing();
-        }
-        height += widgetHeight;
-        hasVisibleWidget = true;
-    };
-
-    accumulateHeight(m_titleLabel);
-    accumulateHeight(m_statusLabel);
-    accumulateHeight(m_spinnerContainer);
-    accumulateHeight(m_retryButton);
-    accumulateHeight(m_partsLabel);
-    accumulateHeight(m_partsGallery);
-    accumulateHeight(m_moviesLabel);
-    accumulateHeight(m_movieGallery);
-    accumulateHeight(m_seasonsLabel);
-    accumulateHeight(m_seasonGallery);
-    accumulateHeight(m_episodesLabel);
-    accumulateHeight(m_episodeGallery);
-
-    return m_displayState == DisplayState::Content ? height : qMax(height, kStatusPanelMinimumHeight);
 }
 
 void PlayerMediaSwitcherPanel::setLoadingState(const QString &title,
@@ -381,17 +371,19 @@ void PlayerMediaSwitcherPanel::applySeriesMode() {
     const bool loading = m_displayState == DisplayState::Loading;
     const bool content = m_displayState == DisplayState::Content;
     const bool showSeriesSections = content && m_isSeriesMode;
-    const bool hasSeasons = !m_seasons.isEmpty();
+    const bool canSwitchSeasons = m_seasons.size() > 1;
     const bool hasEpisodeItems =
         !m_episodesBySeasonId.value(currentSelectedSeasonId()).isEmpty();
 
     m_titleLabel->show();
+    m_statusLayout->parentWidget()->setVisible(hasStatus || loading);
+    m_statusLayout->setStretch(0, content ? 0 : 1);
     m_statusLabel->setVisible(hasStatus);
-    m_statusLabel->setAlignment(content ? Qt::AlignLeft : Qt::AlignCenter);
+    m_statusLabel->setAlignment(content ? (Qt::AlignLeft | Qt::AlignVCenter) : Qt::AlignCenter);
     m_retryButton->setVisible(m_displayState == DisplayState::Error);
 
     
-    m_spinnerContainer->setVisible(loading);
+    m_spinnerWidget->setVisible(loading);
     if (loading && isVisible()) {
         m_spinnerTimer->start();
     } else {
@@ -402,43 +394,36 @@ void PlayerMediaSwitcherPanel::applySeriesMode() {
     m_moviesLabel->setVisible(content && !m_isSeriesMode && m_parts.size() > 1 && !m_movieItems.isEmpty());
     m_partsLabel->setVisible(content && m_parts.size() > 1);
     m_partsGallery->setVisible(content && m_parts.size() > 1);
-    m_seasonsLabel->setVisible(showSeriesSections && hasSeasons);
-    m_seasonGallery->setVisible(showSeriesSections && hasSeasons);
+    m_seasonsLabel->setVisible(showSeriesSections && canSwitchSeasons);
+    m_seasonGallery->setVisible(showSeriesSections && canSwitchSeasons);
     m_episodesLabel->setVisible(showSeriesSections && hasEpisodeItems);
     m_episodeGallery->setVisible(showSeriesSections && hasEpisodeItems);
 
-    updatePreferredHeight();
+    layout()->invalidate();
+    if (isVisible()) Q_EMIT preferredHeightChanged();
     qDebug() << "[PlayerMediaSwitcherPanel] Display state updated"
              << "| state=" << (loading ? "loading" : content ? "content" : "error")
-             << "| height=" << minimumHeight() << "| width=" << width()
              << "| visible=" << isVisible();
 }
 
-void PlayerMediaSwitcherPanel::updatePreferredHeight() {
-    if (!m_uiReady) return;
-    ensurePolished();
-    const int preferredHeight = preferredDrawerHeight();
-    if (minimumHeight() != preferredHeight || maximumHeight() != preferredHeight) {
-        setFixedHeight(preferredHeight);
+bool PlayerMediaSwitcherPanel::event(QEvent *event) {
+    const bool handled = QFrame::event(event);
+    if (event->type() == QEvent::LayoutRequest && m_uiReady && isVisible() &&
+        preferredDrawerHeight(width()) != height()) {
         Q_EMIT preferredHeightChanged();
     }
+    return handled;
 }
 
 void PlayerMediaSwitcherPanel::showEvent(QShowEvent *event) {
     QFrame::showEvent(event);
     if (!m_uiReady) return;
-    updatePreferredHeight();
     if (m_displayState == DisplayState::Loading) m_spinnerTimer->start();
 }
 
 void PlayerMediaSwitcherPanel::hideEvent(QHideEvent *event) {
     if (m_uiReady) m_spinnerTimer->stop();
     QFrame::hideEvent(event);
-}
-
-void PlayerMediaSwitcherPanel::resizeEvent(QResizeEvent *event) {
-    QFrame::resizeEvent(event);
-    if (m_uiReady && event->size().width() != event->oldSize().width()) updatePreferredHeight();
 }
 
 void PlayerMediaSwitcherPanel::populateMovieGallery() {
@@ -512,25 +497,4 @@ QString PlayerMediaSwitcherPanel::currentSelectedSeasonId() const {
         return m_selectedSeasonId;
     }
     return m_seasons.isEmpty() ? QString() : m_seasons.first().id;
-}
-
-int PlayerMediaSwitcherPanel::visibleHeightForWidget(const QWidget *widget, int availableWidth) const
-{
-    
-    
-    if (!widget || widget->isHidden()) {
-        return 0;
-    }
-
-    if (widget->minimumHeight() == widget->maximumHeight() &&
-        widget->minimumHeight() > 0) {
-        return widget->minimumHeight();
-    }
-
-    
-    
-    const int hint = widget->hasHeightForWidth()
-                         ? widget->heightForWidth(availableWidth)
-                         : widget->sizeHint().height();
-    return qMax(widget->minimumSizeHint().height(), qMax(widget->minimumHeight(), hint));
 }

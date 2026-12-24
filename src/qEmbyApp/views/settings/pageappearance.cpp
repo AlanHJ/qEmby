@@ -1,4 +1,5 @@
 #include "pageappearance.h"
+#include "../../components/windowsizesettings.h"
 #include "../../components/moderncombobox.h"
 #include "../../components/modernmessagebox.h"
 #include "../../components/moderntoast.h"
@@ -101,22 +102,12 @@ PageAppearance::PageAppearance(QEmbyCore *core, QWidget *parent) : SettingsPageB
             [](bool checked) { ConfigStore::instance()->set(ConfigKeys::SidebarHideFavorites, checked); });
 
     
-    auto *windowStateCombo = new ModernComboBox(this);
-    windowStateCombo->addItem(tr("Normal Window"), "normal");
-    windowStateCombo->addItem(tr("Maximized"), "maximized");
-    m_mainLayout->addWidget(new SettingsCard(":/svg/dark/appearance-window-state.svg", tr("Startup Window State"),
-                                             tr("Choose window state when the application launches"), windowStateCombo,
-                                             ConfigKeys::StartupWindowState, this));
+    m_mainLayout->addWidget(new WindowSizeSettings(WindowUtils::WindowRole::Home, this));
 
     
     m_mainLayout->addWidget(new SettingsCard(":/svg/dark/appearance-animations.svg", tr("Reduce Animations"),
                                              tr("Reduce page transitions and hover effects for better performance"),
                                              new ModernSwitch(this), ConfigKeys::UiAnimations, this));
-
-    
-    m_mainLayout->addWidget(new SettingsCard(":/svg/dark/appearance-animations.svg", tr("Snapshot Navigation"),
-                                             tr("Use static screenshots during page transitions for smoother animation on complex views"),
-                                             new ModernSwitch(this), ConfigKeys::SnapshotNavigation, this));
 
     
     auto *searchHistorySwitch = new ModernSwitch(this);

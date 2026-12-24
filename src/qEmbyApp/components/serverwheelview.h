@@ -1,62 +1,76 @@
 #ifndef SERVERWHEELVIEW_H
 #define SERVERWHEELVIEW_H
 
-#include <QWidget>
-#include <QList>
-#include <QPoint>
+#include <QElapsedTimer>
+#include <QGraphicsView>
+#include <QTimer>
+#include <QVariantAnimation>
+#include <functional>
 
-class QVariantAnimation;
+class QGraphicsProxyWidget;
 
-class ServerWheelView : public QWidget {
+class ServerWheelView : public QGraphicsView
+{
     Q_OBJECT
 public:
-    explicit ServerWheelView(QWidget* parent = nullptr);
-    ~ServerWheelView() override;
+    explicit ServerWheelView(QWidget *parent = nullptr);
 
-    void addCard(QWidget* card);
+    void addCard(QWidget *card, std::function<void()> onActivate, QWidget *actions = nullptr);
     void clear();
     int count() const;
-
-    
     void setCurrentIndex(int index, bool animated = false);
     int currentIndex() const;
 
-    
-    void setTransitionMode(bool active);
+    void revealCards(bool reducedMotion);
+    void collapseCards();
 
 Q_SIGNALS:
-    
     void currentIndexChanged(int index);
 
 protected:
-    void resizeEvent(QResizeEvent* event) override;
-    void wheelEvent(QWheelEvent* event) override;
-
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-    bool eventFilter(QObject* obj, QEvent* event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    bool viewportEvent(QEvent *event) override;
 
 private:
-    void installFilterRecursively(QWidget* w);
+    struct Card {
+        QGraphicsProxyWidget *proxy;
+        QWidget *actions;
+        std::function<void()> onActivate;
+    };
+
+    void stopMotion();
     void scrollTo(qreal target);
+    void advanceMotion();
     void updateLayout();
+    int cardAt(const QPoint &position) const;
+    bool isNearCenter(int index) const;
+    bool isSettled() const;
+    void showActions(int index);
 
-    void handleMousePress(QPoint globalPos);
-    void handleMouseMove(QPoint globalPos);
-    bool handleMouseRelease();
+    QList<Card> m_cards;
+    int m_currentIndex = 0;
+    int m_hoverIndex = -1;
+    bool m_reducedMotion = false;
+    QVariantAnimation m_reveal;
+    qreal m_spread = 1.0;
 
-    QList<QWidget*> m_items;
-    qreal m_scrollOffset = 0.0;
-    int m_currentIndex = 0; 
-    QVariantAnimation* m_scrollAnim;
-    
-    bool m_isTransitioning = false; 
-    bool m_isDragging = false;
-    bool m_dragStarted = false;
-    QPoint m_lastPos;
-    qint64 m_lastTime = 0;
-    qreal m_dragVelocity = 0.0;
+    QTimer m_frameTimer;
+    QElapsedTimer m_frameClock;
+    QTimer m_snapTimer;
+    qreal m_offset = 0.0;
+    qreal m_target = 0.0;
+    qreal m_velocity = 0.0; 
+
+    int m_pressedIndex = -1;
+    bool m_pressed = false;
+    bool m_dragging = false;
+    QPointF m_lastPos;
+    QElapsedTimer m_dragClock;
 };
 
 #endif 

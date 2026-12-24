@@ -15,7 +15,8 @@ class SearchHistoryChip : public QAbstractButton
 {
     Q_OBJECT
 public:
-    explicit SearchHistoryChip(QWidget *parent = nullptr);
+    enum class Mode { History, Choice };
+    explicit SearchHistoryChip(QWidget *parent = nullptr, Mode mode = Mode::History);
 
     void setTerm(QString term);
     QString term() const;
@@ -52,6 +53,7 @@ private:
     QString formattedCount() const;
 
     QString m_term;
+    const Mode m_mode;
     QString m_heatLevel = QStringLiteral("low");
     int m_searchCount = 1;
     int m_cachedWidth = 40;

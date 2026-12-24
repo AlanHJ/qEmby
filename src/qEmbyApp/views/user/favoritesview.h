@@ -30,6 +30,9 @@ protected:
 
 private:
     void setupUi();
+    QString m_serverId;
+    QString m_userId;
+    quint64 m_loadGeneration = 0;
 
     
     QWidget* createSectionHeader(const QString& title, const QString& itemType = QString());

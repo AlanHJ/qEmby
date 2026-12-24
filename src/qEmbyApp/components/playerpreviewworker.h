@@ -14,6 +14,7 @@ public:
 public slots:
     void decode(MpvPreviewUtils::Request request);
     void reset();
+    void pause();
     void shutdown();
 
 signals:

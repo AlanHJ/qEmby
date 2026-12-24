@@ -3,6 +3,7 @@
 #include "../../api/networkmanager.h"
 #include "../../config/config_keys.h"
 #include "../../config/configstore.h"
+#include "../../models/media/mediaitem.h"
 #include "../manager/servermanager.h"
 #include "dandanplayprovider.h"
 #include "danmakuasscomposer.h"
@@ -397,21 +398,13 @@ int yearHint(const QString &title)
     return match.hasMatch() ? match.captured(1).toInt() : 0;
 }
 
-bool isAnimationGenre(const QString &genre)
-{
-    const QString normalized = genre.trimmed().toLower();
-    return normalized == QLatin1String("animation") || normalized == QLatin1String("anime") ||
-           normalized.contains(QStringLiteral("动画")) || normalized.contains(QStringLiteral("動漫")) ||
-           normalized.contains(QStringLiteral("アニメ"));
-}
-
 bool contentScopeAllowsContext(const DanmakuProviderConfig &config, const DanmakuMediaContext &context)
 {
     if (config.contentScope.compare(QStringLiteral("anime"), Qt::CaseInsensitive) != 0 || context.genres.isEmpty())
     {
         return true;
     }
-    if (std::any_of(context.genres.cbegin(), context.genres.cend(), isAnimationGenre))
+    if (std::any_of(context.genres.cbegin(), context.genres.cend(), MediaItem::isAnimationCategory))
     {
         return true;
     }

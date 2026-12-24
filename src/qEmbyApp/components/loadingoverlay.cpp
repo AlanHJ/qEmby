@@ -1,4 +1,5 @@
 #include "loadingoverlay.h"
+#include <QDebug>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPropertyAnimation>
@@ -46,6 +47,7 @@ LoadingOverlay::LoadingOverlay(QWidget* parent) : QWidget(parent) {
 
     m_revealTimer = new QTimer(this);
     m_revealTimer->setSingleShot(true);
+    m_revealTimer->setTimerType(Qt::PreciseTimer);
     connect(m_revealTimer, &QTimer::timeout, this, &LoadingOverlay::reveal);
 
     m_cancelButton = new QPushButton(tr("Cancel"), this);
@@ -73,8 +75,15 @@ LoadingOverlay::LoadingOverlay(QWidget* parent) : QWidget(parent) {
     hide();
 }
 
-void LoadingOverlay::start() {
-    if (m_state == State::Loading || m_state == State::Completing)
+void LoadingOverlay::start(int revealDelayMs) {
+    if (m_state == State::Loading) {
+        if (revealDelayMs == 0 && m_revealTimer->isActive()) {
+            m_revealTimer->stop();
+            reveal();
+        }
+        return;
+    }
+    if (m_state == State::Completing)
         return;
 
     m_revealTimer->stop();
@@ -90,8 +99,12 @@ void LoadingOverlay::start() {
         m_cancelButton->setFocus(Qt::OtherFocusReason);
 
     
-    if (m_ambientMode && !m_reducedMotion && m_opacity == 0.0) {
-        m_revealTimer->start(120);
+    const int defaultDelay = m_ambientMode && !m_reducedMotion && m_opacity == 0.0 ? 120 : 0;
+    const int delay = revealDelayMs >= 0 ? revealDelayMs : defaultDelay;
+    if (delay > 0) {
+        m_rotateAnim->stop();
+        setOpacity(0.0);
+        m_revealTimer->start(delay);
     } else {
         reveal();
     }
@@ -101,6 +114,8 @@ void LoadingOverlay::reveal() {
     if (m_state != State::Loading)
         return;
 
+    if (m_isImmersive)
+        qDebug() << "[LoadingOverlay] Revealing playback indicator | waitMs:" << m_loadingElapsed.elapsed();
     if (m_reducedMotion) {
         setOpacity(1.0);
         return;
@@ -291,6 +306,8 @@ void LoadingOverlay::setSubtleOverlay(bool subtle) {
 }
 
 void LoadingOverlay::paintEvent(QPaintEvent*) {
+    if (m_opacity <= 0.0)
+        return;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setOpacity(m_opacity);

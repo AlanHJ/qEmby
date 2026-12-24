@@ -1,12 +1,15 @@
 #include "detailbottominfowidget.h"
 #include "detailtagbutton.h"
+#include "elidedlabel.h"
 #include "flowlayout.h"
 #include "horizontalwidgetgallery.h"
 #include "../utils/layoututils.h"
+#include "../utils/mediaitemutils.h"
 #include <QDesktopServices> 
 #include <QDebug>
 #include <QEvent>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMargins>
@@ -19,9 +22,9 @@
 
 DetailBottomInfoWidget::DetailBottomInfoWidget(QWidget *parent)
     : QWidget(parent) {
+  using Metrics = LayoutUtils::DetailSectionMetrics;
   auto *mainLayout = new QVBoxLayout(this);
-  mainLayout->setContentsMargins(LayoutUtils::DetailSectionMetrics::HorizontalMargin, 0,
-                                LayoutUtils::DetailSectionMetrics::HorizontalMargin, 0);
+  mainLayout->setContentsMargins(Metrics::HorizontalMargin, 0, Metrics::HorizontalMargin, 0);
   mainLayout->setSpacing(0);
 
   
@@ -29,23 +32,23 @@ DetailBottomInfoWidget::DetailBottomInfoWidget(QWidget *parent)
 
   auto *tagsTitle = new QLabel(tr("Tags"), this);
   m_tagsBottomWidget = new QWidget(this);
-  m_tagsBottomLayout = new FlowLayout(m_tagsBottomWidget, 0, 8, 8);
+  m_tagsBottomLayout = new FlowLayout(m_tagsBottomWidget, 0, Metrics::TagSpacing, Metrics::TagSpacing);
 
   auto *studiosTitle = new QLabel(tr("Studios"), this);
   m_studiosWidget = new QWidget(this);
-  m_studiosLayout = new FlowLayout(m_studiosWidget, 0, 8, 8);
+  m_studiosLayout = new FlowLayout(m_studiosWidget, 0, Metrics::TagSpacing, Metrics::TagSpacing);
 
   
   auto *externalLinksTitle = new QLabel(tr("External Links"), this);
   m_externalLinksWidget = new QWidget(this);
-  m_externalLinksLayout = new FlowLayout(m_externalLinksWidget, 0, 8, 8);
+  m_externalLinksLayout = new FlowLayout(m_externalLinksWidget, 0, Metrics::TagSpacing, Metrics::TagSpacing);
 
   auto *mediaInfoTitle = new QLabel(tr("Media Info"), this);
 
   m_fileInfoWidget = new QWidget(this);
   auto *fileInfoLayout = new QVBoxLayout(m_fileInfoWidget);
   fileInfoLayout->setContentsMargins(0, 0, 0, 0);
-  fileInfoLayout->setSpacing(6);
+  fileInfoLayout->setSpacing(Metrics::InlineSpacing);
 
   m_filePathLabel = new QLabel(m_fileInfoWidget);
   m_filePathLabel->setObjectName("detail-filepath");
@@ -60,17 +63,18 @@ DetailBottomInfoWidget::DetailBottomInfoWidget(QWidget *parent)
 
   m_mediaInfoGallery = new HorizontalWidgetGallery(this);
   m_mediaInfoGallery->setObjectName("detail-media-info-gallery");
+  m_mediaInfoGallery->setSpacing(Metrics::ContentSpacing);
 
-  m_tagsBottomWrapper = wrapMaxWidth(m_tagsBottomWidget, 1200);
+  m_tagsBottomWrapper = wrapMaxWidth(m_tagsBottomWidget, Metrics::TextMaxWidth);
   m_tagsSection = createSection(tagsTitle, {m_tagsBottomWrapper});
   mainLayout->addWidget(m_tagsSection);
 
-  m_studiosWrapper = wrapMaxWidth(m_studiosWidget, 1200);
+  m_studiosWrapper = wrapMaxWidth(m_studiosWidget, Metrics::TextMaxWidth);
   m_studiosSection = createSection(studiosTitle, {m_studiosWrapper});
   mainLayout->addWidget(m_studiosSection);
 
   
-  m_externalLinksWrapper = wrapMaxWidth(m_externalLinksWidget, 1200);
+  m_externalLinksWrapper = wrapMaxWidth(m_externalLinksWidget, Metrics::TextMaxWidth);
   m_externalLinksSection = createSection(externalLinksTitle, {m_externalLinksWrapper});
   mainLayout->addWidget(m_externalLinksSection);
 
@@ -124,7 +128,7 @@ void DetailBottomInfoWidget::setLeadingContentInset(int inset) {
     m_leadingContentInset = contentInset;
     qDebug() << "[DetailBottomInfoWidget] Leading spacing adjusted"
              << "previousContentInset=" << m_leadingContentInset
-             << "topSpacing=" << qMax(0, LayoutUtils::DetailSectionMetrics::SectionSpacing - m_leadingContentInset);
+             << "topSpacing=" << LayoutUtils::DetailSectionMetrics::sectionTopSpacing(m_leadingContentInset);
   }
   updateSectionSpacing();
 }
@@ -135,8 +139,8 @@ void DetailBottomInfoWidget::updateSectionSpacing() {
                            m_externalLinksSection, m_mediaInfoSection}) {
     if (section->isHidden())
       continue;
-    const int topSpacing = qMax(0, LayoutUtils::DetailSectionMetrics::SectionSpacing -
-                                      (firstVisible ? m_leadingContentInset : 0));
+    const int topSpacing = LayoutUtils::DetailSectionMetrics::sectionTopSpacing(
+        firstVisible ? m_leadingContentInset : 0);
     QLayout *sectionLayout = section->layout();
     if (sectionLayout->contentsMargins().top() != topSpacing)
       sectionLayout->setContentsMargins(0, topSpacing, 0, 0);
@@ -260,7 +264,6 @@ void DetailBottomInfoWidget::updateFlowLayoutHeight(QWidget *widget,
     const int targetWidth = resolveFlowLayoutWidth(widget);
 
     if (targetWidth > 0) {
-      layout->invalidate();
       targetHeight = layout->heightForWidth(targetWidth);
     }
   }
@@ -271,7 +274,6 @@ void DetailBottomInfoWidget::updateFlowLayoutHeight(QWidget *widget,
   if (widget->maximumHeight() != targetHeight) {
     widget->setMaximumHeight(targetHeight);
   }
-  widget->updateGeometry();
 
   if (QWidget *wrapper = widget->parentWidget()) {
     if (wrapper->minimumHeight() != targetHeight) {
@@ -280,7 +282,6 @@ void DetailBottomInfoWidget::updateFlowLayoutHeight(QWidget *widget,
     if (wrapper->maximumHeight() != targetHeight) {
       wrapper->setMaximumHeight(targetHeight);
     }
-    wrapper->updateGeometry();
   }
 }
 
@@ -320,15 +321,21 @@ QString DetailBottomInfoWidget::formatSize(long long bytes) {
 void DetailBottomInfoWidget::addInfoRow(QGridLayout *layout, int &row,
                                         const QString &key,
                                         const QString &value) {
-  if (value.isEmpty())
+  if (value.trimmed().isEmpty())
     return;
-  QLabel *kLabel = new QLabel(key);
-  kLabel->setObjectName("stream-info-key");
-  QLabel *vLabel = new QLabel(value);
-  vLabel->setObjectName("stream-info-value");
-  vLabel->setWordWrap(true);
-  layout->addWidget(kLabel, row, 0, Qt::AlignTop | Qt::AlignLeft);
-  layout->addWidget(vLabel, row, 1, Qt::AlignTop | Qt::AlignLeft);
+  
+  auto *keyLabel = new ElidedLabel();
+  keyLabel->setObjectName("stream-info-key");
+  keyLabel->setFixedWidth(76);
+  keyLabel->setTextFormat(Qt::PlainText);
+  keyLabel->setFullText(key);
+
+  auto *valueLabel = new ElidedLabel();
+  valueLabel->setObjectName("stream-info-value");
+  valueLabel->setTextFormat(Qt::PlainText);
+  valueLabel->setFullText(value);
+  layout->addWidget(keyLabel, row, 0);
+  layout->addWidget(valueLabel, row, 1);
   row++;
 }
 
@@ -336,37 +343,35 @@ void DetailBottomInfoWidget::setInfo(const MediaItem &item,
                                      const QList<MediaSourceInfo> &sources) {
   clear();
 
-  if (!item.tags.isEmpty()) {
-    m_tagsSection->show();
-    for (const QString &tag : item.tags) {
-      auto *btn = new DetailTagButton(tag, m_tagsBottomWidget);
-      connect(btn, &QPushButton::clicked, this,
-              [this, tag]() { Q_EMIT filterClicked("Tag", tag); });
-      m_tagsBottomLayout->addWidget(btn);
-    }
+  for (const QString &tag : item.tags) {
+    if (tag.trimmed().isEmpty())
+      continue;
+    auto *btn = new DetailTagButton(tag, m_tagsBottomWidget);
+    connect(btn, &QPushButton::clicked, this,
+            [this, tag]() { Q_EMIT filterClicked("Tag", tag); });
+    m_tagsBottomLayout->addWidget(btn);
   }
+  m_tagsSection->setVisible(m_tagsBottomLayout->count() > 0);
 
-  if (!item.studios.isEmpty()) {
-    m_studiosSection->show();
-    for (const auto &studio : item.studios) {
-      auto *btn = new DetailTagButton(studio.name, m_studiosWidget);
-      connect(btn, &QPushButton::clicked, this,
-              [this, name = studio.name]() { Q_EMIT filterClicked("Studio", name); });
-      m_studiosLayout->addWidget(btn);
-    }
+  for (const auto &studio : item.studios) {
+    if (studio.name.trimmed().isEmpty())
+      continue;
+    auto *btn = new DetailTagButton(studio.name, m_studiosWidget);
+    connect(btn, &QPushButton::clicked, this,
+            [this, name = studio.name]() { Q_EMIT filterClicked("Studio", name); });
+    m_studiosLayout->addWidget(btn);
   }
+  m_studiosSection->setVisible(m_studiosLayout->count() > 0);
 
-  
-  if (!item.externalUrls.isEmpty()) {
-    m_externalLinksSection->show();
-    for (const auto &link : item.externalUrls) {
-      auto *btn = new DetailTagButton(link.name, m_externalLinksWidget);
-      
-      connect(btn, &QPushButton::clicked, this,
-              [link]() { QDesktopServices::openUrl(QUrl(link.url)); });
-      m_externalLinksLayout->addWidget(btn);
-    }
+  for (const auto &link : item.externalUrls) {
+    if (link.name.trimmed().isEmpty() || link.url.trimmed().isEmpty())
+      continue;
+    auto *btn = new DetailTagButton(link.name, m_externalLinksWidget);
+    connect(btn, &QPushButton::clicked, this,
+            [link]() { QDesktopServices::openUrl(QUrl(link.url)); });
+    m_externalLinksLayout->addWidget(btn);
   }
+  m_externalLinksSection->setVisible(m_externalLinksLayout->count() > 0);
 
   updateFlowLayoutHeights();
   scheduleFlowLayoutHeightUpdate();
@@ -376,14 +381,13 @@ void DetailBottomInfoWidget::setInfo(const MediaItem &item,
     return;
   }
 
-  m_mediaInfoSection->show();
-  updateSectionSpacing();
-  m_fileInfoWidget->show();
-  m_mediaInfoGallery->show();
-
   const auto &source = sources.first();
-  QString actualPath = source.path.isEmpty() ? item.path : source.path;
-  m_filePathLabel->setText(QUrl::fromPercentEncoding(actualPath.toUtf8()));
+  const QString actualPath = source.path.isEmpty()
+      ? MediaItemUtils::recoveredPathText(item.path, item.mediaSources)
+      : source.path;
+  const QString filePath = QUrl::fromPercentEncoding(actualPath.toUtf8());
+  m_filePathLabel->setText(filePath);
+  m_filePathLabel->setVisible(!filePath.trimmed().isEmpty());
 
   QStringList metaParts;
   QString container =
@@ -397,14 +401,27 @@ void DetailBottomInfoWidget::setInfo(const MediaItem &item,
   if (!item.dateCreated.isEmpty())
     metaParts << tr("Added %1").arg(item.dateCreated);
   m_fileMetaLabel->setText(metaParts.join("  •  "));
+  m_fileMetaLabel->setVisible(!metaParts.isEmpty());
+
+  
+  const bool hasFileInfo = !m_filePathLabel->isHidden() || !m_fileMetaLabel->isHidden();
+  const bool hasStreams = !source.mediaStreams.isEmpty();
+  m_fileInfoWidget->setVisible(hasFileInfo);
+  m_mediaInfoGallery->setVisible(hasStreams);
+  m_mediaInfoSection->setVisible(hasFileInfo || hasStreams);
+  updateSectionSpacing();
+  if (!hasStreams)
+    return;
 
   for (const auto &stream : source.mediaStreams) {
     QWidget *card = new QWidget();
     card->setObjectName("stream-card");
-    card->setMinimumWidth(280);
+    
+    card->setFixedWidth(256);
     auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(8);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(10);
+    layout->setAlignment(Qt::AlignTop);
 
     QString typeText = stream.type;
     if (typeText == "Video")
@@ -419,9 +436,9 @@ void DetailBottomInfoWidget::setInfo(const MediaItem &item,
     layout->addWidget(typeLabel);
 
     QGridLayout *grid = new QGridLayout();
-    grid->setContentsMargins(0, 4, 0, 0);
-    grid->setSpacing(8);
-    grid->setColumnMinimumWidth(0, 80);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(LayoutUtils::DetailSectionMetrics::ContentSpacing);
+    grid->setVerticalSpacing(LayoutUtils::DetailSectionMetrics::InlineSpacing);
     int row = 0;
 
     addInfoRow(grid, row, tr("Title"), stream.displayTitle);
@@ -520,7 +537,6 @@ void DetailBottomInfoWidget::setInfo(const MediaItem &item,
     }
 
     layout->addLayout(grid);
-    layout->addStretch();
     m_mediaInfoGallery->addWidget(card);
   }
   m_mediaInfoGallery->adjustHeightToContent();

@@ -34,7 +34,6 @@
 #include <QDebug>
 #include <QEvent>
 #include <QFuture>
-#include <QFutureWatcher>
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -63,6 +62,7 @@
 
 #include <qcorofuture.h>
 
+#include <algorithm>
 #include <optional>
 
 namespace
@@ -167,7 +167,10 @@ QString computeSourcesFingerprint(const QList<MediaSourceInfo> &sources)
                                .arg(s.width)
                                .arg(s.height)
                                .arg(s.bitRate)
-                               .arg(s.realFrameRate);
+                               .arg(s.realFrameRate)
+                           + QStringLiteral(":%1:%2:%3:%4:%5:%6")
+                                 .arg(s.channels).arg(s.sampleRate).arg(s.isDefault)
+                                 .arg(s.isForced).arg(s.isExternal).arg(s.isHearingImpaired);
         }
         parts << QStringLiteral("%1#%2#%3#%4#%5#%6#%7#%8#%9")
                      .arg(src.id)
@@ -198,9 +201,10 @@ QString computeBottomInfoFingerprint(const MediaItem &item, const QList<MediaSou
     for (const auto &u : item.externalUrls)
         urlParts << (u.name + QLatin1Char('=') + u.url);
 
-    return QStringLiteral("%1|tags=%2|studios=%3|urls=%4|src=%5")
+    return QStringLiteral("%1|tags=%2|studios=%3|urls=%4|src=%5|file=%6|%7|%8|%9")
         .arg(item.id, item.tags.join(QLatin1Char(',')), studioParts.join(QLatin1Char(',')),
-             urlParts.join(QLatin1Char(',')), computeSourcesFingerprint(sources));
+             urlParts.join(QLatin1Char(',')), computeSourcesFingerprint(sources),
+             item.path, item.container, QString::number(item.size), item.dateCreated);
 }
 
 QString formatEpisodeTag(const MediaItem &item)
@@ -254,6 +258,15 @@ MediaItem withSeedContext(MediaItem cachedItem, const MediaItem &seedItem)
         cachedItem.genres = seedItem.genres;
     if (cachedItem.taglines.isEmpty())
         cachedItem.taglines = seedItem.taglines;
+    if (cachedItem.officialRating.isEmpty())
+        cachedItem.officialRating = seedItem.officialRating;
+    if (cachedItem.premiereDate.isEmpty() && cachedItem.productionYear <= 0)
+    {
+        cachedItem.premiereDate = seedItem.premiereDate;
+        cachedItem.productionYear = seedItem.productionYear;
+    }
+    if (cachedItem.runTimeTicks <= 0)
+        cachedItem.runTimeTicks = seedItem.runTimeTicks;
     if (cachedItem.mediaSources.isEmpty())
         cachedItem.mediaSources = seedItem.mediaSources;
     if (cachedItem.images.primaryTag.isEmpty() && cachedItem.images.thumbTag.isEmpty() &&
@@ -487,6 +500,7 @@ void DetailView::scrollToTop()
 
 void DetailView::setupUi()
 {
+    using Metrics = LayoutUtils::DetailSectionMetrics;
     auto *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -504,7 +518,7 @@ void DetailView::setupUi()
     m_contentWidget->setObjectName("detail-content-container");
 
     auto *contentLayout = new QVBoxLayout(m_contentWidget);
-    contentLayout->setContentsMargins(0, 0, 0, 10);
+    contentLayout->setContentsMargins(0, 0, 0, Metrics::SectionSpacing);
     contentLayout->setSpacing(0);
 
     QWidget *infoContainer = new QWidget(m_contentWidget);
@@ -512,8 +526,8 @@ void DetailView::setupUi()
     infoContainer->setStyleSheet("QWidget#detail-info-container { background: transparent; }");
 
     m_infoLayout = new QGridLayout(infoContainer);
-    m_infoLayout->setContentsMargins(40, 40, 40, 0);
-    m_infoLayout->setHorizontalSpacing(40);
+    m_infoLayout->setContentsMargins(Metrics::HorizontalMargin, 40, Metrics::HorizontalMargin, 0);
+    m_infoLayout->setHorizontalSpacing(Metrics::HorizontalMargin);
     m_infoLayout->setVerticalSpacing(0);
     m_infoLayout->setRowMinimumHeight(0, 110);
 
@@ -543,22 +557,24 @@ void DetailView::setupUi()
     m_infoLayout->addWidget(m_posterLabel, 1, 0, 1, 1, Qt::AlignTop);
 
     m_textContainer = new QWidget(infoContainer);
-    m_textContainer->setMaximumWidth(1200);
+    m_textContainer->setMaximumWidth(Metrics::TextMaxWidth);
     m_textContainer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *textLayout = new QVBoxLayout(m_textContainer);
     textLayout->setContentsMargins(0, 0, 0, 0);
-    textLayout->setSpacing(10);
+    textLayout->setSpacing(Metrics::ContentSpacing);
     textLayout->setAlignment(Qt::AlignTop);
 
     m_titleLabel = new QLabel(m_textContainer);
     m_titleLabel->setObjectName("detail-title");
+    m_titleLabel->setTextFormat(Qt::PlainText);
+    m_titleLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_titleLabel->setWordWrap(true);
 
     m_metaRowWidget = new QWidget(m_textContainer);
     m_metaRowWidget->setObjectName("detail-meta-row");
     auto *metaLayout = new QHBoxLayout(m_metaRowWidget);
     metaLayout->setContentsMargins(0, 0, 0, 0);
-    metaLayout->setSpacing(6);
+    metaLayout->setSpacing(Metrics::InlineSpacing);
 
     m_ratingStarLabel = new QLabel(m_metaRowWidget);
     m_ratingStarLabel->setFixedWidth(16);
@@ -569,6 +585,8 @@ void DetailView::setupUi()
 
     m_metaLabel = new QLabel(m_metaRowWidget);
     m_metaLabel->setObjectName("detail-meta");
+    m_metaLabel->setTextFormat(Qt::PlainText);
+    m_metaLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_metaLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
 
     m_numberButton = new QPushButton(m_metaRowWidget);
@@ -587,7 +605,7 @@ void DetailView::setupUi()
 
     m_tagsWidget = new QWidget(m_textContainer);
     m_tagsWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    m_tagsLayout = new FlowLayout(m_tagsWidget, 0, 8, 8);
+    m_tagsLayout = new FlowLayout(m_tagsWidget, 0, Metrics::TagSpacing, Metrics::TagSpacing);
 
     m_actionWidget = new DetailActionWidget(m_textContainer);
     connect(m_actionWidget, &DetailActionWidget::playRequested, this,
@@ -691,12 +709,15 @@ void DetailView::setupUi()
 
     m_taglineLabel = new QLabel(m_textContainer);
     m_taglineLabel->setObjectName("detail-tagline");
+    m_taglineLabel->setTextFormat(Qt::PlainText);
+    m_taglineLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     m_overviewLabel = new QLabel(m_textContainer);
     m_overviewLabel->setObjectName("detail-overview");
     m_overviewLabel->setWordWrap(true);
     m_overviewLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     m_overviewLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_overviewLabel->setTextFormat(Qt::RichText);
     m_overviewLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
     connect(m_overviewLabel, &QLabel::linkActivated, this, &DetailView::onOverviewMoreClicked);
 
@@ -704,10 +725,8 @@ void DetailView::setupUi()
     textLayout->addWidget(m_metaRowWidget);
     textLayout->addWidget(m_tagsWidget);
     textLayout->addWidget(m_actionWidget);
-    textLayout->addSpacing(4);
     textLayout->addWidget(m_taglineLabel);
     textLayout->addWidget(m_overviewLabel);
-    textLayout->addSpacing(10);
 
     m_infoLayout->addWidget(m_textContainer, 1, 1, 1, 1, Qt::AlignTop);
     m_infoLayout->setColumnStretch(0, 0);
@@ -746,7 +765,7 @@ void DetailView::setupUi()
     m_episodeHeaderControls->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     auto *episodeHeaderLayout = new QHBoxLayout(m_episodeHeaderControls);
     episodeHeaderLayout->setContentsMargins(0, 0, 0, 0);
-    episodeHeaderLayout->setSpacing(6);
+    episodeHeaderLayout->setSpacing(Metrics::InlineSpacing);
     episodeHeaderLayout->setSizeConstraint(QLayout::SetFixedSize);
 
     m_seasonSwitcher = new ModernMenuButton(m_episodeHeaderControls);
@@ -797,18 +816,13 @@ void DetailView::setupUi()
     m_collectionWidget->fitGalleryHeightToCards();
 
     m_similarWidget = new MediaSectionWidget(tr("More Like This"), m_core, m_contentWidget);
-    m_similarWidget->setCardStyle(MediaCardDelegate::Poster);
-    m_similarWidget->fitGalleryHeightToCards();
 
     
     
     for (MediaSectionWidget *section : {m_episodeWidget, m_seasonWidget, m_castWidget,
                                        m_additionalPartsWidget, m_collectionWidget, m_similarWidget})
     {
-        section->layout()->setContentsMargins(LayoutUtils::DetailSectionMetrics::HorizontalMargin,
-                                              LayoutUtils::DetailSectionMetrics::SectionSpacing,
-                                              LayoutUtils::DetailSectionMetrics::HorizontalMargin, 0);
-        section->layout()->setSpacing(LayoutUtils::DetailSectionMetrics::ContentSpacing);
+        section->setSectionLayout(Metrics::HorizontalMargin, Metrics::SectionSpacing, Metrics::ContentSpacing);
     }
 
     m_episodeSectionReserveWidget = createTransparentReserveWidget(m_contentWidget, "detail-episode-section-reserve",
@@ -817,12 +831,6 @@ void DetailView::setupUi()
                                                                   reserveHeightFor(m_seasonWidget, 320));
     m_castSectionReserveWidget = createTransparentReserveWidget(m_contentWidget, "detail-cast-section-reserve",
                                                                 reserveHeightFor(m_castWidget, 320));
-    m_additionalPartsSectionReserveWidget = createTransparentReserveWidget(
-        m_contentWidget, "detail-additional-section-reserve", reserveHeightFor(m_additionalPartsWidget, 350));
-    m_collectionSectionReserveWidget = createTransparentReserveWidget(
-        m_contentWidget, "detail-collection-section-reserve", reserveHeightFor(m_collectionWidget, 350));
-    m_similarSectionReserveWidget = createTransparentReserveWidget(m_contentWidget, "detail-similar-section-reserve",
-                                                                   reserveHeightFor(m_similarWidget, 350));
 
     m_seasonWidget->gallery()->listView()->viewport()->installEventFilter(this);
     m_episodeWidget->gallery()->listView()->viewport()->installEventFilter(this);
@@ -946,24 +954,22 @@ void DetailView::setupUi()
     contentLayout->addWidget(m_seasonWidget);
     contentLayout->addWidget(m_castSectionReserveWidget);
     contentLayout->addWidget(m_castWidget);
-    contentLayout->addWidget(m_additionalPartsSectionReserveWidget);
     contentLayout->addWidget(m_additionalPartsWidget);
-    contentLayout->addWidget(m_collectionSectionReserveWidget);
     contentLayout->addWidget(m_collectionWidget);
-    contentLayout->addWidget(m_similarSectionReserveWidget);
     contentLayout->addWidget(m_similarWidget);
 
     m_bottomInfoWidget = new DetailBottomInfoWidget(m_contentWidget);
     connect(m_bottomInfoWidget, &DetailBottomInfoWidget::filterClicked, this,
             [this](const QString &type, const QString &value) { Q_EMIT navigateToFilteredView(type, value); });
-    m_bottomInfoReserveWidget = createTransparentReserveWidget(m_contentWidget, "detail-bottom-info-reserve", 220);
-    contentLayout->addWidget(m_bottomInfoReserveWidget);
     contentLayout->addWidget(m_bottomInfoWidget);
 
     contentLayout->addStretch();
     m_mainScrollArea->setWidget(m_contentWidget);
     mainLayout->addWidget(m_mainScrollArea);
     m_mainScrollArea->viewport()->installEventFilter(this);
+    infoContainer->installEventFilter(this);
+    m_tagsWidget->installEventFilter(this);
+    m_overviewLabel->installEventFilter(this);
     m_contentWidget->installEventFilter(this);
 }
 
@@ -983,7 +989,7 @@ void DetailView::updateSectionSpacing()
 
         if (auto *section = qobject_cast<MediaSectionWidget *>(widget))
         {
-            const int topSpacing = qMax(0, LayoutUtils::DetailSectionMetrics::SectionSpacing - previousContentInset);
+            const int topSpacing = LayoutUtils::DetailSectionMetrics::sectionTopSpacing(previousContentInset);
             QLayout *sectionLayout = section->layout();
             QMargins margins = sectionLayout->contentsMargins();
             if (margins.top() != topSpacing)
@@ -1011,7 +1017,6 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     m_owningLibraryId = seedItem.owningLibraryId;
     setProperty("owningLibraryId", m_owningLibraryId);
     QPointer<DetailView> safeThis(this);
-    setDeferredPresentationBatchActive(false);
     m_currentItemId = itemId;
     
     
@@ -1020,13 +1025,21 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     m_pendingFetchedItem = MediaItem{};
     m_pendingFetchReady = false;
     m_pendingAnimationGuardDone = false;
+    m_detailLoadFailed = false;
     m_pendingFetchedItemFromCache = false;
-    m_deferBottomInfoReveal = false;
+    
+    m_mainScrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    m_bottomInfoWidget->hide();
     m_currentPlayableItem = MediaItem{};
     m_currentSeasonEpisodes.clear();
     updateEpisodeJumpControl(0);
     
+    ++m_headerImageGeneration;
+    m_headerImageKey.clear();
+    m_actionWidget->clear();
+    ++m_playbackInfoGeneration;
     m_appliedSourcesFingerprint.clear();
+    m_appliedStreamsFingerprint.clear();
     m_appliedBottomInfoFingerprint.clear();
     m_detailCacheServerId.clear();
     m_detailCacheUserId.clear();
@@ -1035,9 +1048,9 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     m_cachedSeriesPlayableItem = MediaItem{};
     m_cachedSeriesSeasons.clear();
     m_cachedSeasonEpisodes.clear();
-    m_cachedSimilarItems.clear();
-    m_cachedCollections.clear();
-    m_cachedAdditionalParts.clear();
+    m_additionalParts = {};
+    m_collections = {};
+    m_similarItems = {};
     m_cachedSeasonId.clear();
     m_manualSelectedSeasonId.clear();
     m_manualSelectedEpisodeId.clear();
@@ -1047,16 +1060,8 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     m_hasCachedSeriesPlayableItem = false;
     m_hasCachedSeriesSeasons = false;
     m_hasCachedSeasonEpisodes = false;
-    m_hasCachedSimilarItems = false;
-    m_hasCachedCollections = false;
-    m_hasCachedAdditionalParts = false;
-    m_hasCachedCastData = false;
-    m_appliedCachedCastToUi = false;
     m_appliedCachedSeriesSeasonsToUi = false;
     m_appliedCachedSeasonEpisodesToUi = false;
-    m_appliedCachedSimilarItemsToUi = false;
-    m_appliedCachedCollectionsToUi = false;
-    m_appliedCachedAdditionalPartsToUi = false;
     m_appliedCastFingerprint.clear();
     m_castItems.clear();
     m_loadedCastItemIds.clear();
@@ -1071,26 +1076,7 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     }
 
     
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     const bool hasSeed = !seedItem.id.isEmpty();
-    
-    
-    
-    m_deferBottomInfoReveal = hasSeed;
 
     if (hasSeed)
     {
@@ -1113,13 +1099,19 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     else
     {
         
+        m_currentMediaItem = MediaItem{};
+        m_rawOverview.clear();
+        m_cleanOverviewText.clear();
+        m_lastOverviewWidth = -1;
         m_titleLabel->setText(tr("Loading..."));
+        m_titleLabel->show();
         m_logoLabel->clear();
         m_logoLabel->hide();
         m_metaLabel->clear();
         updateDisplayNumber(QString());
         m_metaRowWidget->hide();
         m_overviewLabel->clear();
+        m_overviewLabel->hide();
         m_taglineLabel->hide();
 
         m_currentBackdropPix = QPixmap();
@@ -1127,9 +1119,10 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
         updateBackdrop();
         m_posterLabel->setPixmap(QPixmap());
 
-        m_actionWidget->clear();
         m_bottomInfoWidget->clear();
+        m_tagsWidget->hide();
         clearLayout(m_tagsLayout);
+        m_tagsWidget->setMinimumHeight(0);
 
         m_seasonWidget->clear();
         m_episodeWidget->clear();
@@ -1148,13 +1141,10 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     }
 
     
-    
     prepareReservedSection(m_castSectionReserveWidget, m_castWidget, reserveHeightFor(m_castWidget, 320));
-    prepareReservedSection(m_additionalPartsSectionReserveWidget, m_additionalPartsWidget,
-                           reserveHeightFor(m_additionalPartsWidget, 350));
-    prepareReservedSection(m_collectionSectionReserveWidget, m_collectionWidget,
-                           reserveHeightFor(m_collectionWidget, 350));
-    prepareReservedSection(m_similarSectionReserveWidget, m_similarWidget, reserveHeightFor(m_similarWidget, 350));
+    m_additionalPartsWidget->clear();
+    m_collectionWidget->clear();
+    m_similarWidget->clear();
 
     scrollToTop();
 
@@ -1164,6 +1154,11 @@ void DetailView::loadItem(QString itemId, MediaItem seedItem)
     {
         QCoro::connect(loadDetailCacheAndStartPrefetch(itemId, seedItem, m_detailCacheServerId, m_detailCacheUserId),
                        this, []() {});
+    }
+    else
+    {
+        finishFailedDetailLoad();
+        return;
     }
 
     
@@ -1211,9 +1206,9 @@ QCoro::Task<void> DetailView::loadDetailCacheAndStartPrefetch(QString itemId, Me
             safeThis->m_cachedSeriesPlayableItem = withSeedContext(cachedEntry->playableItem, MediaItem{});
             safeThis->m_cachedSeriesSeasons = cachedEntry->seasons;
             safeThis->m_cachedSeasonEpisodes = cachedEntry->seasonEpisodes;
-            safeThis->m_cachedSimilarItems = cachedEntry->similarItems;
-            safeThis->m_cachedCollections = cachedEntry->collections;
-            safeThis->m_cachedAdditionalParts = cachedEntry->additionalParts;
+            safeThis->m_additionalParts = {cachedEntry->additionalParts, cachedEntry->hasAdditionalParts};
+            safeThis->m_collections = {cachedEntry->collections, cachedEntry->hasCollections};
+            safeThis->m_similarItems = {cachedEntry->similarItems, cachedEntry->hasSimilarItems};
             safeThis->m_cachedSeasonId = cachedEntry->seasonId;
             safeThis->m_cachedSeasonIndex = cachedEntry->seasonIndex;
             safeThis->m_manualSelectedSeasonId.clear();
@@ -1225,13 +1220,9 @@ QCoro::Task<void> DetailView::loadDetailCacheAndStartPrefetch(QString itemId, Me
                 safeThis->m_cachedSeriesPlayableItem = MediaItem{};
             safeThis->m_hasCachedSeriesSeasons = cachedEntry->hasSeasons;
             safeThis->m_hasCachedSeasonEpisodes = cachedEntry->hasSeasonEpisodes;
-            safeThis->m_hasCachedSimilarItems = cachedEntry->hasSimilarItems;
-            safeThis->m_hasCachedCollections = cachedEntry->hasCollections;
-            safeThis->m_hasCachedAdditionalParts = cachedEntry->hasAdditionalParts;
-            safeThis->m_hasCachedCastData = !cachedItem.people.isEmpty();
             const bool hasCachedSecondaryData = cacheEntryHasAnySecondaryData(*cachedEntry);
 
-            if (!cachedItem.name.trimmed().isEmpty())
+            if (cachedItem.id == targetId && !cachedItem.name.trimmed().isEmpty())
             {
                 safeThis->m_pendingFetchedItem = cachedItem;
                 safeThis->m_pendingFetchReady = true;
@@ -1259,9 +1250,9 @@ QCoro::Task<void> DetailView::loadDetailCacheAndStartPrefetch(QString itemId, Me
                 safeThis->m_cachedSeriesPlayableItem = MediaItem{};
                 safeThis->m_cachedSeriesSeasons.clear();
                 safeThis->m_cachedSeasonEpisodes.clear();
-                safeThis->m_cachedSimilarItems.clear();
-                safeThis->m_cachedCollections.clear();
-                safeThis->m_cachedAdditionalParts.clear();
+                safeThis->m_additionalParts = {};
+                safeThis->m_collections = {};
+                safeThis->m_similarItems = {};
                 safeThis->m_cachedSeasonId.clear();
                 safeThis->m_manualSelectedSeasonId.clear();
                 safeThis->m_manualSelectedEpisodeId.clear();
@@ -1270,10 +1261,6 @@ QCoro::Task<void> DetailView::loadDetailCacheAndStartPrefetch(QString itemId, Me
                 safeThis->m_hasCachedSeriesPlayableItem = false;
                 safeThis->m_hasCachedSeriesSeasons = false;
                 safeThis->m_hasCachedSeasonEpisodes = false;
-                safeThis->m_hasCachedSimilarItems = false;
-                safeThis->m_hasCachedCollections = false;
-                safeThis->m_hasCachedAdditionalParts = false;
-                safeThis->m_hasCachedCastData = false;
                 qWarning() << "[DetailView] Ignore incomplete detail cache"
                            << "itemId=" << targetId << "file=" << cachedEntry->filePath;
             }
@@ -1293,6 +1280,10 @@ QCoro::Task<void> DetailView::loadDetailCacheAndStartPrefetch(QString itemId, Me
         QCoro::connect(safeThis->prefetchItemDetail(targetId, serverId, userId, cachedFingerprint), safeThis.data(),
                        []() {});
     }
+    else if (!safeThis->m_pendingFetchReady && safeThis->m_pendingDeferredFetchId == targetId)
+    {
+        safeThis->finishFailedDetailLoad();
+    }
 }
 
 QCoro::Task<void> DetailView::prefetchItemDetail(QString itemId, QString cacheServerId, QString cacheUserId,
@@ -1311,6 +1302,12 @@ QCoro::Task<void> DetailView::prefetchItemDetail(QString itemId, QString cacheSe
         if (!mediaService)
             co_return;
         MediaItem item = co_await mediaService->getItemDetail(targetId);
+        if (item.id != targetId)
+        {
+            if (safeThis && safeThis->m_pendingDeferredFetchId == targetId && !safeThis->m_pendingFetchReady)
+                safeThis->finishFailedDetailLoad();
+            co_return;
+        }
         auto fingerprintFuture = QtConcurrent::run(
             [item]() mutable { return DetailCacheUtils::fingerprint(item); });
         const QString fetchedFingerprint = co_await fingerprintFuture;
@@ -1356,33 +1353,40 @@ QCoro::Task<void> DetailView::prefetchItemDetail(QString itemId, QString cacheSe
         {
             qDebug() << "[DetailView] Applying refreshed detail after cache"
                      << "itemId=" << targetId;
-            QCoro::connect(safeThis->executeDeferredUpdate(std::move(item), true), safeThis.data(), []() {});
+            safeThis->executeDeferredUpdate(std::move(item), true);
         }
     }
     catch (...)
     {
         if (safeThis && safeThis->m_pendingDeferredFetchId == targetId)
         {
-            if (!safeThis->m_pendingFetchReady && safeThis->m_currentMediaItem.id != targetId)
-            {
-                safeThis->m_pendingDeferredFetchId.clear();
-                const QString errorText = DetailView::tr("Error Loading Item");
-                QMetaObject::invokeMethod(
-                    safeThis.data(),
-                    [safeThis, targetId, errorText]()
-                    {
-                        if (safeThis && safeThis->m_currentItemId == targetId)
-                            safeThis->m_titleLabel->setText(errorText);
-                    },
-                    Qt::QueuedConnection);
-            }
+            if (!safeThis->m_pendingFetchReady)
+                safeThis->finishFailedDetailLoad();
             else
-            {
-                qDebug() << "[DetailView] Detail refresh failed; using existing data"
-                         << "itemId=" << targetId;
-            }
+                qDebug() << "[DetailView] Detail refresh failed; using cached detail";
         }
     }
+}
+
+void DetailView::finishFailedDetailLoad()
+{
+    m_detailLoadFailed = true;
+    m_pendingDeferredFetchId.clear();
+    const bool hasSeed = !m_currentItemId.isEmpty() && m_currentMediaItem.id == m_currentItemId;
+    qWarning() << "[DetailView] Detail unavailable, releasing placeholders" << "hasSeed=" << hasSeed;
+    hideReserveWidget(m_episodeSectionReserveWidget);
+    hideReserveWidget(m_seasonSectionReserveWidget);
+    if (hasSeed)
+        applyCastSection(m_currentMediaItem);
+    else
+    {
+        m_titleLabel->setText(tr("Error Loading Item"));
+        m_titleLabel->show();
+        hideReserveWidget(m_castSectionReserveWidget);
+        m_mainScrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        return;
+    }
+    applyRelatedSections(true);
 }
 
 void DetailView::maybeFlushDeferredUpdate(const QString &itemId)
@@ -1408,124 +1412,44 @@ void DetailView::maybeFlushDeferredUpdate(const QString &itemId)
     }
     qDebug() << "[DetailView] Deferred detail update"
              << "itemId=" << itemId << "fromCache=" << fromCache;
-    QCoro::connect(executeDeferredUpdate(std::move(item)), this, []() {});
+    executeDeferredUpdate(std::move(item));
 }
 
-QCoro::Task<void> DetailView::executeDeferredUpdate(MediaItem item, bool isSilentRefresh)
+void DetailView::executeDeferredUpdate(MediaItem item, bool isSilentRefresh)
 {
-    QPointer<DetailView> safeThis(this);
     const QString targetId = item.id;
     const QString detectedType = item.type;
-    const bool batchPresentation = isVisible();
-
-    if (batchPresentation)
-    {
-        
-        
-        
-        setDeferredPresentationBatchActive(true);
-        QTimer::singleShot(160, this,
-                           [safeThis]()
-                           {
-                               if (safeThis && safeThis->m_deferredPresentationBatchActive)
-                                   safeThis->setDeferredPresentationBatchActive(false);
-                           });
-    }
-
-    
-    
-    
-    co_await updateUi(item, isSilentRefresh);
-    if (!safeThis)
-        co_return;
-    safeThis->persistDetailCacheSnapshot(QStringLiteral("detail-ui"));
-
-    if (isSilentRefresh)
-    {
-        safeThis->setDeferredPresentationBatchActive(false);
-        co_return;
-    }
-
-    if (batchPresentation)
-    {
-        QTimer::singleShot(0, safeThis.data(),
-                           [safeThis, targetId, detectedType]()
-                           {
-                               if (!safeThis)
-                                   return;
-                               safeThis->finishDeferredPresentationBatch(targetId, detectedType);
-                           });
-    }
-    else
-    {
-        safeThis->startSecondaryFetches(targetId, detectedType);
-    }
-}
-
-void DetailView::setDeferredPresentationBatchActive(bool active)
-{
-    m_deferredPresentationBatchActive = active;
-}
-
-void DetailView::finishDeferredPresentationBatch(const QString &targetId, const QString &detectedType)
-{
     if (m_currentItemId != targetId)
-    {
-        setDeferredPresentationBatchActive(false);
         return;
-    }
 
-    updateTagLayoutHeight();
-    updateEpisodeJumpControl(m_currentSeasonEpisodes.size());
-
-    if (m_contentWidget && m_contentWidget->layout())
-        m_contentWidget->layout()->activate();
-    if (layout())
-        layout()->activate();
-
-    setDeferredPresentationBatchActive(false);
-
-    startSecondaryFetches(targetId, detectedType);
+    
+    
+    
+    updateUi(std::move(item));
+    persistDetailCacheSnapshot(QStringLiteral("detail-ui"));
+    if (!isSilentRefresh)
+        startSecondaryFetches(targetId, detectedType);
+    else if (detectedType != "Series" || m_castSectionReserveWidget->isHidden())
+        applyCastSection(m_currentMediaItem);
+    updateSectionSpacing();
 }
 
 void DetailView::startSecondaryFetches(const QString &targetId, const QString &detectedType)
 {
     if (targetId.isEmpty() || !m_core || !m_core->mediaService())
-        return;
-
-    const auto startNetworkFetches = [this, targetId, detectedType]()
     {
-        qDebug() << "[DetailView][network] Start secondary fetches"
-                 << "itemId=" << targetId << "type=" << detectedType;
-        QCoro::connect(executeFetchSecondaries(QPointer<DetailView>(this), m_core, targetId, detectedType), this,
-                       []() {});
-    };
-
-    if (detectedType == "Series")
-    {
-        const bool hasCachedSeriesSecondaryUi = m_hasCachedCastData || m_hasCachedSeriesPlayableItem ||
-                                                m_hasCachedSeriesSeasons || m_hasCachedSeasonEpisodes ||
-                                                m_hasCachedSimilarItems || m_hasCachedCollections ||
-                                                m_hasCachedAdditionalParts;
-        startNetworkFetches();
-        if (hasCachedSeriesSecondaryUi)
-        {
-            applyCachedSecondaryData(targetId, detectedType);
-        }
-        else
-        {
-            qDebug() << "[DetailView][cache-ui] Skip cached secondary data"
-                     << "itemId=" << targetId << "type=" << detectedType
-                     << "reason=" << "no-cached-series-secondary-data";
-        }
+        finishFailedDetailLoad();
         return;
     }
 
-    applyCachedSecondaryData(targetId, detectedType);
-    startNetworkFetches();
+    if (detectedType == "Series")
+        applyCachedSecondaryData(targetId, detectedType);
+    qDebug() << "[DetailView][network] Start secondary fetches" << "type=" << detectedType;
+    QCoro::connect(executeFetchSecondaries(QPointer<DetailView>(this), m_core, targetId, detectedType),
+                   this, []() {});
 }
 
-void DetailView::applyCachedSecondaryData(const QString &targetId, const QString &detectedType, bool revealBottomInfo)
+void DetailView::applyCachedSecondaryData(const QString &targetId, const QString &detectedType)
 {
     if (targetId != m_currentItemId)
         return;
@@ -1607,54 +1531,70 @@ void DetailView::applyCachedSecondaryData(const QString &targetId, const QString
     }
 
     
-    if (m_hasCachedCastData && !m_appliedCachedCastToUi)
+    if (detectedType == "Series" && m_appliedCachedSeriesSeasonsToUi &&
+        (m_seriesSeasons.isEmpty() || m_appliedCachedSeasonEpisodesToUi))
     {
+        hideReserveWidget(m_episodeSectionReserveWidget);
         applyCastSection(m_currentMediaItem);
-        m_appliedCachedCastToUi = true;
+        applyRelatedSections(false);
     }
-    if (revealBottomInfo && m_deferBottomInfoReveal)
-    {
-        m_deferBottomInfoReveal = false;
-        hideReserveWidget(m_bottomInfoReserveWidget);
-        if (m_bottomInfoWidget)
-            m_bottomInfoWidget->show();
-    }
+}
+
+void DetailView::applyRelatedSections(bool requestsFinished)
+{
+    if (m_additionalParts.displayed && m_collections.displayed && m_similarItems.displayed)
+        return;
 
     
     
-    
-    if (m_hasCachedAdditionalParts && !m_appliedCachedAdditionalPartsToUi)
+    if (!requestsFinished && !m_additionalParts.available)
+        return;
+    if (!m_additionalParts.displayed)
     {
-        if (m_core && m_core->mediaService() && m_core->serverManager() &&
+        if (!requestsFinished && m_core && m_core->mediaService() && m_core->serverManager() &&
             m_core->serverManager()->activeProfile().id == m_detailCacheServerId &&
-            m_core->serverManager()->activeProfile().userId == m_detailCacheUserId) {
-            m_core->mediaService()->rememberAdditionalParts(m_currentItemId, m_cachedAdditionalParts);
+            m_core->serverManager()->activeProfile().userId == m_detailCacheUserId)
+        {
+            m_core->mediaService()->rememberAdditionalParts(m_currentItemId, m_additionalParts.items);
         }
-        applyReservedSectionItems(m_additionalPartsSectionReserveWidget, m_additionalPartsWidget,
-                                  m_cachedAdditionalParts);
-        m_appliedCachedAdditionalPartsToUi = true;
-    }
-    else if (!m_hasCachedAdditionalParts && (m_hasCachedCollections || m_hasCachedSimilarItems))
-    {
-        applyReservedSectionItems(m_additionalPartsSectionReserveWidget, m_additionalPartsWidget, {});
+        m_additionalPartsWidget->setItems(m_additionalParts.items);
+        m_additionalParts.displayed = true;
     }
 
-    if (m_hasCachedCollections && !m_appliedCachedCollectionsToUi)
+    if (!requestsFinished && !m_collections.available)
+        return;
+    if (!m_collections.displayed)
     {
-        applyCollectionGalleryLayout(m_cachedCollections);
-        applyReservedSectionItems(m_collectionSectionReserveWidget, m_collectionWidget, m_cachedCollections);
-        m_appliedCachedCollectionsToUi = true;
-    }
-    else if (!m_hasCachedCollections && m_hasCachedSimilarItems)
-    {
-        applyReservedSectionItems(m_collectionSectionReserveWidget, m_collectionWidget, {});
+        if (!m_collections.items.isEmpty())
+            applyCollectionGalleryLayout(m_collections.items);
+        m_collectionWidget->setItems(m_collections.items);
+        m_collections.displayed = true;
     }
 
-    if (m_hasCachedSimilarItems && !m_appliedCachedSimilarItemsToUi)
+    if (!requestsFinished && !m_similarItems.available)
+        return;
+    if (!m_similarItems.displayed)
     {
-        applyReservedSectionItems(m_similarSectionReserveWidget, m_similarWidget, m_cachedSimilarItems);
-        m_appliedCachedSimilarItemsToUi = true;
+        const auto &items = m_similarItems.items;
+        if (!items.isEmpty())
+        {
+            
+            const bool albumsOnly = std::all_of(items.cbegin(), items.cend(), [](const MediaItem &entry) {
+                return entry.type == QLatin1String("MusicAlbum");
+            });
+            m_similarWidget->setCardStyle(albumsOnly ? MediaCardDelegate::AlbumCover : MediaCardDelegate::Poster);
+            m_similarWidget->fitGalleryHeightToCards();
+        }
+        m_similarWidget->setItems(items);
+        m_similarItems.displayed = true;
     }
+
+    m_bottomInfoWidget->show();
+    updateSectionSpacing();
+    m_mainScrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    qDebug() << "[DetailView] Related sections applied" << "networkFinished=" << requestsFinished
+             << "additionalParts=" << m_additionalParts.items.size() << "collections=" << m_collections.items.size()
+             << "similar=" << m_similarItems.items.size();
 }
 
 void DetailView::persistDetailCacheSnapshot(const QString &reason)
@@ -1675,12 +1615,12 @@ void DetailView::persistDetailCacheSnapshot(const QString &reason)
     entry.seasonIndex = isSeries ? m_cachedSeasonIndex : -1;
     entry.seasonId = isSeries ? m_cachedSeasonId : QString();
     entry.playableItemFromServer = entry.hasPlayableItem;
-    entry.hasSimilarItems = m_hasCachedSimilarItems;
-    entry.similarItems = m_cachedSimilarItems;
-    entry.hasCollections = m_hasCachedCollections;
-    entry.collections = m_cachedCollections;
-    entry.hasAdditionalParts = m_hasCachedAdditionalParts;
-    entry.additionalParts = m_cachedAdditionalParts;
+    entry.hasSimilarItems = m_similarItems.available;
+    entry.similarItems = m_similarItems.items;
+    entry.hasCollections = m_collections.available;
+    entry.collections = m_collections.items;
+    entry.hasAdditionalParts = m_additionalParts.available;
+    entry.additionalParts = m_additionalParts.items;
 
     saveDetailCacheEntryAsync(m_detailCacheServerId, m_detailCacheUserId, entry, reason);
 }
@@ -1707,52 +1647,61 @@ void DetailView::updateMetaRow(const MediaItem &item, const QString &leadingMeta
     if (!item.officialRating.isEmpty())
         metas << item.officialRating;
 
-    m_metaLabel->setText(metas.join("  \u2022  "));
-    m_metaRowWidget->show();
+    const QString text = metas.join("  \u2022  ");
+    if (m_metaLabel->text() != text)
+        m_metaLabel->setText(text);
+    m_metaLabel->setVisible(!text.isEmpty());
+    m_metaRowWidget->setVisible(!metas.isEmpty() || !m_numberButton->isHidden());
 }
 
+void DetailView::applyTagline(const MediaItem &item)
+{
+    const QString tagline = MediaItemUtils::recoveredPathText(item.taglines.value(0), item.mediaSources);
+    if (m_taglineLabel->text() != tagline)
+        m_taglineLabel->setText(tagline);
+    m_taglineLabel->setVisible(!tagline.trimmed().isEmpty());
+}
 
+void DetailView::applyHeader(const MediaItem &item, const QString &episodeTag)
+{
+    if (m_titleLabel->text() != item.name)
+        m_titleLabel->setText(item.name);
+    m_titleLabel->setVisible(!item.name.trimmed().isEmpty());
+    updateMetaRow(item, episodeTag);
+    updateDisplayNumber(shouldShowDisplayNumber(item) ? extractDisplayNumber(item) : QString());
 
+    applyTagline(item);
 
-
+    if (m_rawOverview != item.overview)
+    {
+        m_rawOverview = item.overview;
+        QString text = item.overview;
+        text.replace(QRegularExpression("<br\\s*/?>", QRegularExpression::CaseInsensitiveOption), "\n");
+        text.replace("</p>", "\n\n");
+        text.remove(QRegularExpression("<[^>]*>"));
+        QTextDocument doc;
+        doc.setHtml(text);
+        QString cleanText = doc.toPlainText();
+        cleanText.replace(QChar::LineSeparator, '\n');
+        cleanText.remove(QRegularExpression("<[^>]*>"));
+        m_cleanOverviewText = cleanText.trimmed();
+        m_lastOverviewWidth = -1;
+        if (m_cleanOverviewText.isEmpty())
+            m_overviewLabel->clear();
+        else
+            updateOverviewElidedText();
+    }
+    m_overviewLabel->setVisible(!m_cleanOverviewText.isEmpty());
+    QStringList genres = item.genres;
+    genres.removeIf([](const QString &genre) { return genre.trimmed().isEmpty(); });
+    buildTagButtons(genres);
+    m_tagsWidget->setVisible(!genres.isEmpty());
+}
 
 void DetailView::applySeedToUi(const MediaItem &seed)
 {
     m_currentMediaItem = seed;
-    m_titleLabel->setText(seed.name);
-
-    
-    updateMetaRow(seed, formatEpisodeTag(seed));
-
-    
-    const bool shouldShowNumber = shouldShowDisplayNumber(seed);
-    const QString displayNumber = shouldShowNumber ? extractDisplayNumber(seed) : QString();
-    updateDisplayNumber(displayNumber);
-
-    
-    QString text = seed.overview;
-    text.replace(QRegularExpression("<br\\s*/?>", QRegularExpression::CaseInsensitiveOption), "\n");
-    text.replace("</p>", "\n\n");
-    text.remove(QRegularExpression("<[^>]*>"));
-    QTextDocument doc;
-    doc.setHtml(text);
-    QString cleanText = doc.toPlainText();
-    cleanText.replace(QChar::LineSeparator, '\n');
-    cleanText.remove(QRegularExpression("<[^>]*>"));
-    m_cleanOverviewText = cleanText;
-    m_lastOverviewWidth = -1;
-    updateOverviewElidedText();
-
-    
-    if (!seed.taglines.isEmpty())
-    {
-        m_taglineLabel->setText(seed.taglines.first());
-        m_taglineLabel->show();
-    }
-    else
-    {
-        m_taglineLabel->hide();
-    }
+    applyHeader(seed, formatEpisodeTag(seed));
 
     
     m_isFavorite = seed.isFavorite();
@@ -1772,70 +1721,14 @@ void DetailView::applySeedToUi(const MediaItem &seed)
         m_actionWidget->setupNormalMode(seed);
     }
 
-    
-    
-    
-    
-    
-    if (!seed.mediaSources.isEmpty())
-    {
-        const int selectedSourceIndex = preferredSourceIndex(m_core, seed);
-        m_actionWidget->setSources(seed.mediaSources, selectedSourceIndex);
-        if (selectedSourceIndex < seed.mediaSources.size() &&
-            !seed.mediaSources[selectedSourceIndex].mediaStreams.isEmpty())
-        {
-            applyRememberedStreams(seed, seed.mediaSources[selectedSourceIndex]);
-        }
-        m_appliedSourcesFingerprint = computeSourcesFingerprint(seed.mediaSources);
-    }
-    else
-    {
-        m_actionWidget->setSources(QList<MediaSourceInfo>{}, 0);
-        m_actionWidget->setStreams(MediaSourceInfo{});
-        m_appliedSourcesFingerprint = computeSourcesFingerprint(QList<MediaSourceInfo>{});
-    }
+    applySourceControls(seed, preferredSourceIndex(m_core, seed));
     m_actionWidget->refreshExtPlayerButton();
-
-    
-    
-    
-    buildTagButtons(seed.genres);
-
-    
-    
-    
-    
-    
-    
-    QList<MediaSourceInfo> seedDefaultSource;
-    if (!seed.mediaSources.isEmpty())
-    {
-        const int selectedSourceIndex = m_actionWidget->currentSourceIndex();
-        if (selectedSourceIndex < seed.mediaSources.size())
-            seedDefaultSource.append(seed.mediaSources[selectedSourceIndex]);
-    }
-    m_bottomInfoWidget->setInfo(seed, seedDefaultSource);
-    m_bottomInfoWidget->setVisible(!m_deferBottomInfoReveal);
-    if (m_deferBottomInfoReveal)
-    {
-        showReserveWidget(m_bottomInfoReserveWidget, reserveHeightFor(m_bottomInfoWidget, 220));
-    }
-    else
-    {
-        hideReserveWidget(m_bottomInfoReserveWidget);
-    }
-    m_appliedBottomInfoFingerprint = computeBottomInfoFingerprint(seed, seedDefaultSource);
 
     
     
     m_currentBackdropPix = QPixmap();
     updateBackdrop();
 
-    
-    
-    
-    
-    
     QCoro::connect(executeLoadImages(QPointer<DetailView>(this), m_core, seed, false), this, []() {});
 }
 
@@ -1849,36 +1742,37 @@ void DetailView::buildTagButtons(const QStringList &genres)
         return;
 
     
-    if (m_tagsLayout->count() == genres.size())
+    bool changed = false;
+    while (m_tagsLayout->count() > genres.size())
     {
-        bool same = true;
-        for (int i = 0; i < genres.size(); ++i)
+        auto *entry = m_tagsLayout->takeAt(m_tagsLayout->count() - 1);
+        entry->widget()->hide();
+        entry->widget()->deleteLater();
+        delete entry;
+        changed = true;
+    }
+    for (int i = 0; i < genres.size(); ++i)
+    {
+        if (i < m_tagsLayout->count())
         {
-            QLayoutItem *layoutItem = m_tagsLayout->itemAt(i);
-            QWidget *w = layoutItem ? layoutItem->widget() : nullptr;
-            auto *btn = qobject_cast<QPushButton *>(w);
-            if (!btn || btn->text() != genres[i])
+            auto *button = static_cast<DetailTagButton *>(m_tagsLayout->itemAt(i)->widget());
+            if (button->text() != genres[i])
             {
-                same = false;
-                break;
+                button->setText(genres[i]);
+                changed = true;
             }
+            continue;
         }
-        if (same)
-            return;
-    }
 
-    m_tagsWidget->setUpdatesEnabled(false);
-    clearLayout(m_tagsLayout);
-    for (const QString &genre : genres)
-    {
-        auto *tagBtn = new DetailTagButton(genre, m_tagsWidget);
-        connect(tagBtn, &QPushButton::clicked, this,
-                [this, genre]() { Q_EMIT navigateToFilteredView("Genre", genre); });
-        m_tagsLayout->addWidget(tagBtn);
+        auto *button = new DetailTagButton(genres[i], m_tagsWidget);
+        connect(button, &QPushButton::clicked, this,
+                [this, button]() { Q_EMIT navigateToFilteredView("Genre", button->text()); });
+        m_tagsLayout->addWidget(button);
+        button->show();
+        changed = true;
     }
-    m_tagsWidget->setUpdatesEnabled(true);
-    updateTagLayoutHeight();
-    QTimer::singleShot(0, this, [this]() { updateTagLayoutHeight(); });
+    if (changed)
+        updateTagLayoutHeight();
 }
 
 void DetailView::applyCastSection(const MediaItem &item)
@@ -1887,7 +1781,7 @@ void DetailView::applyCastSection(const MediaItem &item)
         return;
 
     const QString fp = castFingerprint(item);
-    if (!fp.isEmpty() && fp == m_appliedCastFingerprint)
+    if (fp == m_appliedCastFingerprint && m_castSectionReserveWidget->isHidden())
         return;
 
     const int generation = ++m_castGeneration;
@@ -2018,123 +1912,126 @@ void DetailView::applyCollectionGalleryLayout(const QList<MediaItem> &collection
 }
 
 
-
-
-
-
-
-QCoro::Task<void> DetailView::executeFetchSecondaries(QPointer<DetailView> safeThis, QEmbyCore *core, QString targetId,
-                                                      QString itemType)
+QCoro::Task<void> DetailView::executeFetchSecondaries(QPointer<DetailView> safeThis, QPointer<QEmbyCore> core,
+                                                      QString targetId, QString itemType)
 {
-    if (!safeThis)
+    if (!safeThis || !core || !core->mediaService())
         co_return;
 
     
     
     if (itemType == "Series")
     {
-        if (!safeThis->m_hasManualSeriesSelection && safeThis->m_hasCachedSeriesPlayableItem &&
-            safeThis->m_cachedSeriesPlayableItem.type == "Episode" &&
-            !safeThis->m_cachedSeriesPlayableItem.id.isEmpty())
-        {
-            safeThis->applySeriesPlayableItemToUi(safeThis->m_cachedSeriesPlayableItem);
-            qDebug() << "[DetailView][cache-ui] Applied cached series playable item"
-                     << "seriesId=" << targetId << "episodeId=" << safeThis->m_cachedSeriesPlayableItem.id;
-        }
         qDebug() << "[DetailView][network] Fetch series next-up"
                  << "seriesId=" << targetId << "applyToUi=" << !safeThis->m_hasManualSeriesSelection;
         co_await safeThis->fetchSeriesNextUp(targetId, !safeThis->m_hasManualSeriesSelection);
         if (!safeThis || safeThis->m_currentItemId != targetId)
             co_return;
+        if (!core || !core->mediaService())
+        {
+            safeThis->finishFailedDetailLoad();
+            co_return;
+        }
 
         
         qDebug() << "[DetailView][network] Fetch series seasons"
                  << "seriesId=" << targetId;
-        auto seasons = co_await core->mediaService()->getSeasons(targetId);
-        if (!safeThis || safeThis->m_currentItemId != targetId)
-            co_return;
-
-        bool seasonsUnchanged = false;
-        if (safeThis->m_appliedCachedSeriesSeasonsToUi)
+        try
         {
-            seasonsUnchanged = co_await mediaItemListsEqualAsync(safeThis->m_cachedSeriesSeasons, seasons);
+            auto seasons = co_await core->mediaService()->getSeasons(targetId);
             if (!safeThis || safeThis->m_currentItemId != targetId)
                 co_return;
-        }
-        safeThis->m_seriesSeasons = seasons;
-        safeThis->m_cachedSeriesSeasons = seasons;
-        safeThis->m_hasCachedSeriesSeasons = true;
 
-        
-        
-        int targetSeasonIdx = 0;
-        bool selectedSeasonResolved = false;
-        if (safeThis->m_hasManualSeriesSelection && !safeThis->m_manualSelectedSeasonId.isEmpty())
-        {
-            for (int i = 0; i < seasons.size(); ++i)
+            bool seasonsUnchanged = false;
+            if (safeThis->m_appliedCachedSeriesSeasonsToUi)
             {
-                if (seasons[i].id == safeThis->m_manualSelectedSeasonId)
+                seasonsUnchanged = co_await mediaItemListsEqualAsync(safeThis->m_cachedSeriesSeasons, seasons);
+                if (!safeThis || safeThis->m_currentItemId != targetId)
+                    co_return;
+            }
+            safeThis->m_seriesSeasons = seasons;
+            safeThis->m_cachedSeriesSeasons = seasons;
+            safeThis->m_hasCachedSeriesSeasons = true;
+
+            
+            
+            int targetSeasonIdx = 0;
+            bool selectedSeasonResolved = false;
+            if (safeThis->m_hasManualSeriesSelection && !safeThis->m_manualSelectedSeasonId.isEmpty())
+            {
+                for (int i = 0; i < seasons.size(); ++i)
                 {
-                    targetSeasonIdx = i;
-                    selectedSeasonResolved = true;
-                    break;
+                    if (seasons[i].id == safeThis->m_manualSelectedSeasonId)
+                    {
+                        targetSeasonIdx = i;
+                        selectedSeasonResolved = true;
+                        break;
+                    }
                 }
             }
-        }
-        if (!selectedSeasonResolved && safeThis->m_hasManualSeriesSelection &&
-            safeThis->m_manualSelectedSeasonIndex >= 0 && safeThis->m_manualSelectedSeasonIndex < seasons.size())
-        {
-            targetSeasonIdx = safeThis->m_manualSelectedSeasonIndex;
-            selectedSeasonResolved = true;
-        }
-        if (!selectedSeasonResolved && safeThis->m_hasManualSeriesSelection && safeThis->m_currentSeasonIndex >= 0 &&
-            safeThis->m_currentSeasonIndex < seasons.size())
-        {
-            targetSeasonIdx = safeThis->m_currentSeasonIndex;
-            selectedSeasonResolved = true;
-        }
-        int playableParentIdx = safeThis->m_currentPlayableItem.parentIndexNumber;
-        if (!selectedSeasonResolved && !safeThis->m_hasManualSeriesSelection && playableParentIdx >= 0)
-        {
-            for (int i = 0; i < seasons.size(); ++i)
+            if (!selectedSeasonResolved && safeThis->m_hasManualSeriesSelection &&
+                safeThis->m_manualSelectedSeasonIndex >= 0 && safeThis->m_manualSelectedSeasonIndex < seasons.size())
             {
-                if (seasons[i].indexNumber == playableParentIdx)
+                targetSeasonIdx = safeThis->m_manualSelectedSeasonIndex;
+                selectedSeasonResolved = true;
+            }
+            if (!selectedSeasonResolved && safeThis->m_hasManualSeriesSelection && safeThis->m_currentSeasonIndex >= 0 &&
+                safeThis->m_currentSeasonIndex < seasons.size())
+            {
+                targetSeasonIdx = safeThis->m_currentSeasonIndex;
+                selectedSeasonResolved = true;
+            }
+            int playableParentIdx = safeThis->m_currentPlayableItem.parentIndexNumber;
+            if (!selectedSeasonResolved && !safeThis->m_hasManualSeriesSelection && playableParentIdx >= 0)
+            {
+                for (int i = 0; i < seasons.size(); ++i)
                 {
-                    targetSeasonIdx = i;
-                    break;
+                    if (seasons[i].indexNumber == playableParentIdx)
+                    {
+                        targetSeasonIdx = i;
+                        break;
+                    }
                 }
             }
-        }
-        if (!seasons.isEmpty())
-            targetSeasonIdx = qBound(0, targetSeasonIdx, seasons.size() - 1);
-        safeThis->m_currentSeasonIndex = targetSeasonIdx;
+            if (!seasons.isEmpty())
+                targetSeasonIdx = qBound(0, targetSeasonIdx, seasons.size() - 1);
+            safeThis->m_currentSeasonIndex = targetSeasonIdx;
 
-        
-        if (!seasons.isEmpty() && safeThis->m_episodeWidget)
-        {
-            safeThis->updateSeasonSwitcher(targetSeasonIdx);
+            
+            if (!seasons.isEmpty() && safeThis->m_episodeWidget)
+            {
+                safeThis->updateSeasonSwitcher(targetSeasonIdx);
 
-            const QString playableItemId =
-                safeThis->m_hasManualSeriesSelection && !safeThis->m_manualSelectedEpisodeId.isEmpty()
-                    ? safeThis->m_manualSelectedEpisodeId
-                    : safeThis->m_currentPlayableItem.id;
-            co_await safeThis->loadEpisodesForSeason(targetSeasonIdx, playableItemId, !playableItemId.isEmpty(),
-                                                     safeThis->m_hasManualSeriesSelection);
-        }
-        else if (safeThis->m_episodeWidget)
-        {
-            applyReservedSectionItems(safeThis->m_episodeSectionReserveWidget, safeThis->m_episodeWidget, {});
-        }
-        if (!safeThis || safeThis->m_currentItemId != targetId)
-            co_return;
+                const QString playableItemId =
+                    safeThis->m_hasManualSeriesSelection && !safeThis->m_manualSelectedEpisodeId.isEmpty()
+                        ? safeThis->m_manualSelectedEpisodeId
+                        : safeThis->m_currentPlayableItem.id;
+                co_await safeThis->loadEpisodesForSeason(targetSeasonIdx, playableItemId, !playableItemId.isEmpty(),
+                                                         safeThis->m_hasManualSeriesSelection);
+            }
+            else if (safeThis->m_episodeWidget)
+            {
+                applyReservedSectionItems(safeThis->m_episodeSectionReserveWidget, safeThis->m_episodeWidget, {});
+            }
+            if (!safeThis || safeThis->m_currentItemId != targetId)
+                co_return;
 
-        
-        if (safeThis->m_seasonWidget && !seasonsUnchanged)
+            
+            if (safeThis->m_seasonWidget && !seasonsUnchanged)
+            {
+                safeThis->m_seasonWidget->setTitle(tr("Seasons"));
+                safeThis->m_seasonWidget->setCardStyle(MediaCardDelegate::Poster);
+                safeThis->m_seasonWidget->fitGalleryHeightToCards();
+                applyReservedSectionItems(safeThis->m_seasonSectionReserveWidget, safeThis->m_seasonWidget, seasons);
+            }
+        }
+        catch (...)
         {
-            safeThis->m_seasonWidget->setTitle(tr("Seasons"));
-            safeThis->m_seasonWidget->setCardStyle(MediaCardDelegate::Poster);
-            safeThis->m_seasonWidget->fitGalleryHeightToCards();
-            applyReservedSectionItems(safeThis->m_seasonSectionReserveWidget, safeThis->m_seasonWidget, seasons);
+            if (!safeThis || safeThis->m_currentItemId != targetId)
+                co_return;
+            hideReserveWidget(safeThis->m_episodeSectionReserveWidget);
+            hideReserveWidget(safeThis->m_seasonSectionReserveWidget);
+            qWarning() << "[DetailView] Season refresh failed, retaining displayed sections";
         }
     }
 
@@ -2144,123 +2041,51 @@ QCoro::Task<void> DetailView::executeFetchSecondaries(QPointer<DetailView> safeT
     qDebug() << "[DetailView][ui] Apply cast section"
              << "itemId=" << targetId << "afterSeriesSections=" << (itemType == "Series");
     safeThis->applyCastSection(safeThis->m_currentMediaItem);
-    if (safeThis->m_deferBottomInfoReveal)
+    safeThis->applyRelatedSections(false);
+    if (!core || !core->mediaService())
     {
-        safeThis->m_deferBottomInfoReveal = false;
-        hideReserveWidget(safeThis->m_bottomInfoReserveWidget);
-        if (safeThis->m_bottomInfoWidget)
-            safeThis->m_bottomInfoWidget->show();
-    }
-    if (!safeThis)
+        safeThis->applyRelatedSections(true);
         co_return;
+    }
 
     
-    
-    
-    try
+    const auto refresh = [](QCoro::Task<QList<MediaItem>> request, RelatedSection section,
+                            QString name) -> QCoro::Task<RelatedSection>
     {
-        qDebug() << "[DetailView][network] Fetch similar items"
-                 << "itemId=" << targetId;
-        QList<MediaItem> similar = co_await core->mediaService()->getSimilarItems(targetId, 15);
-        if (!safeThis || safeThis->m_currentItemId != targetId)
-            co_return;
+        try
+        {
+            auto items = co_await request;
+            bool unchanged = false;
+            if (section.displayed)
+                unchanged = co_await mediaItemListsEqualAsync(section.items, items);
+            section = {std::move(items), true, unchanged};
+        }
+        catch (...)
+        {
+            qWarning() << "[DetailView] Related section request failed" << "section=" << name
+                       << "keptCache=" << section.available;
+        }
+        co_return section;
+    };
 
-        bool similarUnchanged = false;
-        if (safeThis->m_appliedCachedSimilarItemsToUi)
-        {
-            similarUnchanged = co_await mediaItemListsEqualAsync(safeThis->m_cachedSimilarItems, similar);
-            if (!safeThis || safeThis->m_currentItemId != targetId)
-                co_return;
-        }
-        safeThis->m_cachedSimilarItems = similar;
-        safeThis->m_hasCachedSimilarItems = true;
-        if (!similarUnchanged)
-        {
-            applyReservedSectionItems(safeThis->m_similarSectionReserveWidget, safeThis->m_similarWidget, similar);
-        }
-    }
-    catch (...)
-    {
-        if (safeThis && safeThis->m_currentItemId == targetId && !safeThis->m_appliedCachedSimilarItemsToUi)
-        {
-            applyReservedSectionItems(safeThis->m_similarSectionReserveWidget, safeThis->m_similarWidget, {});
-        }
-    }
-    if (!safeThis)
+    QPointer<MediaService> service(core->mediaService());
+    qDebug() << "[DetailView][network] Fetch additional parts, collections and similar items";
+    auto partsTask = refresh(service->getAdditionalParts(targetId), safeThis->m_additionalParts,
+                             QStringLiteral("additionalParts"));
+    auto collectionsTask = refresh(service->getItemCollections(targetId), safeThis->m_collections,
+                                   QStringLiteral("collections"));
+    auto similarTask = refresh(service->getSimilarItems(targetId, 15), safeThis->m_similarItems,
+                               QStringLiteral("similar"));
+    auto parts = co_await partsTask;
+    auto collections = co_await collectionsTask;
+    auto similar = co_await similarTask;
+    if (!safeThis || safeThis->m_currentItemId != targetId)
         co_return;
-
-    
-    
-    try
-    {
-        qDebug() << "[DetailView][network] Fetch item collections"
-                 << "itemId=" << targetId;
-        QList<MediaItem> collections = co_await core->mediaService()->getItemCollections(targetId);
-        if (!safeThis || safeThis->m_currentItemId != targetId)
-            co_return;
-
-        bool collectionsUnchanged = false;
-        if (safeThis->m_appliedCachedCollectionsToUi)
-        {
-            collectionsUnchanged = co_await mediaItemListsEqualAsync(safeThis->m_cachedCollections, collections);
-            if (!safeThis || safeThis->m_currentItemId != targetId)
-                co_return;
-        }
-        safeThis->m_cachedCollections = collections;
-        safeThis->m_hasCachedCollections = true;
-        if (!collectionsUnchanged)
-        {
-            safeThis->applyCollectionGalleryLayout(collections);
-            applyReservedSectionItems(safeThis->m_collectionSectionReserveWidget, safeThis->m_collectionWidget,
-                                      collections);
-        }
-    }
-    catch (...)
-    {
-        if (safeThis && safeThis->m_currentItemId == targetId && !safeThis->m_appliedCachedCollectionsToUi)
-        {
-            applyReservedSectionItems(safeThis->m_collectionSectionReserveWidget, safeThis->m_collectionWidget, {});
-        }
-    }
-    if (!safeThis)
-        co_return;
-
-    
-    try
-    {
-        qDebug() << "[DetailView][network] Fetch additional parts"
-                 << "itemId=" << targetId;
-        QList<MediaItem> additionalParts = co_await core->mediaService()->getAdditionalParts(targetId);
-        if (!safeThis || safeThis->m_currentItemId != targetId)
-            co_return;
-
-        bool additionalPartsUnchanged = false;
-        if (safeThis->m_appliedCachedAdditionalPartsToUi)
-        {
-            additionalPartsUnchanged =
-                co_await mediaItemListsEqualAsync(safeThis->m_cachedAdditionalParts, additionalParts);
-            if (!safeThis || safeThis->m_currentItemId != targetId)
-                co_return;
-        }
-        safeThis->m_cachedAdditionalParts = additionalParts;
-        safeThis->m_hasCachedAdditionalParts = true;
-        if (!additionalPartsUnchanged)
-        {
-            applyReservedSectionItems(safeThis->m_additionalPartsSectionReserveWidget,
-                                      safeThis->m_additionalPartsWidget, additionalParts);
-        }
-    }
-    catch (...)
-    {
-        if (safeThis && safeThis->m_currentItemId == targetId && !safeThis->m_appliedCachedAdditionalPartsToUi)
-        {
-            applyReservedSectionItems(safeThis->m_additionalPartsSectionReserveWidget,
-                                      safeThis->m_additionalPartsWidget, {});
-        }
-    }
-
-    if (safeThis && safeThis->m_currentItemId == targetId)
-        safeThis->persistDetailCacheSnapshot(QStringLiteral("secondaries"));
+    safeThis->m_additionalParts = std::move(parts);
+    safeThis->m_collections = std::move(collections);
+    safeThis->m_similarItems = std::move(similar);
+    safeThis->applyRelatedSections(true);
+    safeThis->persistDetailCacheSnapshot(QStringLiteral("secondaries"));
 }
 
 QCoro::Task<void> DetailView::fetchSeriesNextUp(QString targetId, bool applyToUi)
@@ -2326,11 +2151,21 @@ QCoro::Task<void> DetailView::fetchSeriesNextUp(QString targetId, bool applyToUi
     }
 }
 
-void DetailView::applySeriesPlayableItemToUi(const MediaItem &playableItem, bool scrollToEpisode)
+void DetailView::applySeriesPlayableItemToUi(MediaItem playableItem, bool scrollToEpisode)
 {
     if (playableItem.id.isEmpty() || m_currentMediaItem.type != "Series")
         return;
 
+    if (playableItem.id == m_currentPlayableItem.id)
+    {
+        if (playableItem.mediaSources.isEmpty())
+            playableItem.mediaSources = m_currentPlayableItem.mediaSources;
+        retainSelectedStreams(playableItem, preferredSourceIndex(m_core, playableItem));
+    }
+    else
+    {
+        ++m_playbackInfoGeneration;
+    }
     const QString playableFingerprint = DetailCacheUtils::fingerprint(playableItem);
     const bool playableUnchanged =
         !m_appliedSeriesPlayableFingerprint.isEmpty() && playableFingerprint == m_appliedSeriesPlayableFingerprint;
@@ -2343,49 +2178,7 @@ void DetailView::applySeriesPlayableItemToUi(const MediaItem &playableItem, bool
         m_actionWidget->setupSeriesMode(playableItem, actionTag);
         updateMetaRow(m_currentMediaItem, episodeTag);
 
-        m_actionWidget->setSources(playableItem.mediaSources,
-                                   preferredSourceIndex(m_core, playableItem));
-        m_appliedSourcesFingerprint = computeSourcesFingerprint(playableItem.mediaSources);
-
-        QList<MediaSourceInfo> selectedSources;
-        if (!playableItem.mediaSources.isEmpty())
-        {
-            int sourceIndex = m_actionWidget->currentSourceIndex();
-            if (sourceIndex >= playableItem.mediaSources.size())
-                sourceIndex = 0;
-
-            const MediaSourceInfo &selectedSource = playableItem.mediaSources[sourceIndex];
-            applyRememberedStreams(playableItem, selectedSource);
-            selectedSources.append(selectedSource);
-        }
-        else
-        {
-            m_actionWidget->setStreams(MediaSourceInfo{});
-        }
-
-        if (!selectedSources.isEmpty())
-        {
-            const QString bottomInfoFingerprint = computeBottomInfoFingerprint(playableItem, selectedSources);
-            if (bottomInfoFingerprint != m_appliedBottomInfoFingerprint)
-            {
-                m_bottomInfoWidget->setInfo(playableItem, selectedSources);
-                m_appliedBottomInfoFingerprint = bottomInfoFingerprint;
-                m_bottomInfoWidget->setVisible(!m_deferBottomInfoReveal);
-                if (m_deferBottomInfoReveal)
-                {
-                    showReserveWidget(m_bottomInfoReserveWidget, reserveHeightFor(m_bottomInfoWidget, 220));
-                }
-                else
-                {
-                    hideReserveWidget(m_bottomInfoReserveWidget);
-                }
-            }
-            else
-            {
-                m_bottomInfoWidget->setVisible(!m_deferBottomInfoReveal);
-            }
-        }
-
+        applySourceControls(playableItem, preferredSourceIndex(m_core, playableItem));
         m_appliedSeriesPlayableFingerprint = playableFingerprint;
     }
 
@@ -2416,8 +2209,10 @@ QCoro::Task<void> DetailView::applySeriesPlayableItem(MediaItem playableItem, bo
     const bool persistServerSelection = !m_hasManualSeriesSelection;
     rememberSeriesSelection(playableItem, QStringLiteral("series-selection"), persistServerSelection);
 
-    const bool needsPlaybackInfo =
-        playableItem.mediaSources.isEmpty() || playableItem.mediaSources.first().mediaStreams.isEmpty();
+    const int selectedIndex = preferredSourceIndex(m_core, playableItem);
+    const int generation = m_playbackInfoGeneration;
+    const bool needsPlaybackInfo = selectedIndex < 0 || selectedIndex >= playableItem.mediaSources.size() ||
+                                   playableItem.mediaSources[selectedIndex].mediaStreams.isEmpty();
     if (!needsPlaybackInfo)
         co_return;
 
@@ -2425,7 +2220,7 @@ QCoro::Task<void> DetailView::applySeriesPlayableItem(MediaItem playableItem, bo
     {
         PlaybackInfo info = co_await m_core->mediaService()->getPlaybackInfo(playableItemId);
         if (!safeThis || safeThis->m_currentItemId != seriesId || safeThis->m_currentMediaItem.type != "Series" ||
-            safeThis->m_currentPlayableItem.id != playableItemId)
+            safeThis->m_currentPlayableItem.id != playableItemId || safeThis->m_playbackInfoGeneration != generation)
             co_return;
         if (!info.mediaSources.isEmpty())
         {
@@ -2441,9 +2236,71 @@ QCoro::Task<void> DetailView::applySeriesPlayableItem(MediaItem playableItem, bo
     }
 }
 
+void DetailView::retainSelectedStreams(MediaItem &item, int index) const
+{
+    
+    const MediaItem &current = item.id == m_currentMediaItem.id ? m_currentMediaItem : m_currentPlayableItem;
+    if (item.id != current.id || index < 0 || index >= item.mediaSources.size())
+        return;
+    auto &selected = item.mediaSources[index];
+    if (selected.id.isEmpty() || !selected.mediaStreams.isEmpty())
+        return;
+    for (const auto &previous : current.mediaSources)
+    {
+        if (selected.id == previous.id)
+        {
+            selected.mediaStreams = previous.mediaStreams;
+            return;
+        }
+    }
+}
+
+void DetailView::applySourceControls(const MediaItem &item, int sourceIndex)
+{
+    
+    const QString fingerprint = computeSourcesFingerprint(item.mediaSources);
+    const bool versionsChanged = fingerprint != m_appliedSourcesFingerprint ||
+                                 m_actionWidget->currentSourceIndex() != sourceIndex;
+    if (versionsChanged)
+    {
+        m_actionWidget->setSources(item.mediaSources, sourceIndex);
+        m_appliedSourcesFingerprint = fingerprint;
+    }
+
+    QList<MediaSourceInfo> selected;
+    if (sourceIndex >= 0 && sourceIndex < item.mediaSources.size())
+        selected.append(item.mediaSources[sourceIndex]);
+    if (selected.isEmpty() || selected.first().mediaStreams.isEmpty())
+    {
+        if (!m_appliedStreamsFingerprint.isEmpty())
+        {
+            m_actionWidget->setStreams(MediaSourceInfo{});
+            m_appliedStreamsFingerprint.clear();
+        }
+    }
+    else
+    {
+        applyRememberedStreams(item, selected.first());
+    }
+
+    const QString bottomFingerprint = computeBottomInfoFingerprint(item, selected);
+    if (bottomFingerprint != m_appliedBottomInfoFingerprint)
+    {
+        m_bottomInfoWidget->setInfo(item, selected);
+        m_appliedBottomInfoFingerprint = bottomFingerprint;
+    }
+}
+
 void DetailView::applyRememberedStreams(const MediaItem &item,
                                         const MediaSourceInfo &source)
 {
+    MediaSourceInfo streamMenu;
+    streamMenu.id = source.id;
+    streamMenu.mediaStreams = source.mediaStreams;
+    const QString fingerprint = item.id + QLatin1Char('|') + computeSourcesFingerprint({streamMenu});
+    if (fingerprint == m_appliedStreamsFingerprint)
+        return;
+    m_appliedStreamsFingerprint = fingerprint;
     const PlayerPreferenceUtils::RememberedStreamSelection remembered =
         PlayerPreferenceUtils::validatedRememberedStreamSelection(
             activeServerId(m_core), item.id, source);
@@ -2457,6 +2314,7 @@ QCoro::Task<void> DetailView::onVersionChanged(int index)
     MediaItem actionItem = usePlayableItem ? m_currentPlayableItem : m_currentMediaItem;
     if (index < 0 || index >= actionItem.mediaSources.size())
         co_return;
+    const int generation = ++m_playbackInfoGeneration;
     MediaSourceInfo source = actionItem.mediaSources[index];
     QPointer<DetailView> safeThis(this);
     const QString expectedPageId = m_currentItemId;
@@ -2467,10 +2325,13 @@ QCoro::Task<void> DetailView::onVersionChanged(int index)
 
     if (source.mediaStreams.isEmpty())
     {
+        
+        applySourceControls(actionItem, index);
         try
         {
             PlaybackInfo info = co_await m_core->mediaService()->getPlaybackInfo(actionItemId);
-            if (!safeThis || safeThis->m_currentItemId != expectedPageId)
+            if (!safeThis || safeThis->m_currentItemId != expectedPageId ||
+                generation != safeThis->m_playbackInfoGeneration)
                 co_return;
             if (!info.mediaSources.isEmpty())
             {
@@ -2484,6 +2345,7 @@ QCoro::Task<void> DetailView::onVersionChanged(int index)
                 else
                 {
                     safeThis->m_currentMediaItem.mediaSources = info.mediaSources;
+                    safeThis->applyTagline(safeThis->m_currentMediaItem);
 
                     
                     
@@ -2491,12 +2353,8 @@ QCoro::Task<void> DetailView::onVersionChanged(int index)
                     actionItem = safeThis->m_currentMediaItem;
                 }
 
-                int selectedIndex = MediaSourcePreferenceUtils::resolvePreferredMediaSourceIndex(
+                index = MediaSourcePreferenceUtils::resolvePreferredMediaSourceIndex(
                     actionItem.mediaSources, QString(), source.id);
-                if (selectedIndex < actionItem.mediaSources.size())
-                {
-                    source = actionItem.mediaSources[selectedIndex];
-                }
             }
         }
         catch (...)
@@ -2504,15 +2362,9 @@ QCoro::Task<void> DetailView::onVersionChanged(int index)
             co_return;
         }
     }
-    if (!safeThis || source.mediaStreams.isEmpty())
+    if (!safeThis || generation != safeThis->m_playbackInfoGeneration)
         co_return;
-
-    safeThis->applyRememberedStreams(actionItem, source);
-    QList<MediaSourceInfo> singleSource;
-    singleSource.append(source);
-    const MediaItem infoItem = usePlayableItem ? safeThis->m_currentPlayableItem : safeThis->m_currentMediaItem;
-    safeThis->m_bottomInfoWidget->setInfo(infoItem, singleSource);
-    hideReserveWidget(safeThis->m_bottomInfoReserveWidget);
+    safeThis->applySourceControls(actionItem, index);
 }
 
 QCoro::Task<void> DetailView::executePlay(MediaItem targetItem, long long startTicks)
@@ -2725,47 +2577,46 @@ void DetailView::updateTagLayoutHeight()
     if (!m_tagsWidget || !m_tagsLayout)
         return;
 
-    int targetWidth = m_tagsWidget->width();
-    if (targetWidth <= 0 && m_textContainer)
-    {
-        targetWidth = m_textContainer->contentsRect().width();
-    }
-
-    if (targetWidth <= 0)
-    {
-        m_tagsWidget->updateGeometry();
-        QTimer::singleShot(50, this, [this]() { updateTagLayoutHeight(); });
+    const int width = m_tagsWidget->contentsRect().width();
+    if (width <= 0)
         return;
-    }
-
-    m_tagsLayout->invalidate();
-    const int targetHeight = m_tagsLayout->heightForWidth(targetWidth);
-    if (m_tagsWidget->minimumHeight() != targetHeight)
-    {
-        m_tagsWidget->setMinimumHeight(targetHeight);
-    }
-    m_tagsWidget->updateGeometry();
-
-    if (m_textContainer)
-    {
-        m_textContainer->updateGeometry();
-    }
+    const int height = m_tagsLayout->heightForWidth(width);
+    if (m_tagsWidget->minimumHeight() != height)
+        m_tagsWidget->setMinimumHeight(height);
 }
 
 void DetailView::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    if (m_overviewLabel && m_overviewLabel->width() > 10 && qAbs(m_overviewLabel->width() - m_lastOverviewWidth) > 5)
-    {
-        m_lastOverviewWidth = m_overviewLabel->width();
-        updateOverviewElidedText();
-    }
-    updateTagLayoutHeight();
     updateEpisodeJumpControl(m_currentSeasonEpisodes.size());
 }
 
 bool DetailView::eventFilter(QObject *obj, QEvent *event)
 {
+    if (event->type() == QEvent::Resize)
+    {
+        const auto *resize = static_cast<QResizeEvent *>(event);
+        if (obj == m_infoLayout->parentWidget() && resize->oldSize().isValid() &&
+            resize->oldSize().width() == resize->size().width() && isVisible())
+        {
+            qDebug() << "[DetailView] Header height changed" << "before=" << resize->oldSize().height()
+                     << "after=" << resize->size().height() << "width=" << resize->size().width()
+                     << "waitingForDetail=" << !m_pendingDeferredFetchId.isEmpty();
+        }
+        if (resize->size().width() != resize->oldSize().width())
+        {
+            if (obj == m_overviewLabel)
+                updateOverviewElidedText();
+            else if (obj == m_tagsWidget)
+                updateTagLayoutHeight();
+        }
+    }
+    if (obj == m_overviewLabel && event->type() == QEvent::FontChange)
+    {
+        m_lastOverviewWidth = -1;
+        updateOverviewElidedText();
+    }
+
     if (obj == m_contentWidget && event->type() == QEvent::LayoutRequest)
         updateSectionSpacing();
 
@@ -2779,7 +2630,6 @@ bool DetailView::eventFilter(QObject *obj, QEvent *event)
             QTimer::singleShot(0, this,
                                [this]()
                                {
-                                   updateTagLayoutHeight();
                                    updateEpisodeJumpControl(m_currentSeasonEpisodes.size());
                                });
         }
@@ -2819,9 +2669,8 @@ void DetailView::showEvent(QShowEvent *event)
     }
 
     
-    
-    
-    m_pendingDeferredFetchId.clear();
+    if (!m_pendingDeferredFetchId.isEmpty())
+        return;
 
     if (!m_currentItemId.isEmpty() && m_core && m_core->mediaService())
     {
@@ -2981,8 +2830,11 @@ void DetailView::updateDisplayNumber(const QString &number)
     const QString trimmedNumber = number.trimmed();
     const bool hasNumber = !trimmedNumber.isEmpty();
     m_numberButton->setVisible(hasNumber);
-    m_numberButton->setText(trimmedNumber);
-    m_numberButton->setToolTip(hasNumber ? tr("Click to copy number") : QString());
+    if (m_numberButton->text() != trimmedNumber)
+    {
+        m_numberButton->setText(trimmedNumber);
+        m_numberButton->setToolTip(hasNumber ? tr("Click to copy number") : QString());
+    }
     m_metaRowWidget->setVisible(!m_metaLabel->text().isEmpty() || hasNumber);
 }
 
@@ -3094,106 +2946,93 @@ void DetailView::updateOverviewElidedText()
     if (m_cleanOverviewText.isEmpty() || !m_overviewLabel)
         return;
 
-    const int generation = ++m_overviewElideGeneration;
-    QPointer<DetailView> safeThis(this);
-    QTimer::singleShot(0, this,
-                       [safeThis, generation]()
-                       {
-                           if (!safeThis || generation != safeThis->m_overviewElideGeneration)
-                               return;
+    
+    const int labelWidth = m_overviewLabel->contentsRect().width();
+    if (labelWidth <= 10 || labelWidth == m_lastOverviewWidth)
+        return;
+    m_lastOverviewWidth = labelWidth;
+    QFontMetrics fm(m_overviewLabel->font());
+    int maxHeight = fm.lineSpacing() * 5 + 10;
+    QTextDocument doc;
+    doc.setDefaultFont(m_overviewLabel->font());
+    doc.setTextWidth(labelWidth);
 
-                           int labelWidth = safeThis->m_overviewLabel->contentsRect().width();
-                           if (labelWidth <= 10 && safeThis->m_textContainer)
-                               labelWidth = safeThis->m_textContainer->contentsRect().width();
-                           if (labelWidth <= 10)
-                               return;
+    QString fullHtml = m_cleanOverviewText.toHtmlEscaped();
+    fullHtml.replace("\n", "<br>");
+    doc.setHtml(fullHtml);
 
-                           QFontMetrics fm(safeThis->m_overviewLabel->font());
-                           int maxHeight = fm.lineSpacing() * 5 + 10;
-                           QTextDocument doc;
-                           doc.setDefaultFont(safeThis->m_overviewLabel->font());
-                           doc.setTextWidth(labelWidth);
+    if (doc.size().height() <= maxHeight)
+    {
+        if (m_overviewLabel->text() != fullHtml)
+            m_overviewLabel->setText(fullHtml);
+        return;
+    }
 
-                           QString fullHtml = safeThis->m_cleanOverviewText.toHtmlEscaped();
-                           fullHtml.replace("\n", "<br>");
-                           doc.setHtml(fullHtml);
+    int low = 0, high = m_cleanOverviewText.length(), best = 0;
+    QString moreLink = tr("... <a href='more' style='color:#3B82F6; "
+                          "text-decoration:none; font-weight:bold;'>More</a>");
+    while (low <= high)
+    {
+        int mid = low + (high - low) / 2;
+        QString testHtml = m_cleanOverviewText.left(mid).toHtmlEscaped();
+        testHtml.replace("\n", "<br>");
+        doc.setHtml(testHtml + moreLink);
+        if (doc.size().height() <= maxHeight)
+        {
+            best = mid;
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid - 1;
+        }
+    }
 
-                           if (doc.size().height() <= maxHeight)
-                           {
-                               if (safeThis->m_overviewLabel->text() != fullHtml)
-                                   safeThis->m_overviewLabel->setText(fullHtml);
-                               return;
-                           }
-
-                           int low = 0, high = safeThis->m_cleanOverviewText.length(), best = 0;
-                           QString moreLink = safeThis->tr("... <a href='more' style='color:#3B82F6; "
-                                                           "text-decoration:none; font-weight:bold;'>More</a>");
-                           while (low <= high)
-                           {
-                               int mid = low + (high - low) / 2;
-                               QString testHtml = safeThis->m_cleanOverviewText.left(mid).toHtmlEscaped();
-                               testHtml.replace("\n", "<br>");
-                               doc.setHtml(testHtml + moreLink);
-                               if (doc.size().height() <= maxHeight)
-                               {
-                                   best = mid;
-                                   low = mid + 1;
-                               }
-                               else
-                               {
-                                   high = mid - 1;
-                               }
-                           }
-
-                           QString finalHtml = safeThis->m_cleanOverviewText.left(best).toHtmlEscaped();
-                           finalHtml.replace("\n", "<br>");
-                           const QString overviewHtml = finalHtml + moreLink;
-                           if (safeThis->m_overviewLabel->text() != overviewHtml)
-                               safeThis->m_overviewLabel->setText(overviewHtml);
-                       });
+    QString finalHtml = m_cleanOverviewText.left(best).toHtmlEscaped();
+    finalHtml.replace("\n", "<br>");
+    const QString overviewHtml = finalHtml + moreLink;
+    if (m_overviewLabel->text() != overviewHtml)
+        m_overviewLabel->setText(overviewHtml);
 }
 
-QCoro::Task<void> DetailView::updateUi(MediaItem item, bool isSilentRefresh)
+void DetailView::updateUi(MediaItem item, bool isSilentRefresh)
 {
     if (item.owningLibraryId.isEmpty()) item.owningLibraryId = m_owningLibraryId;
+    const bool sameItem = item.id == m_currentMediaItem.id && !item.id.isEmpty();
+    const bool missingSources = item.mediaSources.isEmpty();
+    
+    if (sameItem && !isSilentRefresh)
+        item = withSeedContext(std::move(item), m_currentMediaItem);
+    const bool seriesEpisode = item.type == "Series" && m_currentPlayableItem.type == "Episode" &&
+                               !m_currentPlayableItem.id.isEmpty();
+    const bool canFetchStreams = item.type != "Series" &&
+        (item.mediaType == "Video" || item.mediaType == "Audio" || item.type == "Movie" || item.type == "Episode");
+    if (sameItem && canFetchStreams && missingSources)
+        item.mediaSources = m_currentMediaItem.mediaSources;
+
+    const int sourceIndex = seriesEpisode ? -1 : preferredSourceIndex(m_core, item);
+    const bool hasSelection = sourceIndex >= 0 && sourceIndex < item.mediaSources.size();
+    const bool needsPlaybackInfo = canFetchStreams &&
+        (missingSources || !hasSelection || item.mediaSources[sourceIndex].mediaStreams.isEmpty());
+    if (needsPlaybackInfo && !missingSources)
+        retainSelectedStreams(item, sourceIndex);
+
+    if (!seriesEpisode)
+        ++m_playbackInfoGeneration;
+    const bool modeChanged = !sameItem || item.type != m_currentMediaItem.type;
+    const bool progressChanged = modeChanged || item.runTimeTicks != m_currentMediaItem.runTimeTicks ||
+        item.userData.playedPercentage != m_currentMediaItem.userData.playedPercentage ||
+        item.userData.playbackPositionTicks != m_currentMediaItem.userData.playbackPositionTicks;
     m_currentMediaItem = item;
     QCoro::connect(resolveArtworkContext(item), this, []() {});
     m_musicTracks->setVisible(item.type == QLatin1String("MusicAlbum"));
     if (item.type == QLatin1String("MusicAlbum")) m_musicTracks->loadAlbum(item.id);
-    m_currentMediaItem = item;
-    if (!isSilentRefresh && item.type == "Series")
-        m_deferBottomInfoReveal = true;
-    m_titleLabel->setText(item.name);
-
-    const QString metaEpisodeTag = item.type == "Series" && m_currentPlayableItem.type == "Episode"
-                                       ? formatEpisodeTag(m_currentPlayableItem)
-                                       : formatEpisodeTag(item);
-    updateMetaRow(item, metaEpisodeTag);
-
-    const bool shouldShowNumber = shouldShowDisplayNumber(item);
-    const QString displayNumber = shouldShowNumber ? extractDisplayNumber(item) : QString();
-    updateDisplayNumber(displayNumber);
-
-    qDebug() << "[DetailView] updateUi itemId=" << item.id << "adultMovie=" << shouldShowNumber
-             << "displayNumber=" << displayNumber;
-
-    QString text = item.overview;
-    text.replace(QRegularExpression("<br\\s*/?>", QRegularExpression::CaseInsensitiveOption), "\n");
-    text.replace("</p>", "\n\n");
-    text.remove(QRegularExpression("<[^>]*>"));
-    QTextDocument doc;
-    doc.setHtml(text);
-    QString cleanText = doc.toPlainText();
-    cleanText.replace(QChar::LineSeparator, '\n');
-    cleanText.remove(QRegularExpression("<[^>]*>"));
-    m_cleanOverviewText = cleanText;
-    m_lastOverviewWidth = -1;
-    updateOverviewElidedText();
+    const QString metaEpisodeTag = seriesEpisode ? formatEpisodeTag(m_currentPlayableItem) : formatEpisodeTag(item);
+    applyHeader(item, metaEpisodeTag);
 
     if (item.type == "Series")
     {
-        const bool hasCurrentEpisode = m_currentPlayableItem.type == "Episode" && !m_currentPlayableItem.id.isEmpty();
-        if (!isSilentRefresh && !hasCurrentEpisode)
+        if (modeChanged && !isSilentRefresh && !seriesEpisode)
             m_actionWidget->setSeriesLoadingMode();
     }
     else
@@ -3201,110 +3040,29 @@ QCoro::Task<void> DetailView::updateUi(MediaItem item, bool isSilentRefresh)
         
         
         m_currentPlayableItem = item;
-        m_actionWidget->setupNormalMode(item);
+        if (progressChanged)
+            m_actionWidget->setupNormalMode(item);
     }
 
-    
-    
-    const QString newSourcesFingerprint = computeSourcesFingerprint(item.mediaSources);
-    const bool sourcesUnchanged =
-        !m_appliedSourcesFingerprint.isEmpty() && newSourcesFingerprint == m_appliedSourcesFingerprint;
-    const bool sourcesOwnedBySeriesEpisode =
-        item.type == "Series" && m_currentPlayableItem.type == "Episode" && !m_currentPlayableItem.id.isEmpty();
-    if (!sourcesOwnedBySeriesEpisode && !sourcesUnchanged)
-    {
-        m_actionWidget->setSources(item.mediaSources,
-                                   preferredSourceIndex(m_core, item));
-        m_appliedSourcesFingerprint = newSourcesFingerprint;
-        if (item.mediaSources.isEmpty() || item.mediaSources.first().mediaStreams.isEmpty())
-        {
-            m_actionWidget->setStreams(MediaSourceInfo{});
-        }
-    }
     m_actionWidget->refreshExtPlayerButton();
-
-    if (!item.taglines.isEmpty())
-    {
-        m_taglineLabel->setText(item.taglines.first());
-        m_taglineLabel->show();
-    }
-    else
-    {
-        m_taglineLabel->hide();
-    }
-
     m_isFavorite = item.isFavorite();
     m_actionWidget->setFavoriteState(m_isFavorite);
-    m_actionWidget->setPlayedState(item.userData.played);
-
-    
-    
-    buildTagButtons(item.genres);
+    m_actionWidget->setPlayedState(seriesEpisode ? m_currentPlayableItem.userData.played : item.userData.played);
 
     QCoro::connect(executeLoadImages(QPointer<DetailView>(this), m_core, item, true), this, []() {});
-
-    QPointer<DetailView> safeThis(this);
-
-    
-    
-    auto applyBottomInfo = [this, &item](const QList<MediaSourceInfo> &srcs)
-    {
-        const QString fp = computeBottomInfoFingerprint(item, srcs);
-        if (fp == m_appliedBottomInfoFingerprint)
-            return;
-        m_bottomInfoWidget->setInfo(item, srcs);
-        m_appliedBottomInfoFingerprint = fp;
-        if (m_deferBottomInfoReveal)
-        {
-            showReserveWidget(m_bottomInfoReserveWidget, reserveHeightFor(m_bottomInfoWidget, 220));
-        }
-    };
-
-    if (sourcesOwnedBySeriesEpisode)
+    if (seriesEpisode)
     {
         applySeriesPlayableItemToUi(m_currentPlayableItem);
-    }
-    else if (!item.mediaSources.isEmpty() && !item.mediaSources.first().mediaStreams.isEmpty())
-    {
-        int defaultIndex = m_actionWidget->currentSourceIndex();
-        QList<MediaSourceInfo> defaultSource;
-        if (defaultIndex < item.mediaSources.size())
-        {
-            const MediaSourceInfo &dSrc = item.mediaSources[defaultIndex];
-            
-            
-            if (!sourcesUnchanged)
-                applyRememberedStreams(item, dSrc);
-            defaultSource.append(dSrc);
-        }
-        applyBottomInfo(defaultSource);
-    }
-    else
-    {
-        
-        
-        applyBottomInfo({});
-        if (item.mediaType == "Video" || item.mediaType == "Audio" || item.type == "Movie" || item.type == "Episode")
-        {
-            
-            
-            QCoro::connect(fetchAndApplyPlaybackInfo(item.id), this, []() {});
-        }
+        return;
     }
 
-    if (!safeThis)
-        co_return;
-    safeThis->m_bottomInfoWidget->setVisible(!safeThis->m_deferBottomInfoReveal);
-    if (safeThis->m_deferBottomInfoReveal)
+    applySourceControls(item, sourceIndex);
+    if (needsPlaybackInfo)
     {
-        showReserveWidget(safeThis->m_bottomInfoReserveWidget, reserveHeightFor(safeThis->m_bottomInfoWidget, 220));
+        qDebug() << "[DetailView] Complete selected source" << "version=" << sourceIndex
+                 << "retainedStreams=" << (hasSelection && !item.mediaSources[sourceIndex].mediaStreams.isEmpty());
+        QCoro::connect(fetchAndApplyPlaybackInfo(item.id), this, []() {});
     }
-    else
-    {
-        hideReserveWidget(safeThis->m_bottomInfoReserveWidget);
-    }
-    if (!isSilentRefresh && safeThis)
-        QMetaObject::invokeMethod(safeThis.data(), "scrollToTop", Qt::QueuedConnection);
 }
 
 
@@ -3313,6 +3071,7 @@ QCoro::Task<void> DetailView::updateUi(MediaItem item, bool isSilentRefresh)
 
 QCoro::Task<void> DetailView::fetchAndApplyPlaybackInfo(QString itemId)
 {
+    const int generation = m_playbackInfoGeneration;
     QPointer<DetailView> safeThis(this);
     QPointer<MediaService> mediaService(
         m_core ? m_core->mediaService() : nullptr);
@@ -3321,12 +3080,17 @@ QCoro::Task<void> DetailView::fetchAndApplyPlaybackInfo(QString itemId)
         if (!mediaService)
             co_return;
         PlaybackInfo info = co_await mediaService->getPlaybackInfo(itemId);
-        if (!safeThis || safeThis->m_currentItemId != itemId)
+        if (!safeThis || safeThis->m_currentItemId != itemId ||
+            safeThis->m_playbackInfoGeneration != generation || info.mediaSources.isEmpty())
             co_return;
-        if (info.mediaSources.isEmpty())
+        MediaItem updated = safeThis->m_currentMediaItem;
+        updated.mediaSources = std::move(info.mediaSources);
+        const int idx = preferredSourceIndex(safeThis->m_core, updated);
+        if (idx < 0 || idx >= updated.mediaSources.size())
             co_return;
-
-        safeThis->m_currentMediaItem.mediaSources = info.mediaSources;
+        safeThis->retainSelectedStreams(updated, idx);
+        safeThis->m_currentMediaItem = updated;
+        safeThis->applyTagline(updated);
 
         const QString refreshedNumber = safeThis->shouldShowDisplayNumber(safeThis->m_currentMediaItem)
                                             ? safeThis->extractDisplayNumber(safeThis->m_currentMediaItem)
@@ -3336,42 +3100,14 @@ QCoro::Task<void> DetailView::fetchAndApplyPlaybackInfo(QString itemId)
         
         if (safeThis->m_currentMediaItem.type != "Series")
         {
-            safeThis->m_currentPlayableItem.mediaSources = info.mediaSources;
+            safeThis->m_currentPlayableItem.mediaSources = updated.mediaSources;
         }
 
-        int idx = MediaSourcePreferenceUtils::resolvePreferredMediaSourceIndex(
-            info.mediaSources,
-            ConfigStore::instance()->get<QString>(ConfigKeys::PlayerPreferredVersion).trimmed(),
-            MediaSourcePreferenceUtils::rememberedMediaSourceId(
-                activeServerId(safeThis->m_core), itemId));
-        safeThis->m_actionWidget->setSources(info.mediaSources, idx);
-        safeThis->m_appliedSourcesFingerprint = computeSourcesFingerprint(info.mediaSources);
-
-        idx = safeThis->m_actionWidget->currentSourceIndex();
-        if (idx >= safeThis->m_currentMediaItem.mediaSources.size())
-            idx = 0;
-        if (idx < safeThis->m_currentMediaItem.mediaSources.size())
-        {
-            const MediaSourceInfo &singleSource = safeThis->m_currentMediaItem.mediaSources[idx];
-            safeThis->applyRememberedStreams(safeThis->m_currentMediaItem,
-                                             singleSource);
-            QList<MediaSourceInfo> sList;
-            sList.append(singleSource);
-            const QString fp = computeBottomInfoFingerprint(safeThis->m_currentMediaItem, sList);
-            if (fp != safeThis->m_appliedBottomInfoFingerprint)
-            {
-                safeThis->m_bottomInfoWidget->setInfo(safeThis->m_currentMediaItem, sList);
-                safeThis->m_appliedBottomInfoFingerprint = fp;
-                if (safeThis->m_deferBottomInfoReveal)
-                {
-                    showReserveWidget(safeThis->m_bottomInfoReserveWidget,
-                                      reserveHeightFor(safeThis->m_bottomInfoWidget, 220));
-                }
-            }
-        }
+        safeThis->applySourceControls(updated, idx);
     }
     catch (...)
     {
+        qWarning() << "[DetailView] Playback info unavailable, keeping displayed controls";
     }
 }
 
@@ -3385,8 +3121,11 @@ void DetailView::onOverviewMoreClicked(const QString &link)
     }
 }
 
-QCoro::Task<void> DetailView::executeSilentRefresh(QPointer<DetailView> safeThis, QEmbyCore *core, QString itemId)
+QCoro::Task<void> DetailView::executeSilentRefresh(QPointer<DetailView> safeThis, QPointer<QEmbyCore> core,
+                                                  QString itemId)
 {
+    if (!safeThis || !core || !core->mediaService())
+        co_return;
     QString cacheServerId;
     QString cacheUserId;
     if (core && core->serverManager())
@@ -3410,13 +3149,20 @@ QCoro::Task<void> DetailView::executeSilentRefresh(QPointer<DetailView> safeThis
         }
         if (safeThis && item.id == safeThis->m_currentItemId)
         {
-            co_await safeThis->updateUi(item, true);
+            if (safeThis->m_detailLoadFailed)
+            {
+                
+                safeThis->m_detailLoadFailed = false;
+                safeThis->executeDeferredUpdate(std::move(item));
+                co_return;
+            }
+            safeThis->updateUi(item, true);
 
             
             if (item.type == "Series")
             {
                 co_await safeThis->fetchSeriesNextUp(itemId, !safeThis->m_hasManualSeriesSelection);
-                if (!safeThis || safeThis->m_currentItemId != itemId)
+                if (!safeThis || !core || !core->mediaService() || safeThis->m_currentItemId != itemId)
                     co_return;
 
                 auto seasons = co_await core->mediaService()->getSeasons(itemId);
@@ -3497,13 +3243,6 @@ QCoro::Task<void> DetailView::executeSilentRefresh(QPointer<DetailView> safeThis
             }
 
             safeThis->applyCastSection(item);
-            if (safeThis->m_deferBottomInfoReveal)
-            {
-                safeThis->m_deferBottomInfoReveal = false;
-                hideReserveWidget(safeThis->m_bottomInfoReserveWidget);
-                if (safeThis->m_bottomInfoWidget)
-                    safeThis->m_bottomInfoWidget->show();
-            }
             safeThis->persistDetailCacheSnapshot(QStringLiteral("silent-refresh"));
         }
     }
@@ -3539,8 +3278,8 @@ void DetailView::applyPosterPresentation()
                  << "| itemId=" << m_currentItemId << "| libraryId=" << m_owningLibraryId
                  << "| landscapeLayout=" << landscapeLayout
                  << "| sourceSize=" << m_currentPosterPix.size() << "| frameSize=" << size;
+        m_posterLabel->setFixedSize(size);
     }
-    m_posterLabel->setFixedSize(size);
     m_posterLabel->setPixmap(horizontal || album
         ? ImageUtils::containRoundedPixmap(m_currentPosterPix, size, 12, true)
         : ImageUtils::coverRoundedPixmap(m_currentPosterPix, size, 12));
@@ -3549,20 +3288,12 @@ void DetailView::applyPosterPresentation()
 QCoro::Task<void> DetailView::executeLoadImages(QPointer<DetailView> safeThis, QEmbyCore *core, MediaItem item,
                                                 bool allowPrimaryBackdropFallback)
 {
-    bool adaptive = ConfigStore::instance()->get<bool>(ConfigKeys::AdaptiveImages, true);
-    QString cacheServerId;
-    QString cacheUserId;
-    if (safeThis)
-    {
-        cacheServerId = safeThis->m_detailCacheServerId;
-        cacheUserId = safeThis->m_detailCacheUserId;
-    }
-    else if (core && core->serverManager())
-    {
-        const ServerProfile profile = core->serverManager()->activeProfile();
-        cacheServerId = profile.id;
-        cacheUserId = profile.userId;
-    }
+    if (!safeThis || !core || safeThis->m_currentItemId != item.id)
+        co_return;
+    QPointer<MediaService> service(core->mediaService());
+    const bool adaptive = ConfigStore::instance()->get<bool>(ConfigKeys::AdaptiveImages, true);
+    const QString cacheServerId = safeThis->m_detailCacheServerId;
+    const QString cacheUserId = safeThis->m_detailCacheUserId;
 
     
     
@@ -3621,6 +3352,17 @@ QCoro::Task<void> DetailView::executeLoadImages(QPointer<DetailView> safeThis, Q
     const QString logoTag = item.images.logoTag;
     constexpr int logoMaxWidth = 400;
 
+    
+    const QStringList key{item.id, posterId, posterType, posterTag, backdropId, backdropType, backdropTag, logoTag};
+    if (safeThis->m_headerImageKey == key)
+        co_return;
+    safeThis->m_headerImageKey = key;
+    const int generation = ++safeThis->m_headerImageGeneration;
+    const auto isCurrent = [safeThis, generation]()
+    {
+        return safeThis && safeThis->m_headerImageGeneration == generation;
+    };
+
     auto cachedImagesFuture = QtConcurrent::run(
         [cacheServerId, cacheUserId, ownerItemId = item.id, posterId, posterType, posterTag, posterMaxWidth, backdropId,
          backdropType, backdropTag, logoId, logoType, logoTag, logoMaxWidth]() mutable
@@ -3647,12 +3389,13 @@ QCoro::Task<void> DetailView::executeLoadImages(QPointer<DetailView> safeThis, Q
             return result;
         });
     const CachedDetailImages cachedImages = co_await cachedImagesFuture;
-    if (!safeThis || safeThis->m_currentItemId != item.id)
+    if (!isCurrent())
         co_return;
 
     if (cachedImages.poster.has_value())
     {
         safeThis->m_currentPosterPix = QPixmap::fromImage(cachedImages.poster.value());
+        LibraryArtworkManager::instance()->observeImage(item, posterType, posterTag, safeThis->m_currentPosterPix.size());
         safeThis->applyPosterPresentation();
         qDebug() << "[DetailView] Detail poster image cache hit"
                  << "itemId=" << item.id << "imageId=" << posterId << "type=" << posterType;
@@ -3675,12 +3418,16 @@ QCoro::Task<void> DetailView::executeLoadImages(QPointer<DetailView> safeThis, Q
     }
 
     
-    if (!posterTag.isEmpty())
+    bool retryNeeded = false;
+    if (!cachedImages.poster && !posterTag.isEmpty() && service)
     {
         try
         {
-            QPixmap pix = co_await core->mediaService()->fetchImage(posterId, posterType, posterTag, posterMaxWidth);
-            if (safeThis && safeThis->m_currentItemId == item.id && !pix.isNull())
+            QPixmap pix = co_await service->fetchImage(posterId, posterType, posterTag, posterMaxWidth);
+            if (!isCurrent())
+                co_return;
+            retryNeeded |= pix.isNull();
+            if (!pix.isNull())
             {
                 safeThis->m_currentPosterPix = pix;
 
@@ -3690,16 +3437,19 @@ QCoro::Task<void> DetailView::executeLoadImages(QPointer<DetailView> safeThis, Q
                                      posterId, posterType, posterTag, posterMaxWidth, pix.toImage());
             }
         }
-        catch (...) {}
+        catch (...) { retryNeeded = true; }
     }
 
     
-    if (!backdropTag.isEmpty())
+    if (!cachedImages.backdrop && !backdropTag.isEmpty() && service && isCurrent())
     {
         try
         {
-            QPixmap pix = co_await core->mediaService()->fetchImage(backdropId, backdropType, backdropTag, 1920);
-            if (safeThis && safeThis->m_currentItemId == item.id && !pix.isNull())
+            QPixmap pix = co_await service->fetchImage(backdropId, backdropType, backdropTag, 1920);
+            if (!isCurrent())
+                co_return;
+            retryNeeded |= pix.isNull();
+            if (!pix.isNull())
             {
                 safeThis->m_currentBackdropPix = pix;
                 safeThis->updateBackdrop();
@@ -3707,50 +3457,41 @@ QCoro::Task<void> DetailView::executeLoadImages(QPointer<DetailView> safeThis, Q
                                      backdropType, backdropTag, 1920, pix.toImage());
             }
         }
-        catch (...)
-        {
-        }
+        catch (...) { retryNeeded = true; }
     }
 
     
     
-    if (!logoTag.isEmpty())
+    if (!cachedImages.logo && !logoTag.isEmpty() && service && isCurrent())
     {
         try
         {
-            QPixmap pix = co_await core->mediaService()->fetchImage(logoId, logoType, logoTag, logoMaxWidth);
-            if (safeThis && safeThis->m_currentItemId == item.id && !pix.isNull())
+            QPixmap pix = co_await service->fetchImage(logoId, logoType, logoTag, logoMaxWidth);
+            if (!isCurrent())
+                co_return;
+            retryNeeded |= pix.isNull();
+            if (!pix.isNull())
             {
-                const QString currentItemId = item.id;
-                QImage src = pix.toImage();
-
-                auto *watcher = new QFutureWatcher<QImage>(safeThis.data());
-                QObject::connect(watcher, &QFutureWatcher<QImage>::finished, safeThis.data(),
-                                 [safeThis, watcher, currentItemId, cacheServerId, cacheUserId, logoId, logoType,
-                                  logoTag, logoMaxWidth]()
-                                 {
-                                     if (safeThis && safeThis->m_currentItemId == currentItemId)
-                                     {
-                                         const QImage result = watcher->result();
-                                         if (!result.isNull())
-                                         {
-                                             safeThis->m_logoLabel->setPixmap(QPixmap::fromImage(result));
-                                             safeThis->m_logoLabel->show();
-                                             saveDetailImageAsync(cacheServerId, cacheUserId, currentItemId,
-                                                                  QStringLiteral("logo"), logoId, logoType, logoTag,
-                                                                  logoMaxWidth, result);
-                                         }
-                                     }
-                                     watcher->deleteLater();
-                                 });
-                watcher->setFuture(QtConcurrent::run(
-                    [src]() -> QImage { return src.scaled(250, 100, Qt::KeepAspectRatio, Qt::SmoothTransformation); }));
+                auto scaledLogo = QtConcurrent::run([src = pix.toImage()]()
+                {
+                    return src.scaled(250, 100, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                });
+                const QImage result = co_await scaledLogo;
+                if (!isCurrent())
+                    co_return;
+                if (!result.isNull())
+                {
+                    safeThis->m_logoLabel->setPixmap(QPixmap::fromImage(result));
+                    safeThis->m_logoLabel->show();
+                    saveDetailImageAsync(cacheServerId, cacheUserId, item.id, QStringLiteral("logo"), logoId,
+                                         logoType, logoTag, logoMaxWidth, result);
+                }
             }
         }
-        catch (...)
-        {
-        }
+        catch (...) { retryNeeded = true; }
     }
+    if (isCurrent() && (retryNeeded || !service))
+        safeThis->m_headerImageKey.clear();
 }
 
 void DetailView::onMediaItemRemoved(const QString &itemId)
@@ -4049,7 +3790,10 @@ QCoro::Task<void> DetailView::loadEpisodesForSeason(int idx, QString highlightEp
     m_currentSeasonIndex = idx;
     const QString seasonId = m_seriesSeasons[idx].id;
     if (seasonId.isEmpty())
+    {
+        hideReserveWidget(m_episodeSectionReserveWidget);
         co_return;
+    }
     if (manualSelection)
         markManualSeriesSelection(QStringLiteral("season-selection"));
     rememberSeriesSelection(MediaItem{}, QStringLiteral("season-selection"), !manualSelection);

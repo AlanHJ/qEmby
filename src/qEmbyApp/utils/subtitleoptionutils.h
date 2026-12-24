@@ -32,6 +32,12 @@ QString defaultFontFamily();
 QString normalizeFontFamily(QString value);
 QStringList availableFontFamilies();
 
+QString defaultAssOverrideMode();
+QString normalizeAssOverrideMode(QString value);
+QString effectiveAssOverrideValue(bool enabled, QString mode);
+QString mpvConfigDirPath();
+QString mpvConfigFilePath();
+
 } 
 
 #endif 

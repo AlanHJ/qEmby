@@ -29,6 +29,12 @@
 #include <services/media/mediaservice.h>
 #include <utility>
 
+namespace {
+constexpr int kInitialPageSize = 60;
+constexpr int kPageSizeProbeLimit = 1000;
+constexpr int kBackgroundPageSize = 300;
+}
+
 LibraryView::LibraryView(QEmbyCore *core, QWidget *parent)
     : BaseView(core, parent), m_currentMode(LibraryMode) 
 {
@@ -70,6 +76,7 @@ LibraryView::LibraryView(QEmbyCore *core, QWidget *parent)
     
     m_mediaGrid = new MediaGridWidget(m_core, this);
     mainLayout->addWidget(m_mediaGrid);
+    enablePageFind(m_mediaGrid);
 
     
 
@@ -98,7 +105,19 @@ LibraryView::LibraryView(QEmbyCore *core, QWidget *parent)
     connect(m_mediaGrid, &MediaGridWidget::playRequested, this, &BaseView::handlePlayRequested);
     connect(m_mediaGrid, &MediaGridWidget::favoriteRequested, this, &BaseView::handleFavoriteRequested);
     connect(m_mediaGrid, &MediaGridWidget::moreMenuRequested, this, &BaseView::handleMoreMenuRequested);
-    connect(m_mediaGrid, &MediaGridWidget::loadMoreRequested, this, &LibraryView::onLoadMoreRequested);
+    connect(m_mediaGrid, &MediaGridWidget::loadMoreRequested, this, [this]() {
+        if (m_pagination.mode == PaginationMode::OnScroll &&
+            m_hasMoreItems && !m_isLoadingPage)
+            QCoro::connect(loadItemsPage(m_requestGeneration), this, []() {});
+    });
+    connect(m_core->serverManager(), &ServerManager::activeServerChanged, this, [this]() {
+        ++m_requestGeneration;
+        m_isResolvingTarget = false;
+        resetPaginationState();
+        m_mediaGrid->setItems({});
+        m_mediaGrid->setLoading(false);
+        updateStatsLabel();
+    });
     connect(LibraryArtworkManager::instance(), &LibraryArtworkManager::policyChanged, this,
             [this](const QString& id) {
         if (id != currentPreferenceTargetId()) return;
@@ -323,6 +342,9 @@ QCoro::Task<void> LibraryView::loadLibrary(QString libraryId, QString libraryNam
 {
     
     QPointer<LibraryView> guard(this);
+    const int generation = ++m_requestGeneration;
+    m_isResolvingTarget = true;
+    resetPaginationState();
 
     QElapsedTimer perfTimer;
     perfTimer.start();
@@ -377,7 +399,7 @@ QCoro::Task<void> LibraryView::loadLibrary(QString libraryId, QString libraryNam
             
             MediaItem detail = co_await m_core->mediaService()->getItemDetail(libraryId);
             qDebug() << "[LibraryView] getItemDetail completed" << "| elapsed=" << perfTimer.elapsed() << "ms";
-            if (!guard)
+            if (!guard || generation != m_requestGeneration)
                 co_return; 
 
             
@@ -439,12 +461,13 @@ QCoro::Task<void> LibraryView::loadLibrary(QString libraryId, QString libraryNam
         }
         catch (const std::exception &e)
         {
-            if (!guard)
+            if (!guard || generation != m_requestGeneration)
                 co_return; 
             qDebug() << "Failed to detect library type details: " << e.what();
         }
     }
 
+    m_isResolvingTarget = false;
     
     qDebug() << "[LibraryView] entering onFilterChanged" << "| elapsed=" << perfTimer.elapsed() << "ms";
     co_await onFilterChanged();
@@ -456,6 +479,9 @@ QCoro::Task<void> LibraryView::loadPerson(QString personId, QString personName)
 {
     
     QPointer<LibraryView> guard(this);
+    const int generation = ++m_requestGeneration;
+    m_isResolvingTarget = true;
+    resetPaginationState();
 
     m_personOverviewWidget->hide();
     m_currentMode = PersonMode;
@@ -497,7 +523,7 @@ QCoro::Task<void> LibraryView::loadPerson(QString personId, QString personName)
         {
             
             MediaItem detail = co_await m_core->mediaService()->getItemDetail(personId);
-            if (!guard)
+            if (!guard || generation != m_requestGeneration)
                 co_return; 
 
             if (m_currentMode != PersonMode || personId != m_currentPersonId)
@@ -522,7 +548,7 @@ QCoro::Task<void> LibraryView::loadPerson(QString personId, QString personName)
         }
         catch (const std::exception &e)
         {
-            if (!guard)
+            if (!guard || generation != m_requestGeneration)
                 co_return; 
             qDebug() << "Failed to fetch person details: " << e.what();
         }
@@ -530,14 +556,14 @@ QCoro::Task<void> LibraryView::loadPerson(QString personId, QString personName)
 
     if (m_currentMode != PersonMode || personId != m_currentPersonId)
         co_return;
+    m_isResolvingTarget = false;
     co_await onFilterChanged();
 }
 
 
-QCoro::Task<void> LibraryView::loadFiltered(const QString &filterType, const QString &filterValue)
+QCoro::Task<void> LibraryView::loadFiltered(QString filterType, QString filterValue)
 {
-    QPointer<LibraryView> guard(this);
-
+    m_isResolvingTarget = false;
     m_personOverviewWidget->hide();
     m_currentMode = FilteredMode;
     m_filterType = filterType;
@@ -574,13 +600,15 @@ QCoro::Task<void> LibraryView::loadFiltered(const QString &filterType, const QSt
 
 QCoro::Task<void> LibraryView::onFilterChanged()
 {
-    
-    QPointer<LibraryView> guard(this);
+    if (m_isResolvingTarget)
+        co_return;
 
     
     saveSortPreference();
     ++m_requestGeneration;
     resetPaginationState();
+    m_paginationServerId = m_core->serverManager()->activeProfile().id;
+    m_pagination = m_paginationByServer.value(m_paginationServerId);
 
     m_mediaGrid->setItems(QList<MediaItem>());
     m_statsLabel->setText(tr("Loading..."));
@@ -626,8 +654,6 @@ QCoro::Task<void> LibraryView::onFilterChanged()
 
     if (!isQueryValid(m_activeQuery))
     {
-        if (!guard)
-            co_return;
         if (m_mediaGrid) {
             m_mediaGrid->setLoading(false);
         }
@@ -635,7 +661,7 @@ QCoro::Task<void> LibraryView::onFilterChanged()
         co_return;
     }
 
-    co_await loadInitialItems();
+    co_await loadItemsPage(m_requestGeneration);
 }
 
 LibraryView::QueryState LibraryView::buildCurrentQueryState(const QString &sortBy,
@@ -735,251 +761,184 @@ bool LibraryView::isQueryValid(const QueryState &query) const
 void LibraryView::resetPaginationState()
 {
     m_loadedItems.clear();
-    m_totalItemCount = 0;
-    m_pageSize = 0;
+    m_loadedItemIds.clear();
+    m_playlistEntryIds.clear();
+    m_playlistEntryIdsFetched = false;
+    m_totalItemCount = -1;
+    m_nextStartIndex = 0;
     m_hasMoreItems = false;
-    m_isLoadingMore = false;
+    m_isLoadingPage = false;
 }
 
 void LibraryView::updateStatsLabel()
 {
     const int loadedCount = m_loadedItems.size();
-    const int totalCount = qMax(m_totalItemCount, loadedCount);
-    if (totalCount > loadedCount)
+    if (m_hasMoreItems && m_totalItemCount > loadedCount)
     {
-        m_statsLabel->setText(tr("%1 / %2 Items").arg(loadedCount).arg(totalCount));
+        m_statsLabel->setText(tr("%1 / %2 Items").arg(loadedCount).arg(m_totalItemCount));
         return;
     }
 
-    m_statsLabel->setText(tr("%1 Items").arg(totalCount));
+    m_statsLabel->setText(tr("%1 Items").arg(loadedCount));
 }
 
-QCoro::Task<void> LibraryView::loadInitialItems()
+QCoro::Task<MediaQueryPage> LibraryView::fetchPage(const QueryState &query,
+                                                  int startIndex, int limit)
+{
+    switch (query.mode)
+    {
+    case PersonMode:
+        return m_core->mediaService()->getItemsByPersonPage(
+            query.targetId, query.sortBy, query.sortOrder, startIndex, limit);
+    case FilteredMode:
+        return m_core->mediaService()->getItemsByFilterPage(
+            query.genreFilter, query.tagFilter, query.studioFilter,
+            query.sortBy, query.sortOrder, startIndex, limit);
+    case LibraryMode:
+    default:
+        return m_core->mediaService()->getLibraryItemsPage(
+            query.targetId, query.sortBy, query.sortOrder, query.filters,
+            query.includeTypes, startIndex, limit, query.recursive,
+            query.includeChildCount, this, true);
+    }
+}
+
+QCoro::Task<void> LibraryView::loadItemsPage(int generation)
 {
     QPointer<LibraryView> guard(this);
-    const int generation = m_requestGeneration;
     const QueryState query = m_activeQuery;
-
-    auto fetchPage = [this](QueryState pageQuery, int startIndex, int limit)
-        -> QCoro::Task<MediaQueryPage>
-    {
-        switch (pageQuery.mode)
-        {
-        case PersonMode:
-            co_return co_await m_core->mediaService()->getItemsByPersonPage(
-                pageQuery.targetId, pageQuery.sortBy, pageQuery.sortOrder,
-                startIndex, limit);
-        case FilteredMode:
-            co_return co_await m_core->mediaService()->getItemsByFilterPage(
-                pageQuery.genreFilter, pageQuery.tagFilter, pageQuery.studioFilter,
-                pageQuery.sortBy, pageQuery.sortOrder, startIndex, limit);
-        case LibraryMode:
-        default:
-            co_return co_await m_core->mediaService()->getLibraryItemsPage(
-                pageQuery.targetId, pageQuery.sortBy, pageQuery.sortOrder,
-                pageQuery.filters, pageQuery.includeTypes, startIndex, limit,
-                pageQuery.recursive, pageQuery.includeChildCount);
-        }
-    };
-
-    m_isLoadingMore = true;
+    const int startIndex = m_nextStartIndex;
+    const bool firstPage = startIndex == 0;
+    
+    
+    const bool probing = !firstPage && m_pagination.mode == PaginationMode::Detect;
+    const int requestStartIndex = probing ? 0 : startIndex;
+    const int automaticPageSize = firstPage ? kInitialPageSize : kBackgroundPageSize;
+    const int pageSize = m_pagination.mode == PaginationMode::OnScroll
+                             ? m_pagination.pageSize
+                             : (probing ? kPageSizeProbeLimit : automaticPageSize);
+    const int limit = m_totalItemCount < 0 ? pageSize
+                                          : qMin(pageSize, m_totalItemCount - requestStartIndex);
+    m_isLoadingPage = true;
+    QElapsedTimer timer;
+    timer.start();
 
     try
     {
-        const MediaQueryPage probePage = co_await fetchPage(query, 0, 1);
+        MediaQueryPage page = co_await fetchPage(query, requestStartIndex, limit);
         if (!guard || generation != m_requestGeneration)
             co_return;
 
-        m_totalItemCount = qMax(probePage.totalRecordCount, probePage.items.size());
-        qDebug() << "[LibraryView] initial count probe"
-                 << "| generation=" << generation
-                 << "| returned=" << probePage.items.size()
-                 << "| total=" << m_totalItemCount;
-
-        QList<MediaItem> initialItems = probePage.items;
-        int returnedCount = probePage.items.size();
-
-        if (m_totalItemCount > probePage.items.size())
+        const int responseCount = page.items.size();
+        const int returnedCount = probing ? qMax(0, responseCount - startIndex) : responseCount;
+        const int nextStartIndex = startIndex + returnedCount;
+        
+        
+        const bool hasUsableTotal = page.hasTotalRecordCount &&
+                                    page.totalRecordCount >= nextStartIndex;
+        if (returnedCount == 0 &&
+            qMax(m_totalItemCount, page.totalRecordCount) > startIndex)
         {
-            const MediaQueryPage fullAttemptPage =
-                co_await fetchPage(query, 0, m_totalItemCount);
-            if (!guard || generation != m_requestGeneration)
-                co_return;
-
-            initialItems = fullAttemptPage.items;
-            returnedCount = fullAttemptPage.items.size();
-            m_totalItemCount = qMax(fullAttemptPage.totalRecordCount,
-                                    fullAttemptPage.items.size());
-
-            qDebug() << "[LibraryView] full fetch attempt"
-                     << "| generation=" << generation
-                     << "| requested=" << m_totalItemCount
-                     << "| returned=" << returnedCount
-                     << "| total=" << m_totalItemCount;
+            qWarning() << "[LibraryView] empty page before reported end"
+                       << "| generation=" << generation << "| startIndex=" << startIndex
+                       << "| previousTotal=" << m_totalItemCount
+                       << "| reportedTotal=" << page.totalRecordCount;
         }
 
-        if (query.needsPlaylistEnrichment && !initialItems.isEmpty())
+        QList<MediaItem> items = probing ? page.items.mid(startIndex) : std::move(page.items);
+        if (query.needsPlaylistEnrichment && !items.isEmpty())
         {
-            initialItems =
-                co_await enrichPlaylistItemsForRemoval(std::move(initialItems));
+            items = co_await enrichPlaylistItemsForRemoval(std::move(items), generation);
             if (!guard || generation != m_requestGeneration)
                 co_return;
         }
 
-        m_loadedItems = std::move(initialItems);
-        m_totalItemCount = qMax(m_totalItemCount, m_loadedItems.size());
+        items.removeIf([this, playlist = query.needsPlaylistEnrichment](const MediaItem &item) {
+            const QString &id = playlist ? item.playlistItemId : item.id;
+            if (id.isEmpty())
+                return false;
+            if (m_loadedItemIds.contains(id))
+                return true;
+            m_loadedItemIds.insert(id);
+            return false;
+        });
 
-        if (m_loadedItems.size() < m_totalItemCount && returnedCount > 0)
+        if (returnedCount > 0 && items.isEmpty())
         {
-            m_pageSize = returnedCount;
-            m_hasMoreItems = true;
-            qDebug() << "[LibraryView] server-side page cap detected"
-                     << "| generation=" << generation
-                     << "| pageSize=" << m_pageSize
-                     << "| loaded=" << m_loadedItems.size()
-                     << "| total=" << m_totalItemCount;
-        }
-        else
-        {
-            if (m_loadedItems.size() < m_totalItemCount && returnedCount <= 0)
-            {
-                qWarning() << "[LibraryView] Initial fetch returned no items while total count is larger"
-                           << "| generation=" << generation
-                           << "| loaded=" << m_loadedItems.size()
-                           << "| total=" << m_totalItemCount;
-            }
-            m_pageSize = 0;
             m_hasMoreItems = false;
+            m_isLoadingPage = false;
+            m_mediaGrid->setLoading(false);
+            m_statsLabel->setText(tr("Error Loading Items"));
+            qWarning() << "[LibraryView] page contained only previously loaded items"
+                       << "| generation=" << generation << "| startIndex=" << startIndex;
+            co_return;
+        }
+
+        const bool moreItems = responseCount > 0 &&
+                               (!hasUsableTotal || nextStartIndex < page.totalRecordCount);
+        const bool shortenedPage = responseCount < limit && moreItems;
+        if (shortenedPage && m_pagination.mode != PaginationMode::OnScroll)
+        {
+            m_pagination = {PaginationMode::OnScroll, responseCount};
+            if (hasUsableTotal)
+                m_paginationByServer.insert(m_paginationServerId, m_pagination);
+        }
+        else if (probing && responseCount >= kPageSizeProbeLimit)
+        {
+            m_pagination = {PaginationMode::Automatic, 0};
+            m_paginationByServer.insert(m_paginationServerId, m_pagination);
+        }
+
+        m_nextStartIndex = nextStartIndex;
+        m_totalItemCount = hasUsableTotal ? page.totalRecordCount : -1;
+        m_hasMoreItems = moreItems;
+        m_loadedItems.append(items);
+        if (firstPage)
+        {
+            m_mediaGrid->setItems(items);
+            m_mediaGrid->setLoading(false);
+        }
+        else if (!items.isEmpty())
+        {
+            m_mediaGrid->appendItems(items);
         }
 
         updateStatsLabel();
-        QElapsedTimer renderTimer;
-        renderTimer.start();
-        m_mediaGrid->setItems(m_loadedItems);
-        m_mediaGrid->setLoading(false);
-        qDebug() << "[LibraryView] initial items applied"
-                 << "| generation=" << generation
-                 << "| loaded=" << m_loadedItems.size()
-                 << "| total=" << m_totalItemCount
-                 << "| hasMore=" << m_hasMoreItems
-                 << "| renderTime=" << renderTimer.elapsed() << "ms";
+        qDebug() << "[LibraryView] items page applied"
+                 << "| generation=" << generation << "| startIndex=" << startIndex
+                 << "| requestStartIndex=" << requestStartIndex << "| limit=" << limit
+                 << "| returned=" << responseCount
+                 << "| appended=" << items.size() << "| loaded=" << m_loadedItems.size()
+                 << "| total=" << m_totalItemCount << "| hasMore=" << m_hasMoreItems
+                 << "| loadOnScroll=" << (m_pagination.mode == PaginationMode::OnScroll)
+                 << "| elapsed=" << timer.elapsed() << "ms";
+
+        m_isLoadingPage = false;
+        queueAutomaticPage();
     }
     catch (const std::exception &e)
     {
         if (!guard || generation != m_requestGeneration)
             co_return;
-        if (m_mediaGrid) {
-            m_mediaGrid->setLoading(false);
-        }
+        m_hasMoreItems = false;
+        m_isLoadingPage = false;
+        m_mediaGrid->setLoading(false);
         m_statsLabel->setText(tr("Error Loading Items"));
-        qDebug() << "Library View initial fetching error:" << e.what();
-    }
-
-    if (guard && generation == m_requestGeneration)
-    {
-        m_isLoadingMore = false;
+        qWarning() << "[LibraryView] items page failed"
+                   << "| generation=" << generation << "| startIndex=" << startIndex
+                   << "| limit=" << limit << "| error=" << e.what();
     }
 }
 
-QCoro::Task<void> LibraryView::onLoadMoreRequested()
+void LibraryView::queueAutomaticPage()
 {
-    QPointer<LibraryView> guard(this);
-    if (m_isLoadingMore || !m_hasMoreItems || m_pageSize <= 0)
-        co_return;
+    if (m_pagination.mode == PaginationMode::OnScroll || !m_hasMoreItems || m_isLoadingPage)
+        return;
 
-    const int generation = m_requestGeneration;
-    const QueryState query = m_activeQuery;
-    const int startIndex = m_loadedItems.size();
-    const int remainingCount = m_totalItemCount - startIndex;
-    if (remainingCount <= 0)
-    {
-        m_hasMoreItems = false;
-        co_return;
-    }
-
-    const int limit = qMin(m_pageSize, remainingCount);
-    auto fetchPage = [this](QueryState pageQuery, int pageStartIndex,
-                            int pageLimit) -> QCoro::Task<MediaQueryPage>
-    {
-        switch (pageQuery.mode)
-        {
-        case PersonMode:
-            co_return co_await m_core->mediaService()->getItemsByPersonPage(
-                pageQuery.targetId, pageQuery.sortBy, pageQuery.sortOrder,
-                pageStartIndex, pageLimit);
-        case FilteredMode:
-            co_return co_await m_core->mediaService()->getItemsByFilterPage(
-                pageQuery.genreFilter, pageQuery.tagFilter, pageQuery.studioFilter,
-                pageQuery.sortBy, pageQuery.sortOrder, pageStartIndex, pageLimit);
-        case LibraryMode:
-        default:
-            co_return co_await m_core->mediaService()->getLibraryItemsPage(
-                pageQuery.targetId, pageQuery.sortBy, pageQuery.sortOrder,
-                pageQuery.filters, pageQuery.includeTypes, pageStartIndex,
-                pageLimit, pageQuery.recursive, pageQuery.includeChildCount);
-        }
-    };
-
-    m_isLoadingMore = true;
-    qDebug() << "[LibraryView] load more START"
-             << "| generation=" << generation
-             << "| startIndex=" << startIndex
-             << "| limit=" << limit
-             << "| loaded=" << m_loadedItems.size()
-             << "| total=" << m_totalItemCount;
-
-    try
-    {
-        MediaQueryPage page = co_await fetchPage(query, startIndex, limit);
-        if (!guard || generation != m_requestGeneration)
-            co_return;
-
-        QList<MediaItem> pageItems = page.items;
-        if (query.needsPlaylistEnrichment && !pageItems.isEmpty())
-        {
-            pageItems =
-                co_await enrichPlaylistItemsForRemoval(std::move(pageItems));
-            if (!guard || generation != m_requestGeneration)
-                co_return;
-        }
-
-        if (pageItems.isEmpty())
-        {
-            m_hasMoreItems = false;
-            qWarning() << "[LibraryView] load more returned empty page"
-                       << "| generation=" << generation
-                       << "| startIndex=" << startIndex
-                       << "| limit=" << limit
-                       << "| total=" << m_totalItemCount;
-            updateStatsLabel();
-        }
-        else
-        {
-            m_loadedItems.append(pageItems);
-            m_totalItemCount = qMax(page.totalRecordCount, m_loadedItems.size());
-            m_hasMoreItems = m_loadedItems.size() < m_totalItemCount;
-
-            updateStatsLabel();
-            m_mediaGrid->setItems(m_loadedItems);
-            qDebug() << "[LibraryView] load more END"
-                     << "| generation=" << generation
-                     << "| loaded=" << m_loadedItems.size()
-                     << "| total=" << m_totalItemCount
-                     << "| hasMore=" << m_hasMoreItems;
-        }
-    }
-    catch (const std::exception &e)
-    {
-        if (!guard || generation != m_requestGeneration)
-            co_return;
-        m_statsLabel->setText(tr("Error Loading Items"));
-        qDebug() << "Library View incremental fetching error:" << e.what();
-    }
-
-    if (guard && generation == m_requestGeneration)
-    {
-        m_isLoadingMore = false;
-    }
+    QTimer::singleShot(0, this, [this, generation = m_requestGeneration]() {
+        if (generation == m_requestGeneration && m_hasMoreItems && !m_isLoadingPage)
+            QCoro::connect(loadItemsPage(generation), this, []() {});
+    });
 }
 
 
@@ -1029,100 +988,100 @@ void LibraryView::onMediaItemRemoved(const QString& itemId)
         return;
     }
 
-    for (int i = m_loadedItems.size() - 1; i >= 0; --i) {
+    for (int i = 0; i < m_loadedItems.size(); ++i) {
         if (m_loadedItems.at(i).id == itemId) {
+            const auto& removedItem = m_loadedItems.at(i);
+            m_loadedItemIds.remove(m_activeQuery.needsPlaylistEnrichment
+                                       ? removedItem.playlistItemId : itemId);
             m_loadedItems.removeAt(i);
+            --m_nextStartIndex;
+            if (m_totalItemCount > 0)
+                --m_totalItemCount;
+            
+            if (m_isLoadingPage) {
+                ++m_requestGeneration;
+                m_isLoadingPage = false;
+            }
             break;
         }
     }
 
-    if (m_totalItemCount > 0) {
-        m_totalItemCount = qMax(m_loadedItems.size(), m_totalItemCount - 1);
-    }
-    m_hasMoreItems = m_loadedItems.size() < m_totalItemCount;
     m_mediaGrid->removeItem(itemId);
     updateStatsLabel();
+    queueAutomaticPage();
 }
 
-QCoro::Task<QList<MediaItem>> LibraryView::enrichPlaylistItemsForRemoval(QList<MediaItem> items)
+QCoro::Task<QList<MediaItem>> LibraryView::enrichPlaylistItemsForRemoval(
+    QList<MediaItem> items, int generation)
 {
     if (m_currentMode != LibraryMode || m_currentMediaItem.type != "Playlist" ||
         m_currentLibraryId.trimmed().isEmpty()) {
         co_return items;
     }
 
-    for (MediaItem& item : items) {
-        item.playlistId = m_currentLibraryId;
-    }
+    const QString playlistId = m_currentLibraryId;
 
     bool hasMissingPlaylistEntryIds = false;
-    for (const MediaItem& item : items) {
+    for (MediaItem& item : items) {
+        item.playlistId = playlistId;
         if (item.playlistItemId.trimmed().isEmpty()) {
             hasMissingPlaylistEntryIds = true;
-            break;
         }
     }
 
-    if (!hasMissingPlaylistEntryIds || !m_core || !m_core->adminService()) {
+    if (!m_core || !m_core->adminService()) {
         co_return items;
     }
 
     QPointer<LibraryView> guard(this);
+    if (hasMissingPlaylistEntryIds && !m_playlistEntryIdsFetched) {
+        try {
+            const QJsonObject response =
+                co_await m_core->adminService()->getPlaylistItems(playlistId);
+            if (!guard || generation != m_requestGeneration)
+                co_return items;
 
-    try
-    {
-        const QJsonObject response =
-            co_await m_core->adminService()->getPlaylistItems(m_currentLibraryId);
-        if (!guard) {
-            co_return items;
+            const QJsonArray playlistItems = response.value("Items").toArray();
+            for (const QJsonValue& value : playlistItems) {
+                const QJsonObject obj = value.toObject();
+                const QString itemId = obj.value("Id").toString().trimmed();
+                const QString entryId = obj.value("PlaylistItemId").toString().trimmed();
+                if (!itemId.isEmpty() && !entryId.isEmpty())
+                    m_playlistEntryIds[itemId].append(entryId);
+            }
+            for (const auto& item : std::as_const(m_loadedItems)) {
+                auto entries = m_playlistEntryIds.find(item.id);
+                if (entries != m_playlistEntryIds.end())
+                    entries->removeOne(item.playlistItemId);
+            }
+        } catch (const std::exception& e) {
+            if (!guard || generation != m_requestGeneration)
+                co_return items;
+            qWarning() << "[LibraryView] Failed to fetch playlist entry ids"
+                       << "| playlistId=" << playlistId << "| error=" << e.what();
         }
+        m_playlistEntryIdsFetched = true;
+    }
 
-        QHash<QString, QStringList> playlistEntryIdsByItemId;
-        const QJsonArray playlistItems = response.value("Items").toArray();
-        for (const QJsonValue& value : playlistItems) {
-            const QJsonObject obj = value.toObject();
-            const QString itemId = obj.value("Id").toString().trimmed();
-            const QString playlistItemId =
-                obj.value("PlaylistItemId").toString().trimmed();
-            if (itemId.isEmpty() || playlistItemId.isEmpty()) {
-                continue;
-            }
+    for (const MediaItem& item : std::as_const(items)) {
+        auto entries = m_playlistEntryIds.find(item.id);
+        if (entries != m_playlistEntryIds.end() && !item.playlistItemId.trimmed().isEmpty())
+            entries->removeOne(item.playlistItemId);
+    }
 
-            playlistEntryIdsByItemId[itemId].append(playlistItemId);
-        }
-
-        int enrichedCount = 0;
-        for (MediaItem& item : items) {
-            if (!item.playlistItemId.trimmed().isEmpty()) {
-                continue;
-            }
-
-            QStringList entryIds = playlistEntryIdsByItemId.value(item.id);
-            if (entryIds.isEmpty()) {
-                continue;
-            }
-
-            item.playlistItemId = entryIds.takeFirst();
-            playlistEntryIdsByItemId.insert(item.id, entryIds);
+    int enrichedCount = 0;
+    for (MediaItem& item : items) {
+        if (!item.playlistItemId.trimmed().isEmpty())
+            continue;
+        auto entries = m_playlistEntryIds.find(item.id);
+        if (entries != m_playlistEntryIds.end() && !entries->isEmpty()) {
+            item.playlistItemId = entries->takeFirst();
             ++enrichedCount;
         }
-
-        qDebug() << "[LibraryView] Playlist entry ids enriched"
-                 << "| playlistId=" << m_currentLibraryId
-                 << "| itemCount=" << items.size()
-                 << "| enrichedCount=" << enrichedCount;
     }
-    catch (const std::exception& e)
-    {
-        if (!guard) {
-            co_return items;
-        }
-
-        qWarning() << "[LibraryView] Failed to enrich playlist entry ids"
-                   << "| playlistId=" << m_currentLibraryId
-                   << "| error=" << e.what();
-    }
-
+    qDebug() << "[LibraryView] Playlist entry ids enriched"
+             << "| playlistId=" << playlistId << "| itemCount=" << items.size()
+             << "| enrichedCount=" << enrichedCount;
     co_return items;
 }
 

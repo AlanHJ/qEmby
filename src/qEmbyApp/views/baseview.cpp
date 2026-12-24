@@ -14,6 +14,8 @@
 #include "../components/mediaidentifydialog.h"
 #include "../components/mediaimageeditdialog.h"
 #include "../components/mediaactionmenu.h"
+#include "../components/mediafindbar.h"
+#include "../components/mediagridwidget.h"
 #include "../components/downloadmanagerdialog.h"
 #include "../components/modernmessagebox.h"
 #include "../components/moderntoast.h" 
@@ -21,9 +23,11 @@
 #include "../managers/playbackmanager.h" 
 #include "../utils/mediaitemutils.h"
 #include "../utils/mediasourcepreferenceutils.h"
+#include <QElapsedTimer>
 #include "../utils/mediaidentifyutils.h"
 #include "../utils/playerpreferenceutils.h"
 #include "../utils/playlistutils.h"
+#include <QApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDebug>
@@ -57,6 +61,67 @@ BaseView::BaseView(QEmbyCore* core, QWidget *parent)
     setProperty("showGlobalSearch", true);
 }
 
+void BaseView::enablePageFind(MediaGridWidget* grid)
+{
+    m_findBar = new MediaFindBar(this);
+    m_findBar->setBackdropSource(grid);
+    m_findBar->hide();
+    connect(m_findBar, &MediaFindBar::queryChanged, grid, &MediaGridWidget::setFindText);
+    connect(m_findBar, &MediaFindBar::stepRequested, grid, &MediaGridWidget::stepFindMatch);
+    connect(grid, &MediaGridWidget::findMatchesChanged, m_findBar, &MediaFindBar::setMatchPosition);
+    connect(m_findBar, &MediaFindBar::closeRequested, this, [this]() { closeFindBar(true); });
+    if (m_core && m_core->serverManager()) {
+        connect(m_core->serverManager(), &ServerManager::activeServerChanged,
+                this, [this]() { closeFindBar(false); });
+    }
+}
+
+void BaseView::openFindBar()
+{
+    if (!m_findBar)
+        return;
+    if (!m_findBar->isVisible()) {
+        m_focusBeforeFind = QApplication::focusWidget();
+        positionFindBar();
+        m_findBar->show();
+        m_findBar->raise();
+    }
+    m_findBar->focusQuery();
+}
+
+void BaseView::hideEvent(QHideEvent* event)
+{
+    closeFindBar(false);
+    QWidget::hideEvent(event);
+}
+
+void BaseView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (m_findBar && m_findBar->isVisible())
+        positionFindBar();
+}
+
+void BaseView::positionFindBar()
+{
+    constexpr int inset = 16;
+    const int barWidth = qBound(1, width() - 2 * inset, 332);
+    const int barHeight = m_findBar->height();
+    m_findBar->setGeometry((width() - barWidth) / 2, qMax(0, height() - barHeight - 20),
+                           barWidth, barHeight);
+}
+
+void BaseView::closeFindBar(bool restoreFocus)
+{
+    if (!m_findBar || m_findBar->isHidden())
+        return;
+    m_findBar->hide();
+    m_findBar->clearQuery();
+    if (restoreFocus && m_focusBeforeFind && m_focusBeforeFind->isVisible())
+        m_focusBeforeFind->setFocus(Qt::ShortcutFocusReason);
+    m_focusBeforeFind.clear();
+}
+
 void BaseView::launchTask(QCoro::Task<void>&& task)
 {
     QCoro::connect(std::move(task), this, []() {});
@@ -72,7 +137,7 @@ bool BaseView::isJellyfinServer() const
     return profile.isValid() && profile.type == ServerProfile::Jellyfin;
 }
 
-QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item)
+QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item, quint64 intent)
 {
     if (!m_core || !m_core->mediaService()) {
         co_return {};
@@ -80,12 +145,17 @@ QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item)
 
     QPointer<BaseView> safeThis(this);
     QPointer<MediaService> service(m_core->mediaService());
-    MediaItem detail = item;
+    const auto isCurrent = [safeThis, service, intent]() {
+        return safeThis && service && PlaybackManager::instance()->isCurrentVideoIntent(intent);
+    };
+    MediaItem detail = std::move(item);
+    QElapsedTimer stage;
+    stage.start();
 
     if (detail.type == "Series") {
         QList<MediaItem> nextUpList =
-            co_await m_core->mediaService()->getNextUp(detail.id);
-        if (!safeThis) {
+            co_await service->getNextUp(detail.id);
+        if (!isCurrent()) {
             co_return {};
         }
 
@@ -93,16 +163,16 @@ QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item)
             detail = nextUpList.first();
         } else {
             QList<MediaItem> seasons =
-                co_await m_core->mediaService()->getSeasons(detail.id);
-            if (!safeThis) {
+                co_await service->getSeasons(detail.id);
+            if (!isCurrent()) {
                 co_return {};
             }
 
             if (!seasons.isEmpty()) {
                 QList<MediaItem> episodes =
-                    co_await m_core->mediaService()->getEpisodes(
+                    co_await service->getEpisodes(
                         detail.id, seasons.first().id);
-                if (!safeThis) {
+                if (!isCurrent()) {
                     co_return {};
                 }
 
@@ -119,27 +189,76 @@ QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item)
         }
     }
 
-    if (detail.mediaSources.isEmpty()) {
-        detail = co_await m_core->mediaService()->getItemDetail(detail.id);
-        if (!safeThis) {
+    if (detail.id.isEmpty() || !isCurrent())
+        co_return {};
+
+    const bool videoCard = detail.type == QLatin1String("Movie") ||
+                           detail.type == QLatin1String("Episode");
+    if (videoCard) {
+        const bool hit = PlaybackManager::instance()->applyCachedSource(detail);
+        qDebug() << "[QuickPlay] target intent=" << intent << "ms=" << stage.restart()
+                 << "cacheHit=" << hit << "sources=" << detail.mediaSources.size();
+    }
+    
+    if (!videoCard && detail.mediaSources.isEmpty()) {
+        detail = co_await service->getItemDetail(detail.id);
+        if (!isCurrent() || detail.id.isEmpty())
             co_return {};
-        }
     }
 
     
+    const bool live = detail.type == QLatin1String("TvChannel");
+    const int sourceCount = detail.mediaSources.size();
+    if (!videoCard && !live && sourceCount <= 1)
+        co_return detail;
+    if (!live && MediaSourcePreferenceUtils::hasReadySingleSource(detail.mediaSources))
+        co_return detail;
+
+    PlaybackInfo info;
+    try {
+        info = co_await service->getPlaybackInfo(detail.id, live);
+    } catch (const std::exception&) {
+        if (live)
+            throw;
+        qWarning() << "[BaseView] PlaybackInfo unavailable, using item metadata"
+                   << "| cardSources=" << sourceCount;
+    }
+    if (!isCurrent()) {
+        if (service) co_await service->discardPlaybackSources(info.mediaSources);
+        co_return {};
+    }
+
+    qDebug() << "[QuickPlay] PlaybackInfo intent=" << intent << "ms=" << stage.restart();
     
-    
-    if (detail.mediaSources.size() > 1 || detail.type == QLatin1String("TvChannel")) {
-        PlaybackInfo playbackInfo =
-            co_await service->getPlaybackInfo(detail.id, detail.type == QLatin1String("TvChannel"));
-        if (!safeThis) {
-            if (service) co_await service->discardPlaybackSources(playbackInfo.mediaSources);
-            co_return {};
-        }
-        if (!playbackInfo.mediaSources.isEmpty() || detail.type == QLatin1String("TvChannel")) {
-            detail.mediaSources = playbackInfo.mediaSources;
+    if (videoCard) {
+        info.mediaSources.removeIf([](const MediaSourceInfo& source) {
+            return source.id.isEmpty();
+        });
+    }
+    const bool needsDetail = videoCard && !MediaSourcePreferenceUtils::completeAudioTracks(
+        info.mediaSources, detail.mediaSources);
+    if (needsDetail) {
+        try {
+            const MediaItem fallback = co_await service->getItemDetail(detail.id);
+            if (!isCurrent())
+                co_return {};
+            if (fallback.id == detail.id && !fallback.mediaSources.isEmpty()) {
+                MediaSourcePreferenceUtils::completeAudioTracks(info.mediaSources, fallback.mediaSources);
+                detail = fallback;
+            }
+        } catch (const std::exception&) {
+            if (!isCurrent())
+                co_return {};
+            qWarning() << "[BaseView] detail fallback failed, retaining available playback data";
         }
     }
+
+    if (live || !info.mediaSources.isEmpty())
+        detail.mediaSources = std::move(info.mediaSources);
+    qDebug() << "[BaseView] direct playback metadata"
+             << "| intent=" << intent << "| detailMs=" << stage.elapsed()
+             << "| cardSources=" << sourceCount << "| needsDetail=" << needsDetail
+             << "| resolvedSources=" << detail.mediaSources.size();
 
     co_return detail;
 }
@@ -225,11 +344,24 @@ QCoro::Task<void> BaseView::executePlay(MediaItem item)
         co_return;
     }
 
-    const quint64 intent = PlaybackManager::instance()->beginVideoIntent();
-    const auto cancelIntent = qScopeGuard([intent]() { PlaybackManager::instance()->cancelVideoIntent(intent); });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QPointer<PlaybackManager> manager(PlaybackManager::instance());
+    const quint64 intent = manager->beginVideoIntent();
+    
+    auto lookup = resolvePlaybackItem(item, intent);
+    const bool embedded = (item.type == "Movie" || item.type == "Episode" || item.type == "Series") &&
+                          manager->prepareEmbeddedCard(intent, item, elapsed);
+    const auto cancelIntent = qScopeGuard([intent, embedded]() {
+        auto *playback = PlaybackManager::instance();
+        if (embedded) playback->finishEmbeddedCard(intent);
+        playback->cancelVideoIntent(intent);
+    });
     try {
-        MediaItem detail = co_await resolvePlaybackItem(item);
-        if (!safeThis || detail.id.isEmpty() || !PlaybackManager::instance()->isCurrentVideoIntent(intent)) {
+        MediaItem detail = co_await lookup;
+        if (!safeThis || !service || !manager || !manager->isCurrentVideoIntent(intent) || detail.id.isEmpty()) {
+            if (embedded && safeThis && manager && manager->isCurrentVideoIntent(intent))
+                ModernToast::showMessage(tr("Unable to start playback."), 2500);
             if (service) co_await service->discardPlaybackSources(detail.mediaSources);
             co_return;
         }
@@ -271,10 +403,21 @@ QCoro::Task<void> BaseView::executePlay(MediaItem item)
         }
 
         const long long ticks = detail.type == QLatin1String("TvChannel") ? 0 : detail.userData.playbackPositionTicks;
-        Q_EMIT navigateToPlayer(detail.id, playTitle, streamUrl, ticks,
-                                sourceInfoVar);
-    } catch (const std::exception& e) {
-        qDebug() << "BaseView play task failed:" << e.what();
+        qDebug() << "[QuickPlay] resolved intent=" << intent << "ms=" << elapsed.elapsed()
+                 << "earlyEmbedded=" << embedded;
+        if (embedded) {
+            if (streamUrl.trimmed().isEmpty()) {
+                ModernToast::showMessage(tr("Unable to start playback."), 2500);
+                co_return;
+            }
+            manager->finishEmbeddedCard(intent, detail.id, playTitle, streamUrl, ticks, sourceInfoVar);
+        } else {
+            Q_EMIT navigateToPlayer(detail.id, playTitle, streamUrl, ticks, sourceInfoVar);
+        }
+    } catch (const std::exception&) {
+        qWarning() << "[QuickPlay] failed intent=" << intent << "ms=" << elapsed.elapsed();
+        if (safeThis && embedded && manager && manager->isCurrentVideoIntent(intent))
+            ModernToast::showMessage(tr("Unable to start playback."), 2500);
     }
 }
 
@@ -295,7 +438,7 @@ QCoro::Task<void> BaseView::executeExternalPlay(MediaItem item,
     const auto cancelIntent = qScopeGuard([intent]() { PlaybackManager::instance()->cancelVideoIntent(intent); });
 
     try {
-        MediaItem detail = co_await resolvePlaybackItem(item);
+        MediaItem detail = co_await resolvePlaybackItem(item, intent);
         if (!safeThis || !PlaybackManager::instance()->isCurrentVideoIntent(intent) || detail.id.isEmpty() || detail.mediaSources.isEmpty()) {
             if (service) co_await service->discardPlaybackSources(detail.mediaSources);
             co_return;

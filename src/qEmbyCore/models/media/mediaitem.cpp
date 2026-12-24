@@ -1,5 +1,22 @@
 #include "mediaitem.h"
 #include <QDateTime> 
+#include <algorithm>
+
+bool MediaItem::isAnimationCategory(const QString &category)
+{
+    const QString normalized = category.trimmed().toCaseFolded();
+    return normalized == QLatin1String("animation") || normalized == QLatin1String("anime") ||
+           normalized == QLatin1String("japanese animation") || normalized == QStringLiteral("dessin animé") ||
+           normalized.contains(QStringLiteral("动画")) || normalized.contains(QStringLiteral("動畫")) ||
+           normalized.contains(QStringLiteral("动漫")) || normalized.contains(QStringLiteral("動漫")) ||
+           normalized.contains(QStringLiteral("アニメ"));
+}
+
+bool MediaItem::hasAnimationMetadata() const
+{
+    return std::any_of(genres.cbegin(), genres.cend(), isAnimationCategory) ||
+           std::any_of(tags.cbegin(), tags.cend(), isAnimationCategory);
+}
 
 MediaPersonInfo MediaPersonInfo::fromJson(const QJsonObject& obj) {
     MediaPersonInfo person;

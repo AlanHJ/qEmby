@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QTimer>
 #include <QVariantMap>
 
 #include <models/danmaku/danmakumodels.h>
@@ -69,8 +70,10 @@ private:
     void removeDanmakuTrack();
     bool prefersNativeRenderer() const;
     bool shouldUseNativeRenderer() const;
+    void syncNativeDanmaku();
     void updateDanmakuPresentation();
     void applyTrackSelection();
+    void applySubtitleStyleSettings();
     void applyDanmakuMotionStabilityProfile();
     void clearDanmakuMotionStabilityProfile();
 
@@ -85,6 +88,8 @@ private:
     QPointer<MpvWidget> m_mpvWidget;
     QPointer<NativeDanmakuOverlay> m_nativeDanmakuOverlay;
     QVariant m_trackListNotification;
+    QVariant m_pendingTrackList;
+    QTimer m_trackListDebounce;
     PlayerLaunchContext m_launchContext;
     DanmakuMediaContext m_mediaContext;
     DanmakuMatchCandidate m_activeCandidate;
@@ -103,8 +108,10 @@ private:
     bool m_visible = true;
     bool m_loading = false;
     bool m_motionStabilityProfileApplied = false;
+    QVariantMap m_optionsBeforeMotionProfile;
     bool m_nativePayloadDirty = false;
     bool m_assRenderSettingsDirty = false;
+    bool m_assDanmakuUnavailable = false;
     quint64 m_requestSerial = 0;
 };
 

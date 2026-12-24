@@ -5,6 +5,7 @@
 
 #include <QAbstractSocket>
 #include <QDebug>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -16,12 +17,16 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 
 namespace
 {
 
 constexpr qint64 kReplyReadBufferBytes = 4 * 1024 * 1024;
 constexpr qint64 kSocketQueuedBytesHighWater = 4 * 1024 * 1024;
+constexpr qint64 kStaticVideoQueueBytes = 512 * 1024;
+constexpr qint64 kLookAheadBytes = 4 * HttpRangeUtils::BlockBytes;
+constexpr int kStaticVideoSendBufferBytes = 256 * 1024;
 constexpr qint64 kRelayPumpChunkBytes = 256 * 1024;
 
 bool canWriteToSocket(QTcpSocket *socket)
@@ -63,6 +68,8 @@ MpvHttpStreamRelay::MpvHttpStreamRelay(QObject *parent)
             {
                 const qint64 speed = m_bytesRelayedSinceLastTick;
                 m_bytesRelayedSinceLastTick = 0;
+                for (auto it = m_connections.begin(); it != m_connections.end(); ++it)
+                    logSeekTransfer(it.key(), it.value(), false);
                 Q_EMIT upstreamSpeedChanged(speed);
             });
 }
@@ -73,7 +80,8 @@ MpvHttpStreamRelay::~MpvHttpStreamRelay()
 }
 
 QUrl MpvHttpStreamRelay::prepare(const QUrl &targetUrl, const QString &serverId, const QNetworkProxy &proxy,
-                                const QMap<QString, QString>& headers, const QUrl& trustedTlsOrigin, bool ignoreSslErrors)
+                                const QMap<QString, QString>& headers, const QUrl& trustedTlsOrigin,
+                                bool ignoreSslErrors, RangePolicy rangePolicy)
 {
     if (!targetUrl.isValid() || targetUrl.scheme().isEmpty())
     {
@@ -94,8 +102,11 @@ QUrl MpvHttpStreamRelay::prepare(const QUrl &targetUrl, const QString &serverId,
     m_ignoreSslErrors = ignoreSslErrors;
     m_serverId = serverId;
     m_streamToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_sharedCacheEnabled = !HttpRangeUtils::isPlaylist(targetUrl) &&
-        !(ignoreSslErrors && HlsPlaylistUtils::sameOrigin(targetUrl, trustedTlsOrigin));
+    m_staticVideo = rangePolicy == RangePolicy::StaticVideo;
+    m_openingSeekPending = m_staticVideo;
+    m_sharedCacheEnabled = rangePolicy != RangePolicy::Passthrough && !HttpRangeUtils::isPlaylist(targetUrl) &&
+        !(ignoreSslErrors && targetUrl.scheme() == QLatin1String("https") &&
+          HlsPlaylistUtils::sameOrigin(targetUrl, trustedTlsOrigin));
     m_network->setProxy(proxy);
     m_bytesRelayedSinceLastTick = 0;
     m_speedTimer->start();
@@ -107,9 +118,10 @@ QUrl MpvHttpStreamRelay::prepare(const QUrl &targetUrl, const QString &serverId,
     localUrl.setPath(QStringLiteral("/%1/stream").arg(m_streamToken));
 
     qInfo() << "[MpvHttpStreamRelay] prepared"
-            << "| target:" << LogRedactionUtils::url(m_targetUrl) << "| sharedCache:" << m_sharedCacheEnabled
+            << "| target:" << LogRedactionUtils::url(m_targetUrl.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment))
+            << "| sharedCache:" << m_sharedCacheEnabled
             << "| serverId:" << (m_serverId.isEmpty() ? QStringLiteral("<none>") : m_serverId)
-            << "| proxyType:" << proxy.type();
+            << "| proxyType:" << proxy.type() << "| staticVideo:" << m_staticVideo;
 
     return localUrl;
 }
@@ -138,8 +150,13 @@ QUrl MpvHttpStreamRelay::mapResource(const QUrl& remote)
         m_resourceUrls.remove(m_resources.take(key));
     }
     QUrl local = previewUrl();
-    local.setPath(QStringLiteral("/%1/resource/%2").arg(m_streamToken,
-        QUuid::createUuid().toString(QUuid::WithoutBraces)));
+    QString resourceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    
+    const QString suffix = QFileInfo(remote.path()).suffix();
+    if (!suffix.isEmpty() && suffix.size() <= 8 &&
+        std::all_of(suffix.cbegin(), suffix.cend(), [](QChar ch) { return ch.isLetterOrNumber() && ch.unicode() < 128; }))
+        resourceId += QLatin1Char('.') + suffix;
+    local.setPath(QStringLiteral("/%1/resource/%2").arg(m_streamToken, resourceId));
     m_resources.insert(local.path().toUtf8(), remote);
     m_resourceUrls.insert(remote, local);
     return local;
@@ -169,6 +186,9 @@ void MpvHttpStreamRelay::stop()
     m_playlistUrls.clear();
     m_trustedTlsOrigin.clear();
     m_ignoreSslErrors = false;
+    m_staticVideo = false;
+    m_openingSeekPending = false;
+    m_continuousReadRejected = false;
     m_cache->clear();
     m_targetUrl.clear();
     m_serverId.clear();
@@ -329,7 +349,11 @@ void MpvHttpStreamRelay::processRequest(QTcpSocket *socket, const QByteArray &re
     }
     it->headOnly = method == "HEAD";
     it->preview = path.endsWith("/preview");
-    UserAgentManager::instance()->applyToRequest(request, m_serverId);
+    if (!m_userAgentOverride) {
+        UserAgentManager::instance()->applyToRequest(request, m_serverId);
+    } else if (!m_userAgentOverride->isEmpty()) {
+        request.setRawHeader("User-Agent", *m_userAgentOverride);
+    }
     request.setRawHeader("Accept-Encoding", "identity");
     request.setPriority(it->preview ? QNetworkRequest::LowPriority : QNetworkRequest::HighPriority);
     it->request = request;
@@ -339,9 +363,37 @@ void MpvHttpStreamRelay::processRequest(QTcpSocket *socket, const QByteArray &re
         request.hasRawHeader("If-Unmodified-Since");
     if (m_sharedCacheEnabled && !m_resources.contains(path) && !it->headOnly && range && !conditional &&
         !HttpRangeUtils::forbidsCaching(request.rawHeader("Cache-Control"))) {
-        it->cached = true;
         it->range = *range;
         it->offset = range->first;
+        
+        
+        
+        if (m_staticVideo && !it->preview && range->first > 0 && !m_continuousReadRejected &&
+            !request.hasRawHeader("If-Range")) {
+            const bool opening = m_openingSeekPending;
+            m_openingSeekPending = false;
+            const auto headKey = opening ? HttpRangeUtils::blockKey(request, 0) : QString();
+            const auto head = opening ? m_cache->block(headKey) : nullptr;
+            const bool indexSeek = head && !head->complete && range->first >= kLookAheadBytes &&
+                                   range->first < head->total;
+            const auto first = range->first / HttpRangeUtils::BlockBytes * HttpRangeUtils::BlockBytes;
+            const bool slowMiss = m_cache->prefersContinuousRead() &&
+                                  !m_cache->block(HttpRangeUtils::blockKey(request, first));
+            if (indexSeek || slowMiss) {
+                qInfo() << (indexSeek ? "[MpvHttpStreamRelay] Opening seek passthrough"
+                                      : "[MpvHttpStreamRelay] Adaptive seek passthrough")
+                        << "| offset:" << range->first << "| requestId:" << it->requestId;
+                if (slowMiss) m_cache->prioritizeSeek();
+                else m_cache->cancelDetachedFill(headKey);
+                it->seekFallback = request;
+                it->seekTimer.start();
+                it->request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+                it->request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+                startPassthrough(socket);
+                return;
+            }
+        }
+        it->cached = true;
         pumpCachedToSocket(socket);
         return;
     }
@@ -364,13 +416,35 @@ void MpvHttpStreamRelay::startPassthrough(QTcpSocket *socket)
     it->reply->setReadBufferSize(kReplyReadBufferBytes);
 
     qDebug() << "[MpvHttpStreamRelay] request"
-             << "| requestId:" << it->requestId << "| target:" << LogRedactionUtils::url(request.url())
+             << "| requestId:" << it->requestId
+             << "| target:" << LogRedactionUtils::url(request.url().adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment))
              << "| head:" << it->headOnly << "| preview:" << it->preview
              << "| range:" << request.rawHeader("Range");
 
     QNetworkReply *reply = it->reply;
     QPointer<QTcpSocket> safeSocket(socket);
     QPointer<QNetworkReply> safeReply(reply);
+    if (it->seekFallback) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)
+        
+        const auto logStage = [id = it->requestId, hop = it->redirects, timer = it->seekTimer](const char *stage) {
+            qDebug() << "[MpvHttpStreamRelay] Seek transport | requestId:" << id
+                     << "| hop:" << hop << "| stage:" << stage << "| elapsedMs:" << timer.elapsed();
+        };
+        connect(reply, &QNetworkReply::socketStartedConnecting, this, [logStage] { logStage("connecting"); });
+        connect(reply, &QNetworkReply::encrypted, this, [logStage] { logStage("encrypted"); });
+        connect(reply, &QNetworkReply::requestSent, this, [logStage] { logStage("sent"); });
+#endif
+        
+        
+        QTimer::singleShot(15000, this, [this, safeSocket, safeReply] {
+            if (!safeSocket || !safeReply || safeReply->isFinished()) return;
+            const auto current = m_connections.constFind(safeSocket.data());
+            if (current != m_connections.cend() && current->reply == safeReply.data() &&
+                current->seekFallback && !current->headersSent)
+                safeReply->abort();
+        });
+    }
     connect(reply, &QNetworkReply::readyRead, this,
             [this, safeSocket, safeReply]()
             {
@@ -440,7 +514,7 @@ void MpvHttpStreamRelay::startPassthrough(QTcpSocket *socket)
                 {
                     qWarning() << "[MpvHttpStreamRelay] upstream failed"
                                << "| requestId:" << it->requestId
-                               << "| target:" << LogRedactionUtils::url(reply->url())
+                               << "| target:" << LogRedactionUtils::url(reply->url().adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment))
                                << "| resource:" << (it->sourceUrl == m_targetUrl ? "main" : "child")
                                << "| error:" << reply->error();
                 }
@@ -471,13 +545,15 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
     auto it = m_connections.find(socket);
     if (it == m_connections.end() || !it->cached) return;
     if (!canWriteToSocket(socket)) { closeConnection(socket); return; }
-    while (socket->bytesToWrite() < kSocketQueuedBytesHighWater) {
+    
+    const qint64 queueLimit = m_staticVideo ? kStaticVideoQueueBytes : kSocketQueuedBytesHighWater;
+    while (socket->bytesToWrite() < queueLimit) {
         if (it->blockKey.isEmpty()) {
             const qint64 first = it->offset / HttpRangeUtils::BlockBytes * HttpRangeUtils::BlockBytes;
             auto request = it->request;
             if (!it->validator.isEmpty()) request.setRawHeader("If-Range", it->validator);
             it->blockKey = HttpRangeUtils::blockKey(request, first);
-            m_cache->acquire(it->blockKey, request, first, socket, it->preview);
+            m_cache->acquire(it->blockKey, request, first, socket, it->preview, m_staticVideo);
         }
         if (!it->block) it->block = m_cache->block(it->blockKey);
         const auto block = it->block;
@@ -496,6 +572,7 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
             }
             it->total = block->total;
             it->validator = block->validator;
+            it->versionHint = block->versionHint;
             it->responseEnd = it->range.last < 0 ? block->total - 1 : qMin(it->range.last, block->total - 1);
             QByteArray response = it->range.partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n";
             response += "Accept-Ranges: bytes\r\nContent-Length: " +
@@ -503,22 +580,46 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
             if (it->range.partial) response += "Content-Range: bytes " + QByteArray::number(it->range.first) + "-" +
                 QByteArray::number(it->responseEnd) + "/" + QByteArray::number(block->total) + "\r\n";
             if (!block->contentType.isEmpty()) response += "Content-Type: " + block->contentType + "\r\n";
-            response += (block->validator.startsWith('"') ? "ETag: " : "Last-Modified: ") + block->validator + "\r\n";
+            if (!block->validator.isEmpty()) {
+                response += (block->validator.startsWith('"') ? "ETag: " : "Last-Modified: ") +
+                            block->validator + "\r\n";
+            }
+            if (block->validator.isEmpty()) response += "Cache-Control: no-store\r\n";
             response += "Connection: close\r\n\r\n";
+            if (m_staticVideo) {
+                socket->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption, kStaticVideoSendBufferBytes);
+            }
             if (socket->write(response) < 0) { closeConnection(socket); return; }
             it->headersSent = true;
-        } else if (block->total != it->total || block->validator != it->validator) {
+        } else if (block->total != it->total || block->validator != it->validator ||
+                   block->versionHint != it->versionHint) {
             disableSharedCache(QStringLiteral("representation-changed"));
             return;
         }
         const qint64 available = block->first + block->data.size() - it->offset;
         const qint64 count = qMin(qMin(available, it->responseEnd - it->offset + 1),
-                                 kSocketQueuedBytesHighWater - socket->bytesToWrite());
+                                 queueLimit - socket->bytesToWrite());
         if (count > 0) {
             const qint64 written = socket->write(block->data.constData() + (it->offset - block->first), count);
             if (written < 0) { closeConnection(socket); return; }
             it->offset += written;
             if (written == 0) return;
+            const qint64 nextBlock = block->last + 1;
+            if (m_staticVideo && !it->preview && nextBlock <= it->responseEnd &&
+                it->offset >= block->first + HttpRangeUtils::BlockBytes / 2) {
+                auto request = it->request;
+                if (!it->validator.isEmpty()) request.setRawHeader("If-Range", it->validator);
+                
+                
+                if (nextBlock != it->prefetchOffset) {
+                    it->prefetchKey = HttpRangeUtils::blockKey(request, nextBlock);
+                    it->prefetchOffset = nextBlock;
+                }
+                
+                
+                const qint64 end = nextBlock + qMin(it->responseEnd - nextBlock, kLookAheadBytes - 1);
+                m_cache->prefetch(it->prefetchKey, request, nextBlock, end);
+            }
         }
         if (it->offset > it->responseEnd) {
             socket->disconnectFromHost();
@@ -591,6 +692,31 @@ void MpvHttpStreamRelay::pumpReplyToSocket(QTcpSocket *socket)
 
     QNetworkReply *reply = it->reply;
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (it->seekFallback && !it->headersSent) {
+        
+        
+        if (!it->upstreamFinished && (!status || (status >= 300 && status < 400))) return;
+        const auto returned = HttpRangeUtils::contentRange(reply->rawHeader("Content-Range"));
+        const bool coversRequest = status == 206 && returned && returned->first == it->offset &&
+            returned->last == (it->range.last < 0 ? returned->total - 1
+                                                   : qMin(it->range.last, returned->total - 1));
+        if (m_sharedCacheEnabled && (!coversRequest || (it->upstreamFinished && !reply->bytesAvailable()))) {
+            qInfo() << "[MpvHttpStreamRelay] Seek retry with blocks | status:" << status
+                    << "| offset:" << it->offset << "| error:" << reply->error();
+            if (status == 200 || status == 206 || status == 416) m_continuousReadRejected = true;
+            it->request = *it->seekFallback;
+            it->seekFallback.reset();
+            it->reply = nullptr;
+            it->upstreamFinished = false;
+            it->redirects = 0;
+            it->cached = true;
+            disconnect(reply, nullptr, this, nullptr);
+            if (!reply->isFinished()) reply->abort();
+            reply->deleteLater();
+            pumpCachedToSocket(socket);
+            return;
+        }
+    }
     if (status == 304) {
         sendReplyHeaders(socket);
         if (it->upstreamFinished) socket->disconnectFromHost();
@@ -602,6 +728,16 @@ void MpvHttpStreamRelay::pumpReplyToSocket(QTcpSocket *socket)
     }
     if (!it->inspected) {
         if (!it->headOnly && reply->bytesAvailable() < 7 && !it->upstreamFinished) return;
+        if (it->seekFallback) {
+            if (status == 206 && reply->bytesAvailable()) {
+                const auto firstByteMs = it->seekTimer.elapsed();
+                qDebug() << "[MpvHttpStreamRelay] Seek response | requestId:" << it->requestId
+                         << "| firstByteMs:" << firstByteMs << "| hop:" << it->redirects
+                         << "| http2:" << reply->attribute(QNetworkRequest::Http2WasUsedAttribute).toBool();
+                m_cache->recordResponseTime(firstByteMs);
+            }
+            it->seekFallback.reset();
+        }
         const QByteArray type = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray().toLower();
         it->playlist = it->playlist || reply->peek(64).trimmed().startsWith("#EXTM3U") ||
                        type.contains("mpegurl") || HttpRangeUtils::isPlaylist(reply->url());
@@ -664,9 +800,11 @@ void MpvHttpStreamRelay::pumpReplyToSocket(QTcpSocket *socket)
                 break;
             }
 
+            it->bodyRead += chunk.size();
             const qint64 written = socket->write(chunk);
             if (written > 0)
             {
+                it->bodyQueued += written;
                 recordRelayedBytes(written);
             }
             if (written < static_cast<qint64>(chunk.size()))
@@ -694,6 +832,7 @@ void MpvHttpStreamRelay::pumpReplyToSocket(QTcpSocket *socket)
         return;
     }
 
+    logSeekTransfer(socket, it.value(), true);
     it->reply = nullptr;
     disconnect(reply, nullptr, this, nullptr);
     reply->deleteLater();
@@ -748,6 +887,7 @@ void MpvHttpStreamRelay::closeConnection(QTcpSocket *socket)
     if (it != m_connections.end())
     {
         QNetworkReply *reply = it->reply;
+        logSeekTransfer(socket, it.value(), true);
         it->reply = nullptr;
         m_connections.erase(it);
         m_cache->release(socket);
@@ -769,6 +909,32 @@ void MpvHttpStreamRelay::closeConnection(QTcpSocket *socket)
         socket->disconnectFromHost();
     }
     socket->deleteLater();
+}
+
+void MpvHttpStreamRelay::logSeekTransfer(QTcpSocket *socket, ConnectionState &state, bool finalSample)
+{
+    if (!state.seekTimer.isValid() || state.cached || !state.reply || !state.headersSent ||
+        state.playlist || state.reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 206)
+        return;
+    const qint64 elapsed = state.seekTimer.elapsed();
+    const qint64 interval = elapsed - state.sampledAtMs;
+    if (interval <= 0 || (!finalSample && (interval < 500 || elapsed > 60000))) return;
+
+    
+    
+    const qint64 pendingRead = state.reply->bytesAvailable();
+    const qint64 pendingWrite = socket->bytesToWrite();
+    const qint64 received = state.bodyRead + pendingRead;
+    const qint64 sent = qMax(state.sampledSent, state.bodyQueued - pendingWrite);
+    qDebug() << "[MpvHttpStreamRelay] Seek transfer | requestId:" << state.requestId
+             << "| elapsedMs:" << elapsed << "| intervalMs:" << interval
+             << "| receivedBps:" << (received - state.sampledReceived) * 1000 / interval
+             << "| socketBps:" << (sent - state.sampledSent) * 1000 / interval
+             << "| replyPending:" << pendingRead << "| socketPending:" << pendingWrite
+             << "| bodyRead:" << state.bodyRead << "| final:" << finalSample;
+    state.sampledAtMs = elapsed;
+    state.sampledReceived = received;
+    state.sampledSent = sent;
 }
 
 void MpvHttpStreamRelay::recordRelayedBytes(qint64 bytes)

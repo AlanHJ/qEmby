@@ -244,27 +244,29 @@ ChipPalette statePalette(const QString &heatLevel, bool darkMode, bool hovered, 
 
 } 
 
-SearchHistoryChip::SearchHistoryChip(QWidget *parent)
-    : QAbstractButton(parent)
+SearchHistoryChip::SearchHistoryChip(QWidget *parent, Mode mode)
+    : QAbstractButton(parent), m_mode(mode)
 {
     setObjectName(QStringLiteral("SearchHistoryChip"));
     setCursor(Qt::PointingHandCursor);
-    setFocusPolicy(Qt::NoFocus);
+    setFocusPolicy(m_mode == Mode::Choice ? Qt::StrongFocus : Qt::NoFocus);
     setAttribute(Qt::WA_Hover, true);
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     setFixedHeight(kChipHeight);
 
-    m_hoverDecorAnimation = new QVariantAnimation(this);
-    m_hoverDecorAnimation->setStartValue(0.0);
-    m_hoverDecorAnimation->setEndValue(1.0);
-    m_hoverDecorAnimation->setDuration(kChipHoverDecorFadeInDurationMs);
-    m_hoverDecorAnimation->setEasingCurve(QEasingCurve::OutCubic);
-    connect(m_hoverDecorAnimation, &QVariantAnimation::valueChanged, this,
-            [this](const QVariant &value) {
-                m_hoverDecorProgress = value.toReal();
-                update();
-            });
+    if (m_mode == Mode::History) {
+        m_hoverDecorAnimation = new QVariantAnimation(this);
+        m_hoverDecorAnimation->setStartValue(0.0);
+        m_hoverDecorAnimation->setEndValue(1.0);
+        m_hoverDecorAnimation->setDuration(kChipHoverDecorFadeInDurationMs);
+        m_hoverDecorAnimation->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_hoverDecorAnimation, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant &value) {
+                    m_hoverDecorProgress = value.toReal();
+                    update();
+                });
+    }
 
     connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
             [this](const QString &key, const QVariant &) {
@@ -363,9 +365,10 @@ void SearchHistoryChip::paintEvent(QPaintEvent *event)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::TextAntialiasing);
 
-    const ChipPalette palette = statePalette(m_heatLevel,
-                                             ThemeManager::instance()->isDarkMode(),
-                                             underMouse(), isDown());
+    const bool choice = m_mode == Mode::Choice;
+    const QString level = choice && isChecked() ? QStringLiteral("high") : m_heatLevel;
+    const ChipPalette palette = statePalette(level, ThemeManager::instance()->isDarkMode(),
+                                             underMouse() || (choice && hasFocus()), isDown());
     const qreal decorProgress = qBound(0.0, m_hoverDecorProgress, 1.0);
     const qreal removeBackgroundProgress = decorProgress;
     const qreal removeIconProgress =
@@ -470,6 +473,7 @@ void SearchHistoryChip::paintEvent(QPaintEvent *event)
 void SearchHistoryChip::enterEvent(QEnterEvent *event)
 {
     QAbstractButton::enterEvent(event);
+    update();
     syncHoverDecorationVisibility();
 }
 
@@ -478,6 +482,7 @@ void SearchHistoryChip::leaveEvent(QEvent *event)
     QAbstractButton::leaveEvent(event);
     m_removeHovered = false;
     m_removePressed = false;
+    update();
     syncHoverDecorationVisibility();
 }
 
@@ -568,7 +573,7 @@ void SearchHistoryChip::syncHoverDecorationVisibility()
 
 bool SearchHistoryChip::shouldShowHoverDecorations() const
 {
-    return underMouse() || m_removeHovered || m_removePressed;
+    return m_mode == Mode::History && (underMouse() || m_removeHovered || m_removePressed);
 }
 
 void SearchHistoryChip::updateRemoveHover(const QPoint &pos)
@@ -592,7 +597,7 @@ void SearchHistoryChip::updateMetrics()
     m_cachedWidth = qBound(kChipMinWidth,
                            naturalTextWidth + kChipHorizontalPadding * 2 +
                                kChipSideOverflow * 2 + 2,
-                           kChipMaxWidth);
+                           m_mode == Mode::Choice ? 184 : kChipMaxWidth);
 
     setFixedSize(m_cachedWidth, kChipHeight);
     updateGeometry();
@@ -613,12 +618,16 @@ QRect SearchHistoryChip::bodyRect() const
 
 QRect SearchHistoryChip::removeButtonRect() const
 {
+    if (m_mode == Mode::Choice)
+        return {};
     return QRect(width() - kChipRemoveButtonSize - 1,
                  kChipRemoveTop, kChipRemoveButtonSize, kChipRemoveButtonSize);
 }
 
 QRect SearchHistoryChip::badgeRect() const
 {
+    if (m_mode == Mode::Choice)
+        return {};
     const QFontMetrics metrics(chipBadgeFont(this));
     const int badgeWidth = qBound(kChipBadgeHeight,
                                   metrics.horizontalAdvance(formattedCount()) + 6, 18);

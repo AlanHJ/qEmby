@@ -48,6 +48,8 @@ signals:
     void externalPlayRequested(const QString &playerPath);
 
 private:
+    void updatePlaybackControls(const MediaItem *resumeItem, const QString &episodeTag = {});
+    void reserveStreamRow(bool reserve);
     QString formatRunTime(long long ticks);
 
     QPushButton* m_resumeBtn;
@@ -63,6 +65,13 @@ private:
     ModernMenuButton* m_versionComboBox;
     ModernMenuButton* m_audioComboBox;
     ModernMenuButton* m_subtitleComboBox;
+    struct VersionOption {
+        QString title;
+        QString videoInfo;
+        QString sourceId;
+        bool operator==(const VersionOption &) const = default;
+    };
+    QList<VersionOption> m_versionOptions;
     QList<int> m_sourceIndexes;
 
     

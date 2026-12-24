@@ -3,21 +3,27 @@
 
 #include <QWidget>
 #include <QPoint> 
+#include <QStringList>
+#include <QTimer>
 #include <models/media/mediaitem.h>
 #include "../views/media/mediacarddelegate.h" 
 
 class QEmbyCore;
-class QListView;
+class MediaGridListView;
 class MediaListModel;
 class ShimmerWidget;
 class SmoothScrollController;
+class QVariantAnimation;
 
 class MediaGridWidget : public QWidget {
     Q_OBJECT
 public:
     explicit MediaGridWidget(QEmbyCore* core, QWidget* parent = nullptr);
     void setItems(const QList<MediaItem>& items);
+    void appendItems(const QList<MediaItem>& items);
     void setBasePadding(int padding);
+    void setFindText(const QString& text);
+    void stepFindMatch(int direction);
 
     
     void setCardStyle(MediaCardDelegate::CardStyle style);
@@ -36,6 +42,7 @@ public:
 
     
     int itemCount() const;
+    QList<MediaItem> items() const;
 
     
     int saveScrollPosition() const;
@@ -52,6 +59,8 @@ public:
 Q_SIGNALS:
     void itemClicked(const MediaItem& item);
     void loadMoreRequested();
+    void findMatchesChanged(int position, int total);
+    void backdropChanged();
     
     
     
@@ -69,19 +78,30 @@ protected:
 private:
     void adjustGrid();
     void notifyLoadMoreIfNeeded();
-    void updateVisibleImagePriority();
+    void updateVisibleImagePriority(bool force = true);
     void updateAutomaticArtworkLayout();
+    void resetFindIndex();
+    void refreshFindMatches(int firstRow = 0, bool reveal = false);
+    void updateFindHighlight(bool reveal);
+    QRect visibleFindMatchRect() const;
+    void updateFindBorderAnimation();
 
     int m_basePadding;
     MediaCardDelegate::CardStyle m_currentStyle;
     bool m_automaticArtworkLayout = false;
 
     QEmbyCore* m_core;
-    QListView* m_listView;
+    MediaGridListView* m_listView;
     MediaListModel* m_listModel;
     MediaCardDelegate* m_listDelegate;
 
     SmoothScrollController* m_vScrollController;
+    QTimer m_scrollPriorityTimer;
+    QStringList m_findTerms;
+    QList<QString> m_findTextByRow;
+    QList<int> m_findRows;
+    int m_currentFindMatch = -1;
+    QVariantAnimation* m_findBorderAnimation;
 
     
     ShimmerWidget* m_shimmer = nullptr;

@@ -12,42 +12,49 @@
 
 SubtitleOptionSlider::SubtitleOptionSlider(SubtitleOptionUtils::SliderKind kind,
                                            QString configKey,
-                                           QWidget *parent)
+                                           QWidget *parent, Presentation presentation)
     : QWidget(parent), m_kind(kind), m_configKey(configKey)
 {
     setObjectName("SubtitleOptionSlider");
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    setMinimumWidth(240);
-    setMaximumWidth(320);
-
-    auto *mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(0, 0, 0, 0);
-    mainLayout->setSpacing(4);
-
     m_valueLabel = new EditableValueLabel(
         QStringLiteral("SubtitleOptionSliderValue"), this);
     m_valueLabel->setAlignment(Qt::AlignCenter);
-    mainLayout->addWidget(m_valueLabel);
-
     m_slider = new ModernSlider(Qt::Horizontal, this);
     m_slider->setFixedHeight(24);
-    mainLayout->addWidget(m_slider);
+    setFocusProxy(m_slider);
+    if (presentation == Presentation::Inline) {
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(14);
+        row->addWidget(m_slider, 1);
+        m_valueLabel->setFixedWidth(80);
+        row->addWidget(m_valueLabel);
+    } else {
+        setMinimumWidth(240);
+        setMaximumWidth(320);
+        auto *mainLayout = new QVBoxLayout(this);
+        mainLayout->setContentsMargins(0, 0, 0, 0);
+        mainLayout->setSpacing(4);
+        mainLayout->addWidget(m_valueLabel);
+        mainLayout->addWidget(m_slider);
 
-    auto *hintLayout = new QHBoxLayout();
-    hintLayout->setContentsMargins(0, 0, 0, 0);
-    hintLayout->setSpacing(12);
+        auto *hintLayout = new QHBoxLayout();
+        hintLayout->setContentsMargins(0, 0, 0, 0);
+        hintLayout->setSpacing(12);
 
-    m_minLabel = new QLabel(this);
-    m_minLabel->setObjectName("SubtitleOptionSliderHint");
-    hintLayout->addWidget(m_minLabel, 0, Qt::AlignLeft);
+        m_minLabel = new QLabel(this);
+        m_minLabel->setObjectName("SubtitleOptionSliderHint");
+        hintLayout->addWidget(m_minLabel, 0, Qt::AlignLeft);
 
-    hintLayout->addStretch();
+        hintLayout->addStretch();
 
-    m_maxLabel = new QLabel(this);
-    m_maxLabel->setObjectName("SubtitleOptionSliderHint");
-    hintLayout->addWidget(m_maxLabel, 0, Qt::AlignRight);
+        m_maxLabel = new QLabel(this);
+        m_maxLabel->setObjectName("SubtitleOptionSliderHint");
+        hintLayout->addWidget(m_maxLabel, 0, Qt::AlignRight);
 
-    mainLayout->addLayout(hintLayout);
+        mainLayout->addLayout(hintLayout);
+    }
 
     applySpec();
     syncFromStore();
@@ -63,6 +70,12 @@ SubtitleOptionSlider::SubtitleOptionSlider(SubtitleOptionUtils::SliderKind kind,
 int SubtitleOptionSlider::value() const
 {
     return m_slider ? m_slider->value() : 0;
+}
+
+void SubtitleOptionSlider::resetToDefault()
+{
+    const int defaultValue = SubtitleOptionUtils::sliderSpec(m_kind).defaultValue;
+    setCurrentValue(defaultValue, true, value() != defaultValue);
 }
 
 void SubtitleOptionSlider::handleSliderValueChanged(int value)
@@ -116,10 +129,14 @@ void SubtitleOptionSlider::refreshLabels()
         SubtitleOptionUtils::sliderSpec(m_kind);
     m_valueLabel->setText(
         SubtitleOptionUtils::formatSliderValue(m_kind, m_slider->value()));
-    m_minLabel->setText(
-        SubtitleOptionUtils::formatSliderValue(m_kind, spec.minimum));
-    m_maxLabel->setText(
-        SubtitleOptionUtils::formatSliderValue(m_kind, spec.maximum));
+    const auto minimum = SubtitleOptionUtils::formatSliderValue(m_kind, spec.minimum);
+    const auto maximum = SubtitleOptionUtils::formatSliderValue(m_kind, spec.maximum);
+    if (m_minLabel && m_maxLabel) {
+        m_minLabel->setText(minimum);
+        m_maxLabel->setText(maximum);
+    } else {
+        m_slider->setToolTip(tr("%1 – %2").arg(minimum, maximum));
+    }
 }
 
 void SubtitleOptionSlider::syncFromStore()

@@ -9,6 +9,7 @@
 #include "../../utils/mediaitemutils.h"
 #include "../../utils/resumeitemresolver.h"
 #include <QDebug>
+#include <QCryptographicHash>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -17,6 +18,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <config/config_keys.h>
 #include <config/configstore.h>
@@ -26,21 +28,8 @@
 #include <utility>
 
 namespace {
-constexpr int kDashboardCategoryFirstPageSize = 100;
-constexpr int kDashboardCategoryBackgroundPageSize = 300;
-
-QString pageFingerprint(const QList<MediaItem> &items) {
-  QString fingerprint;
-  for (const MediaItem &item : items) {
-    const QString id = item.id.trimmed();
-    if (id.isEmpty()) {
-      continue;
-    }
-    fingerprint += id;
-    fingerprint += QLatin1Char('|');
-  }
-  return fingerprint;
-}
+constexpr int kInitialPageSize = 60;
+constexpr int kPageSizeProbeLimit = 1000;
 } 
 
 CategoryView::CategoryView(QEmbyCore *core, QWidget *parent)
@@ -83,9 +72,20 @@ CategoryView::CategoryView(QEmbyCore *core, QWidget *parent)
 
   
   m_mediaGrid = new MediaGridWidget(m_core, this);
+  connect(m_core->serverManager(), &ServerManager::activeServerChanged, this, [this]() {
+    ++m_requestGeneration;
+    m_page = {};
+    m_mediaGrid->setItems({});
+    updateCategoryStats();
+  });
+  connect(m_mediaGrid, &MediaGridWidget::loadMoreRequested, this, [this]() {
+    if (m_page.mode == CategoryPagination::OnScroll && m_page.hasMore && !m_page.loading)
+      QCoro::connect(loadCategoryPage(), this, []() {});
+  });
   
   m_mediaGrid->setLibraryArtworkPolicyEnabled(false);
   mainLayout->addWidget(m_mediaGrid);
+  enablePageFind(m_mediaGrid);
 
   
   connect(m_mediaGrid, &MediaGridWidget::itemClicked, this,
@@ -220,12 +220,6 @@ bool CategoryView::isCastStyleCategory(const QString &categoryType) const {
   return categoryType == "Favorite_Person" || categoryType == "Person";
 }
 
-bool CategoryView::isProgressiveDashboardCategory(
-    const QString &categoryType) const {
-  return categoryType == "resume" || categoryType == "latest" ||
-         categoryType == "played";
-}
-
 QString CategoryView::currentViewPreferenceCategoryId() const {
   const QString categoryType = m_currentCategory.trimmed();
   if (categoryType.isEmpty() || isCastStyleCategory(categoryType)) {
@@ -327,197 +321,8 @@ int CategoryView::dashboardCategoryRequestLimit(
   return 0;
 }
 
-CategoryView::DashboardCategoryQuery
-CategoryView::buildDashboardCategoryQuery(const QString &sortBy,
-                                          const QString &sortOrder) const {
-  DashboardCategoryQuery query;
-  query.category = m_currentCategory;
-  query.sortBy = sortBy;
-  query.sortOrder = sortOrder;
-  query.requestLimit = dashboardCategoryRequestLimit(m_currentCategory);
-  query.firstPageSize = kDashboardCategoryFirstPageSize;
-  query.pageSize = kDashboardCategoryBackgroundPageSize;
 
-  qDebug() << "[CategoryView] dashboard category query"
-           << "| category=" << query.category
-           << "| sortBy=" << query.sortBy
-           << "| sortOrder=" << query.sortOrder
-           << "| requestLimit=" << query.requestLimit
-           << "| firstPageSize=" << query.firstPageSize
-           << "| pageSize=" << query.pageSize;
-  return query;
-}
-
-void CategoryView::setLoadedItems(const QList<MediaItem> &items) {
-  m_loadedItems = items;
-  m_statsLabel->setText(tr("%1 Items").arg(m_loadedItems.size()));
-  m_mediaGrid->setItems(m_loadedItems);
-}
-
-void CategoryView::appendUniqueLoadedItems(const QList<MediaItem> &items) {
-  QSet<QString> existingIds;
-  for (const MediaItem &item : std::as_const(m_loadedItems)) {
-    const QString id = item.id.trimmed();
-    if (!id.isEmpty()) {
-      existingIds.insert(id);
-    }
-  }
-
-  for (const MediaItem &item : items) {
-    const QString id = item.id.trimmed();
-    if (!id.isEmpty() && existingIds.contains(id)) {
-      continue;
-    }
-    if (!id.isEmpty()) {
-      existingIds.insert(id);
-    }
-    m_loadedItems.append(item);
-  }
-
-  m_statsLabel->setText(tr("%1 Items").arg(m_loadedItems.size()));
-  m_mediaGrid->setItems(m_loadedItems);
-}
-
-QCoro::Task<CategoryView::DashboardCategoryPage>
-CategoryView::fetchDashboardCategoryPage(DashboardCategoryQuery query,
-                                         int startIndex, int limit) {
-  QPointer<CategoryView> guard(this);
-  DashboardCategoryPage categoryPage;
-  QPointer<MediaService> mediaService(m_core->mediaService());
-  if (!mediaService)
-    co_return categoryPage;
-  MediaQueryPage page;
-
-  if (query.category == "resume") {
-    page = co_await mediaService->getResumeItemsPage(
-        query.sortBy, query.sortOrder, startIndex, limit);
-    if (!guard || !mediaService)
-      co_return categoryPage;
-
-    categoryPage.rawItemCount = page.items.size();
-    categoryPage.fingerprint = pageFingerprint(page.items);
-
-    categoryPage.items = co_await ResumeItemResolver::resolve(
-        mediaService.data(), std::move(page.items),
-        QStringLiteral("category-page"));
-    if (!guard)
-      co_return categoryPage;
-  } else if (query.category == "latest") {
-    page = co_await mediaService->getLatestItemsPage(
-        query.sortBy, query.sortOrder, startIndex, limit);
-    if (!guard)
-      co_return categoryPage;
-    categoryPage.items = page.items;
-    categoryPage.rawItemCount = page.items.size();
-    categoryPage.fingerprint = pageFingerprint(page.items);
-  } else if (query.category == "played") {
-    page = co_await mediaService->getPlayedItemsPage(
-        query.sortBy, query.sortOrder, startIndex, limit);
-    if (!guard)
-      co_return categoryPage;
-    categoryPage.items = page.items;
-    categoryPage.rawItemCount = page.items.size();
-    categoryPage.fingerprint = pageFingerprint(page.items);
-  }
-
-  categoryPage.totalRecordCount = page.totalRecordCount;
-  categoryPage.hasTotalRecordCount = page.hasTotalRecordCount;
-
-  qDebug() << "[CategoryView] fetched dashboard category page"
-           << "| category=" << query.category
-           << "| startIndex=" << startIndex
-           << "| limit=" << limit
-           << "| rawReturned=" << categoryPage.rawItemCount
-           << "| displayReturned=" << categoryPage.items.size()
-           << "| hasTotal=" << categoryPage.hasTotalRecordCount
-           << "| total=" << categoryPage.totalRecordCount;
-  co_return categoryPage;
-}
-
-QCoro::Task<void>
-CategoryView::loadDashboardCategoryProgressively(
-    DashboardCategoryQuery query) {
-  QPointer<CategoryView> guard(this);
-  const int generation = m_requestGeneration;
-
-  m_loadedItems.clear();
-  QSet<QString> pageFingerprints;
-  int loadedRawCount = 0;
-  bool firstDisplayUpdate = true;
-
-  while (true) {
-    if (!guard || generation != m_requestGeneration) {
-      co_return;
-    }
-
-    const int preferredPageSize =
-        firstDisplayUpdate ? query.firstPageSize : query.pageSize;
-    int pageLimit = qMax(1, preferredPageSize);
-    if (query.requestLimit > 0) {
-      const int remaining = query.requestLimit - loadedRawCount;
-      if (remaining <= 0) {
-        break;
-      }
-      pageLimit = qMin(pageLimit, remaining);
-    }
-
-    DashboardCategoryPage page =
-        co_await fetchDashboardCategoryPage(query, loadedRawCount, pageLimit);
-    if (!guard || generation != m_requestGeneration) {
-      co_return;
-    }
-
-    if (page.rawItemCount <= 0) {
-      qDebug() << "[CategoryView] progressive load stopped on empty page"
-               << "| category=" << query.category
-               << "| loadedRaw=" << loadedRawCount;
-      break;
-    }
-
-    if (!page.fingerprint.isEmpty()) {
-      if (pageFingerprints.contains(page.fingerprint)) {
-        qWarning() << "[CategoryView] progressive load stopped on repeated page"
-                   << "| category=" << query.category
-                   << "| startIndex=" << loadedRawCount
-                   << "| limit=" << pageLimit;
-        break;
-      }
-      pageFingerprints.insert(page.fingerprint);
-    }
-
-    loadedRawCount += page.rawItemCount;
-    if (firstDisplayUpdate) {
-      setLoadedItems(page.items);
-      firstDisplayUpdate = false;
-      m_mediaGrid->setLoading(false);
-    } else {
-      appendUniqueLoadedItems(page.items);
-    }
-
-    if (query.requestLimit > 0 && loadedRawCount >= query.requestLimit) {
-      break;
-    }
-    if (page.hasTotalRecordCount && loadedRawCount >= page.totalRecordCount) {
-      break;
-    }
-    if (page.rawItemCount < pageLimit) {
-      break;
-    }
-  }
-
-  if (guard && generation == m_requestGeneration) {
-    m_mediaGrid->setLoading(false);
-    m_statsLabel->setText(tr("%1 Items").arg(m_loadedItems.size()));
-    qDebug() << "[CategoryView] progressive load complete"
-             << "| category=" << query.category
-             << "| loadedRaw=" << loadedRawCount
-             << "| displayed=" << m_loadedItems.size();
-  }
-}
-
-
-QCoro::Task<void> CategoryView::loadCategory(const QString &categoryType,
-                                             const QString &title) {
+QCoro::Task<void> CategoryView::loadCategory(QString categoryType, QString title) {
   
   QPointer<CategoryView> guard(this);
 
@@ -572,11 +377,164 @@ QCoro::Task<void> CategoryView::loadCategory(const QString &categoryType,
   co_await onFilterChanged();
 }
 
+void CategoryView::updateCategoryStats() {
+  const int loaded = m_mediaGrid->itemCount();
+  
+  if (m_page.hasMore && m_page.total > loaded &&
+      m_currentCategory != "played" && m_currentCategory != "resume") {
+    const int total = m_page.requestLimit > 0 ? qMin(m_page.requestLimit, m_page.total)
+                                             : m_page.total;
+    m_statsLabel->setText(tr("%1 / %2 Items").arg(loaded).arg(total));
+  } else {
+    m_statsLabel->setText(tr("%1 Items").arg(loaded));
+  }
+}
+
+void CategoryView::queueNextPage() {
+  if (!m_page.hasMore || m_page.loading)
+    return;
+  QTimer::singleShot(0, this, [this, generation = m_requestGeneration]() {
+    if (generation == m_requestGeneration && m_page.hasMore && !m_page.loading)
+      QCoro::connect(loadCategoryPage(), this, []() {});
+  });
+}
+
+QCoro::Task<void> CategoryView::loadCategoryPage() {
+  QPointer<CategoryView> guard(this);
+  QPointer<MediaService> service(m_core->mediaService());
+  if (!service || !m_page.hasMore || m_page.loading)
+    co_return;
+
+  const int generation = m_requestGeneration;
+  const bool first = m_page.offset == 0;
+  const bool probe = !first && m_page.mode == CategoryPagination::Detect;
+  const bool recommended = m_currentCategory == "recommended";
+  const bool played = m_currentCategory == "played";
+  const bool resume = m_currentCategory == "resume";
+  const int start = probe ? 0 : m_page.offset;
+  int limit = probe ? kPageSizeProbeLimit : (first ? kInitialPageSize : m_page.pageSize);
+  if (m_page.total >= 0 && !recommended)
+    limit = qMin(limit, m_page.total - start);
+  if (m_page.requestLimit > 0) {
+    const int used = probe ? 0 : ((played || recommended) ? m_mediaGrid->itemCount() : start);
+    limit = qMin(limit, m_page.requestLimit - used);
+  }
+  if (limit <= 0) {
+    m_page.hasMore = false;
+    updateCategoryStats();
+    co_return;
+  }
+
+  m_page.loading = true;
+  try {
+    MediaQueryPage page;
+    if (resume)
+      page = co_await service->getResumeItemsPage(m_page.sortBy, m_page.sortOrder, start, limit);
+    else if (played)
+      page = co_await service->getPlayedItemsPage(m_page.sortBy, m_page.sortOrder, start, limit);
+    else if (recommended)
+      page = co_await service->getRecommendedMoviesPage(start, limit);
+    else if (m_currentCategory == "latest")
+      page = co_await service->getLatestItemsPage(m_page.sortBy, m_page.sortOrder, start, limit);
+    else
+      page = co_await service->getFavoriteItemsPage(m_page.favoriteType, m_page.sortBy,
+          m_page.sortOrder, start, limit, MediaService::FavoriteFields::Cards);
+    if (!guard || !service || generation != m_requestGeneration)
+      co_return;
+
+    const int returned = page.items.size();
+    const int next = qMax(m_page.offset, start + returned);
+    const int rawEnd = page.startIndex + returned;
+    const int total = page.hasTotalRecordCount && page.totalRecordCount >= rawEnd
+                          ? page.totalRecordCount : m_page.total;
+    bool more = returned > 0 && (total < 0 || rawEnd < total);
+
+    
+    const int skip = probe ? qMin(m_page.offset, returned) : 0;
+
+    
+    QByteArray fingerprint;
+    if (returned > skip) {
+      QStringList ids;
+      ids.reserve(page.items.size());
+      for (const auto &item : std::as_const(page.items))
+        ids.append(item.id);
+      ids.sort();
+      
+      const QByteArray prefix = recommended && start == 0 ? QByteArrayLiteral("draw:") : QByteArray();
+      fingerprint = QCryptographicHash::hash(prefix + ids.join('|').toUtf8(), QCryptographicHash::Sha256);
+      if (m_page.pageFingerprints.contains(fingerprint)) {
+        qWarning() << "[CategoryView] repeated page" << m_currentCategory << start;
+        more = false;
+        page.items.clear();
+      }
+    }
+
+    if (skip && !page.items.isEmpty())
+      page.items.remove(0, skip);
+    if (resume && !page.items.isEmpty()) {
+      page.items = co_await ResumeItemResolver::resolve(service.data(), std::move(page.items),
+                                                       QStringLiteral("category-page"));
+    } else if (played && !page.items.isEmpty()) {
+      page.items.removeIf([this](const MediaItem &item) {
+        return m_page.seenIds.contains(item.type == "Episode" ? item.seriesId : item.id);
+      });
+      page.items = co_await service->resolveCompletedItems(std::move(page.items));
+    }
+    if (!guard || !service || generation != m_requestGeneration)
+      co_return;
+
+    if (!fingerprint.isEmpty())
+      m_page.pageFingerprints.insert(fingerprint);
+    if (more && returned < limit && m_page.mode != CategoryPagination::OnScroll) {
+      m_page.mode = CategoryPagination::OnScroll;
+      m_page.pageSize = returned;
+    } else if (probe) {
+      m_page.mode = CategoryPagination::Automatic;
+    }
+    m_page.total = total;
+    m_page.offset = next;
+    page.items.removeIf([this](const MediaItem &item) {
+      if (item.id.isEmpty() || m_page.seenIds.contains(item.id))
+        return true;
+      m_page.seenIds.insert(item.id);
+      return false;
+    });
+    const int added = page.items.size();
+    if (first)
+      m_mediaGrid->setItems(page.items);
+    else if (added > 0)
+      m_mediaGrid->appendItems(page.items);
+
+    const int loaded = m_mediaGrid->itemCount();
+    const int counted = (played || recommended) ? loaded : next;
+    m_page.hasMore = more && (m_page.requestLimit <= 0 || counted < m_page.requestLimit)
+                         && (!recommended || total < 0 || loaded < total);
+    m_page.loading = false;
+    updateCategoryStats();
+    qDebug() << "[CategoryView] category page" << m_currentCategory
+             << "start=" << start << "limit=" << limit << "returned=" << returned
+             << "added=" << added << "loaded=" << loaded << "total=" << total
+             << "onScroll=" << (m_page.mode == CategoryPagination::OnScroll)
+             << "more=" << m_page.hasMore;
+    
+    if (m_page.mode != CategoryPagination::OnScroll || !loaded || (!probe && !added))
+      queueNextPage();
+  } catch (const std::exception &) {
+    if (!guard || generation != m_requestGeneration)
+      co_return;
+    m_page.loading = false;
+    
+    m_page.mode = CategoryPagination::OnScroll;
+    m_statsLabel->setText(tr("Error Loading Items"));
+    qWarning() << "[CategoryView] category page failed" << m_currentCategory << start;
+  }
+}
+
 
 QCoro::Task<void> CategoryView::onFilterChanged() {
-  
-  QPointer<CategoryView> guard(this);
-
+  ++m_requestGeneration;
+  m_page = {};
   
   m_mediaGrid->setItems(QList<MediaItem>());
   m_mediaGrid->setLoading(false);
@@ -602,93 +560,21 @@ QCoro::Task<void> CategoryView::onFilterChanged() {
     break;
   }
   QString sortOrder = m_sortButton->isDescending() ? "Descending" : "Ascending";
-  const int generation = ++m_requestGeneration;
-  m_loadedItems.clear();
-
-  if (isProgressiveDashboardCategory(m_currentCategory)) {
-    co_await loadDashboardCategoryProgressively(
-        buildDashboardCategoryQuery(sortBy, sortOrder));
+  m_page.sortBy = sortBy;
+  m_page.sortOrder = sortOrder;
+  m_page.requestLimit = dashboardCategoryRequestLimit(m_currentCategory);
+  QString type = m_currentCategory;
+  if (type.startsWith(QStringLiteral("Favorite_")))
+    type.remove(0, QStringLiteral("Favorite_").size());
+  if (type == "Movie" || type == "Series" || type == "BoxSet" ||
+      type == "Playlist" || type == "Folder" || type == "Person") {
+    m_page.favoriteType = type;
+  } else if (type != "resume" && type != "latest" && type != "recommended" && type != "played") {
+    updateCategoryStats();
     co_return;
   }
-
-  const int requestLimit = dashboardCategoryRequestLimit(m_currentCategory);
-
-  QPointer<MediaService> mediaService(m_core->mediaService());
-  if (!mediaService)
-    co_return;
-
-  try {
-    QList<MediaItem> resultItems;
-
-    
-    if (m_currentCategory == "resume") {
-      QList<MediaItem> rawItems =
-          co_await mediaService->getResumeItems(requestLimit, sortBy,
-                                                sortOrder);
-      if (!guard || !mediaService)
-        co_return;
-
-      resultItems = co_await ResumeItemResolver::resolve(
-          mediaService.data(), std::move(rawItems),
-          QStringLiteral("category"));
-      if (!guard)
-        co_return;
-    } else if (m_currentCategory == "latest") {
-      resultItems =
-          co_await mediaService->getLatestItems(requestLimit, sortBy,
-                                                sortOrder);
-    } else if (m_currentCategory == "recommended") {
-      resultItems = co_await mediaService->getRecommendedMovies(
-          requestLimit, QStringLiteral("Random"), QStringLiteral("Ascending"));
-    } else if (m_currentCategory == "played") {
-      resultItems =
-          co_await mediaService->getPlayedItems(requestLimit, sortBy,
-                                                sortOrder);
-    } else if (m_currentCategory == "Favorite_Movie" ||
-               m_currentCategory == "Movie") {
-      resultItems =
-          co_await mediaService->getFavoriteMovies(0, sortBy, sortOrder);
-    } else if (m_currentCategory == "Favorite_Series" ||
-               m_currentCategory == "Series") {
-      resultItems =
-          co_await mediaService->getFavoriteSeries(0, sortBy, sortOrder);
-    } else if (m_currentCategory == "Favorite_BoxSet" ||
-               m_currentCategory == "BoxSet") {
-      resultItems =
-          co_await mediaService->getFavoriteCollections(0, sortBy, sortOrder);
-    } else if (m_currentCategory == "Favorite_Playlist" ||
-               m_currentCategory == "Playlist") {
-      resultItems =
-          co_await mediaService->getFavoritePlaylists(0, sortBy, sortOrder);
-    } else if (m_currentCategory == "Favorite_Folder" ||
-               m_currentCategory == "Folder") {
-      resultItems =
-          co_await mediaService->getFavoriteFolders(0, sortBy, sortOrder);
-    } else if (m_currentCategory == "Favorite_Person" ||
-               m_currentCategory == "Person") {
-      resultItems =
-          co_await mediaService->getFavoritePeople(0, sortBy, sortOrder);
-    }
-
-    
-    
-    
-    if (!guard || generation != m_requestGeneration)
-      co_return;
-
-    
-    m_statsLabel->setText(tr("%1 Items").arg(resultItems.size()));
-    m_mediaGrid->setItems(resultItems);
-    m_mediaGrid->setLoading(false);
-
-  } catch (const std::exception &e) {
-    
-    if (!guard)
-      co_return;
-    m_mediaGrid->setLoading(false);
-    m_statsLabel->setText(tr("Error Loading Items"));
-    qDebug() << "Category View fetching error:" << e.what();
-  }
+  m_page.hasMore = true;
+  co_await loadCategoryPage();
 }
 
 
@@ -696,6 +582,10 @@ QCoro::Task<void> CategoryView::onFilterChanged() {
 
 void CategoryView::onMediaItemUpdated(const MediaItem &item) {
   if (m_mediaGrid) {
+    if (!m_page.favoriteType.isEmpty() && m_page.seenIds.contains(item.id) && !item.isFavorite()) {
+      onMediaItemRemoved(item.id);
+      return;
+    }
     
     if (m_currentCategory == "resume") {
       const bool isSeriesDetailWithoutResumeContext =
@@ -714,6 +604,7 @@ void CategoryView::onMediaItemUpdated(const MediaItem &item) {
     }
     if (m_currentCategory == "played") {
       if (MediaItemUtils::isCompletedWatchingItem(item)) {
+        m_page.seenIds.insert(item.id);
         m_mediaGrid->prependOrUpdateItem(item);
       } else {
         m_mediaGrid->removeItem(item.id);
@@ -733,6 +624,23 @@ void CategoryView::onMediaItemUpdated(const MediaItem &item) {
 
 void CategoryView::onMediaItemRemoved(const QString &itemId) {
   if (m_mediaGrid) {
+    if (!m_page.favoriteType.isEmpty()) {
+      if (!m_page.seenIds.remove(itemId))
+        return;
+      --m_page.offset;
+      if (m_page.total > 0)
+        --m_page.total;
+      const bool retry = m_page.loading;
+      if (retry) {
+        ++m_requestGeneration;
+        m_page.loading = false;
+      }
+      m_mediaGrid->removeItem(itemId);
+      updateCategoryStats();
+      if (retry)
+        QCoro::connect(loadCategoryPage(), this, []() {});
+      return;
+    }
     m_mediaGrid->removeItem(itemId);
     
     m_statsLabel->setText(tr("%1 Items").arg(m_mediaGrid->itemCount()));

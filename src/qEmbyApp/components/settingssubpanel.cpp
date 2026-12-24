@@ -3,13 +3,19 @@
 #include <config/configstore.h>
 #include <config/config_keys.h>
 #include <QEasingCurve>
-#include <QScrollArea>
-#include <QScrollBar>
+#include <QEvent>
+#include <QResizeEvent>
 #include <QTimer>
 
 SettingsSubPanel::SettingsSubPanel(const QString &iconPath, QWidget *parent)
-    : QFrame(parent), m_iconPath(iconPath) {
-    setObjectName("SettingsSubPanel");
+    : SettingsSubPanel(iconPath, parent, true) {}
+
+SettingsSubPanel::SettingsSubPanel(QWidget *parent)
+    : SettingsSubPanel(QString(), parent, false) {}
+
+SettingsSubPanel::SettingsSubPanel(const QString &iconPath, QWidget *parent, bool styled)
+    : QFrame(parent), m_styled(styled), m_iconPath(iconPath) {
+    if (m_styled) setObjectName("SettingsSubPanel");
 
     
     setMaximumHeight(0);
@@ -17,18 +23,26 @@ SettingsSubPanel::SettingsSubPanel(const QString &iconPath, QWidget *parent)
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
 
     
-    m_outerLayout = new QHBoxLayout(this);
-    m_outerLayout->setContentsMargins(16, 8, 16, 8); 
-    m_outerLayout->setSpacing(12);
-
     
-    m_iconLabel = new QLabel(this);
-    m_iconLabel->setFixedSize(16, 16);
-    m_iconLabel->setAlignment(Qt::AlignCenter);
-    m_iconLabel->setObjectName("SettingsCardIcon");
-    updateIcon();
-
-    m_outerLayout->addWidget(m_iconLabel, 0, Qt::AlignVCenter);
+    m_revealContent = new QWidget(this);
+    auto *revealLayout = new QHBoxLayout(this);
+    revealLayout->setContentsMargins(0, 0, 0, 0);
+    revealLayout->setSizeConstraint(QLayout::SetNoConstraint);
+    revealLayout->addWidget(m_revealContent, 1, Qt::AlignTop);
+    m_outerLayout = new QHBoxLayout(m_revealContent);
+    m_outerLayout->setSpacing(12);
+    if (m_styled) {
+        m_outerLayout->setContentsMargins(16, 8, 16, 8);
+        m_iconLabel = new QLabel(m_revealContent);
+        m_iconLabel->setFixedSize(16, 16);
+        m_iconLabel->setAlignment(Qt::AlignCenter);
+        m_iconLabel->setObjectName("SettingsCardIcon");
+        updateIcon();
+        m_outerLayout->addWidget(m_iconLabel, 0, Qt::AlignVCenter);
+    } else {
+        m_iconLabel = nullptr;
+        m_outerLayout->setContentsMargins(0, 0, 0, 0);
+    }
 
     
     m_contentLayout = new QHBoxLayout();
@@ -39,29 +53,64 @@ SettingsSubPanel::SettingsSubPanel(const QString &iconPath, QWidget *parent)
 
     
     m_animation = new QPropertyAnimation(this, "panelHeight", this);
-    m_animation->setDuration(250);
-    m_animation->setEasingCurve(QEasingCurve::OutCubic);
+    m_animation->setEasingCurve(QEasingCurve::InOutCubic);
 
     
     connect(m_animation, &QPropertyAnimation::finished, this, [this]() {
         if (!m_expanded) {
             hide();
+        } else {
+            setPanelHeight(contentHeight());
         }
     });
 
     
-    connect(ThemeManager::instance(), &ThemeManager::themeChanged,
-            this, [this]() {
-                updateStyleSheet();
-                updateIcon();
-            });
-    updateStyleSheet();
+    if (m_styled) {
+        connect(ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+            updateStyleSheet();
+            updateIcon();
+        });
+        updateStyleSheet();
+    }
+    m_revealContent->installEventFilter(this);
 
     hide(); 
 }
 
+void SettingsSubPanel::resizeEvent(QResizeEvent *event) {
+    QFrame::resizeEvent(event);
+    if (m_expanded && panelHeight() > 0
+        && event->size().width() != event->oldSize().width()
+        && m_animation->state() != QAbstractAnimation::Running) {
+        setPanelHeight(contentHeight());
+    }
+}
+
+bool SettingsSubPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_revealContent && event->type() == QEvent::LayoutRequest
+        && m_expanded && m_animation->state() != QAbstractAnimation::Running && !m_heightUpdatePending) {
+        m_heightUpdatePending = true;
+        QTimer::singleShot(0, this, [this] {
+            m_heightUpdatePending = false;
+            if (m_expanded && m_animation->state() != QAbstractAnimation::Running)
+                setPanelHeight(contentHeight());
+        });
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
+void SettingsSubPanel::setIconPath(const QString &iconPath) {
+    if (m_iconPath == iconPath) return;
+    m_iconPath = iconPath;
+    updateIcon();
+}
+
 void SettingsSubPanel::updateIcon() {
-    if (m_iconPath.isEmpty()) return;
+    if (!m_iconLabel) return;
+    if (m_iconPath.isEmpty()) {
+        m_iconLabel->clear();
+        return;
+    }
     QIcon icon = ThemeManager::getAdaptiveIcon(m_iconPath);
     m_iconLabel->setPixmap(icon.pixmap(16, 16));
 }
@@ -82,55 +131,6 @@ void SettingsSubPanel::updateStyleSheet() {
             "  border-left: 3px solid %1;"
             "  border-radius: 12px;"
             "  margin-left: 20px;"
-            "}"
-            
-            "#SettingsSubPanel ModernComboBox {"
-            "  background-color: rgba(255,255,255,0.07);"
-            "  border: 1px solid rgba(255,255,255,0.10);"
-            "  border-radius: 8px;"
-            "  color: #E2E8F0;"
-            "  font-size: 13px; font-weight: 500;"
-            "  font-family: 'Segoe UI','Microsoft YaHei',sans-serif;"
-            "  padding: 5px 32px 5px 16px;"
-            "  min-width: 120px;"
-            "  selection-background-color: transparent;"
-            "}"
-            "#SettingsSubPanel ModernComboBox:hover {"
-            "  background-color: rgba(255,255,255,0.10);"
-            "  border-color: rgba(255,255,255,0.18);"
-            "}"
-            "#SettingsSubPanel ModernComboBox:focus {"
-            "  border-color: #3B82F6;"
-            "  background-color: rgba(59,130,246,0.08);"
-            "  outline: none;"
-            "}"
-            "#SettingsSubPanel ModernComboBox::drop-down {"
-            "  subcontrol-origin: padding; subcontrol-position: center right;"
-            "  width: 32px; border: none; background: transparent;"
-            "}"
-            "#SettingsSubPanel ModernComboBox::down-arrow {"
-            "  image: url(':/svg/dark/chevron-down.svg'); width: 14px; height: 14px;"
-            "}"
-            
-            "#SettingsSubPanel ModernComboBox QAbstractItemView {"
-            "  background-color: #1E293B;"
-            "  border: 1px solid rgba(255,255,255,0.10);"
-            "  border-radius: 8px; color: #E2E8F0; font-size: 13px;"
-            "  outline: none; padding: 4px;"
-            "  selection-background-color: rgba(59,130,246,0.20);"
-            "  selection-color: #93C5FD;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item {"
-            "  padding: 5px 12px; border-radius: 6px;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item:hover {"
-            "  background-color: rgba(255,255,255,0.07); color: #F8FAFC;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item:selected {"
-            "  background-color: rgba(59,130,246,0.20); color: #93C5FD;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item:selected:hover {"
-            "  background-color: rgba(59,130,246,0.20); color: #93C5FD;"
             "}"
             
             "#SettingsSubPanel #SettingsCardDesc {"
@@ -215,52 +215,6 @@ void SettingsSubPanel::updateStyleSheet() {
             "  margin-left: 20px;"
             "}"
             
-            "#SettingsSubPanel ModernComboBox {"
-            "  background-color: #FFFFFF;"
-            "  border: 1px solid #CBD5E1;"
-            "  border-radius: 8px;"
-            "  color: #1E293B;"
-            "  font-size: 13px; font-weight: 500;"
-            "  font-family: 'Segoe UI','Microsoft YaHei',sans-serif;"
-            "  padding: 5px 32px 5px 16px;"
-            "  min-width: 120px;"
-            "  selection-background-color: transparent;"
-            "}"
-            "#SettingsSubPanel ModernComboBox:hover {"
-            "  background-color: #F8FAFC; border-color: #94A3B8;"
-            "}"
-            "#SettingsSubPanel ModernComboBox:focus {"
-            "  border-color: #3B82F6; background-color: #EFF6FF; outline: none;"
-            "}"
-            "#SettingsSubPanel ModernComboBox::drop-down {"
-            "  subcontrol-origin: padding; subcontrol-position: center right;"
-            "  width: 32px; border: none; background: transparent;"
-            "}"
-            "#SettingsSubPanel ModernComboBox::down-arrow {"
-            "  image: url(':/svg/light/chevron-down.svg'); width: 14px; height: 14px;"
-            "}"
-            
-            "#SettingsSubPanel ModernComboBox QAbstractItemView {"
-            "  background-color: #FFFFFF;"
-            "  border: 1px solid #E2E8F0;"
-            "  border-radius: 8px; color: #1E293B; font-size: 13px;"
-            "  outline: none; padding: 4px;"
-            "  selection-background-color: rgba(59,130,246,0.10);"
-            "  selection-color: #2563EB;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item {"
-            "  padding: 5px 12px; border-radius: 6px;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item:hover {"
-            "  background-color: #F1F5F9; color: #0F172A;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item:selected {"
-            "  background-color: rgba(59,130,246,0.10); color: #2563EB;"
-            "}"
-            "#SettingsSubPanel ModernComboBox QAbstractItemView::item:selected:hover {"
-            "  background-color: rgba(59,130,246,0.10); color: #2563EB;"
-            "}"
-            
             "#SettingsSubPanel #SettingsCardDesc {"
             "  color: #94A3B8;"
             "  font-size: 12px;"
@@ -335,63 +289,46 @@ void SettingsSubPanel::updateStyleSheet() {
 }
 
 void SettingsSubPanel::expand() {
-    if (m_expanded) return;
-    m_expanded = true;
-    show();
-
-    
-    auto scrollToSelf = [this]() {
-        QWidget *p = parentWidget();
-        while (p) {
-            if (auto *scrollArea = qobject_cast<QScrollArea *>(p)) {
-                scrollArea->ensureWidgetVisible(this, 0, 60);
-                break;
-            }
-            p = p->parentWidget();
-        }
-    };
-
-    int targetH = contentHeight();
-    bool reduceAnimations = ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false);
-    if (reduceAnimations) {
-        setPanelHeight(targetH);
-        
-        QTimer::singleShot(0, this, scrollToSelf);
-    } else {
-        m_animation->stop();
-        m_animation->setStartValue(0);
-        m_animation->setEndValue(targetH);
-        m_animation->start();
-        
-        connect(m_animation, &QPropertyAnimation::finished,
-                this, scrollToSelf, Qt::SingleShotConnection);
-    }
-    emit expandedChanged(true);
+    setExpanded(true);
 }
 
 void SettingsSubPanel::collapse() {
-    if (!m_expanded) return;
-    m_expanded = false;
-
-    bool reduceAnimations = ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false);
-    if (reduceAnimations) {
-        setPanelHeight(0);
-        hide();
-    } else {
-        m_animation->stop();
-        m_animation->setStartValue(maximumHeight());
-        m_animation->setEndValue(0);
-        m_animation->start();
-    }
-    emit expandedChanged(false);
+    setExpanded(false);
 }
 
 void SettingsSubPanel::setExpanded(bool expanded) {
-    if (expanded) expand();
-    else collapse();
+    if (m_expanded == expanded) return;
+    if (ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false)) {
+        setExpandedImmediately(expanded);
+        return;
+    }
+
+    emit expansionAboutToChange();
+    m_animation->stop();
+    m_expanded = expanded;
+    const int start = panelHeight();
+    if (expanded) {
+        show();
+        if (parentWidget() && parentWidget()->layout())
+            parentWidget()->layout()->activate();
+    }
+    const int fullHeight = contentHeight();
+    const int target = expanded ? fullHeight : 0;
+    if (start == target) {
+        if (!expanded) hide();
+    } else {
+        const int duration = expanded ? qBound(265, 265 + fullHeight / 14, 345) : 215;
+        const qreal fraction = qMin(qreal(1), qreal(qAbs(target - start)) / qMax(1, fullHeight));
+        m_animation->setDuration(qMax(80, qRound(duration * fraction)));
+        m_animation->setStartValue(start);
+        m_animation->setEndValue(target);
+        m_animation->start();
+    }
+    emit expandedChanged(expanded);
 }
 
 void SettingsSubPanel::setExpandedImmediately(bool expanded) {
+    if (m_expanded != expanded) emit expansionAboutToChange();
     m_animation->stop();
     m_expanded = expanded;
     if (expanded) {
@@ -415,15 +352,21 @@ int SettingsSubPanel::panelHeight() const {
 }
 
 void SettingsSubPanel::setPanelHeight(int h) {
-    setMaximumHeight(h);
-    setMinimumHeight(h);
+    setFixedHeight(h);
 }
 
-int SettingsSubPanel::contentHeight() const {
-    if (!m_outerLayout) {
-        return 48;
+int SettingsSubPanel::contentHeight() {
+    const auto margins = contentsMargins();
+    const int framePadding = margins.top() + margins.bottom();
+    const int width = qMax(0, contentsRect().width());
+    if (m_revealContent->width() != width) {
+        m_revealContent->resize(width, m_revealContent->height());
+        m_outerLayout->activate();
     }
-
-    m_outerLayout->invalidate();
-    return qMax(48, m_outerLayout->sizeHint().height());
+    const int wrappedHeight = m_outerLayout->totalHeightForWidth(width);
+    const int naturalHeight = wrappedHeight >= 0 ? wrappedHeight : m_outerLayout->sizeHint().height();
+    const int height = qMax(m_styled ? 48 : 0, naturalHeight + framePadding);
+    if (m_revealContent->minimumHeight() != height - framePadding)
+        m_revealContent->setFixedHeight(height - framePadding);
+    return height;
 }

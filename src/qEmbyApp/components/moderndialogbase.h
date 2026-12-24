@@ -15,14 +15,13 @@ public:
     explicit ModernDialogBase(QWidget *parent = nullptr,
                               bool disableNativeTransitions = false);
     void setTitle(const QString &title);
+    QVBoxLayout *contentLayout() const { return m_contentLayout; }
 
 public slots:
     int exec() override;
 
 protected:
     void showEvent(QShowEvent *event) override;
-    
-    QVBoxLayout* contentLayout() const { return m_contentLayout; }
 
 private:
     QLabel *m_titleLabel;

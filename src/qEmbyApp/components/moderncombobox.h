@@ -1,30 +1,22 @@
 #ifndef MODERNCOMBOBOX_H
 #define MODERNCOMBOBOX_H
 
+#include <QColor>
 #include <QComboBox>
+#include <QPalette>
 #include <QPointer>
-#include <QStyledItemDelegate>
+#include <QString>
 
-
-
-class CenterAlignDelegate : public QStyledItemDelegate {
-  Q_OBJECT
-public:
-  explicit CenterAlignDelegate(QObject *parent = nullptr)
-      : QStyledItemDelegate(parent) {}
-
-  void paint(QPainter *painter, const QStyleOptionViewItem &option,
-             const QModelIndex &index) const override;
-
-  
-  
-  QSize sizeHint(const QStyleOptionViewItem &option,
-                 const QModelIndex &index) const override;
-};
+class QFrame;
+class QListView;
 
 
 class ModernComboBox : public QComboBox {
   Q_OBJECT
+  Q_PROPERTY(QColor popupTextColor MEMBER m_popupTextColor)
+  Q_PROPERTY(QColor popupHoverColor MEMBER m_popupHoverColor)
+  Q_PROPERTY(QColor popupSelectedColor MEMBER m_popupSelectedColor)
+  Q_PROPERTY(QColor popupSelectedTextColor MEMBER m_popupSelectedTextColor)
 
 public:
   explicit ModernComboBox(QWidget *parent = nullptr);
@@ -33,6 +25,10 @@ public:
   
   
   void setMaxTextWidth(int pixels);
+  void setPopupSurface(QWidget *surface);
+  void setFieldPopupFontPreview(const QString &sample);
+  void setItemIconPath(int index, const QString &path);
+  QPalette popupItemPalette(QPalette fallback) const;
 
   
   QSize sizeHint() const override;
@@ -46,12 +42,21 @@ protected:
   bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+  void refreshItemIcons();
   void polishPopupView();
   void adjustPopupGeometry();
   void showEmbeddedPopup();
+  void showFieldPopup();
+  void configurePopupScrollBar(QFrame *frame, QListView *list);
   void closeEmbeddedPopup();
+  QColor m_popupTextColor;
+  QColor m_popupHoverColor;
+  QColor m_popupSelectedColor;
+  QColor m_popupSelectedTextColor;
   int m_maxTextWidth = 0;
+  QString m_fieldPopupFontSample;
   QPointer<QWidget> m_embeddedPopup;
+  QPointer<QWidget> m_popupSurface;
 };
 
 #endif 

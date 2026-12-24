@@ -24,6 +24,10 @@
         <file>svg/light/delete.svg</file>
         <file>svg/light/edit.svg</file>
         <file>svg/light/download.svg</file>
+        <file>svg/light/file-import.svg</file>
+        <file>svg/light/anime4k.svg</file>
+        <file>svg/light/anime4k-animation.svg</file>
+        <file>svg/light/anime4k-preset.svg</file>
         <file>svg/light/download-sidebar.svg</file>
         <file>svg/light/download-menu.svg</file>
         <file>svg/light/context-copy.svg</file>
@@ -40,6 +44,12 @@
         <file>svg/light/question.svg</file>
         <file>svg/light/logout.svg</file>
         <file>svg/light/server.svg</file>
+        <file>svg/light/ai-deepseek.svg</file>
+        <file>svg/light/ai-openai.svg</file>
+        <file>svg/light/ai-qwen.svg</file>
+        <file>svg/light/ai-gemini.svg</file>
+        <file>svg/light/ai-claude.svg</file>
+        <file>svg/light/ai-ollama.svg</file>
         <file>svg/light/settings.svg</file>
         <file>svg/light/user.svg</file>
         <file>svg/light/user-admin.svg</file>
@@ -61,6 +71,10 @@
         <file>svg/dark/delete.svg</file>
         <file>svg/dark/edit.svg</file>
         <file>svg/dark/download.svg</file>
+        <file>svg/dark/file-import.svg</file>
+        <file>svg/dark/anime4k.svg</file>
+        <file>svg/dark/anime4k-animation.svg</file>
+        <file>svg/dark/anime4k-preset.svg</file>
         <file>svg/dark/download-sidebar.svg</file>
         <file>svg/dark/download-menu.svg</file>
         <file>svg/dark/context-copy.svg</file>
@@ -77,6 +91,12 @@
         <file>svg/dark/question.svg</file>
         <file>svg/dark/logout.svg</file>
         <file>svg/dark/server.svg</file>
+        <file>svg/dark/ai-deepseek.svg</file>
+        <file>svg/dark/ai-openai.svg</file>
+        <file>svg/dark/ai-qwen.svg</file>
+        <file>svg/dark/ai-gemini.svg</file>
+        <file>svg/dark/ai-claude.svg</file>
+        <file>svg/dark/ai-ollama.svg</file>
         <file>svg/dark/settings.svg</file>
         <file>svg/dark/user.svg</file>
         <file>svg/dark/user-admin.svg</file>
@@ -114,6 +134,8 @@
         <file>svg/player/max.svg</file>
         <file>svg/player/min.svg</file>
         <file>svg/player/settings.svg</file>
+        <file>svg/player/anime4k.svg</file>
+        <file>svg/player/anime4k-active.svg</file>
         <file>svg/player/scale-original.svg</file>
         <file>svg/player/scale-stretch.svg</file>
         <file>svg/player/scale-crop.svg</file>
@@ -138,6 +160,9 @@
         <file>svg/dark/appearance-sidebar-pin.svg</file>
         <file>svg/dark/appearance-sidebar-custom.svg</file>
         <file>svg/dark/appearance-window-state.svg</file>
+        <file>svg/dark/window-width.svg</file>
+        <file>svg/dark/window-height.svg</file>
+        <file>svg/dark/window-position.svg</file>
         <file>svg/dark/library.svg</file>
         <file>svg/dark/general.svg</file>
         <file>svg/dark/language.svg</file>
@@ -159,6 +184,7 @@
         <file>svg/dark/danmaku-density.svg</file>
         <file>svg/dark/danmaku-speed.svg</file>
         <file>svg/dark/danmaku-offset.svg</file>
+        <file>svg/dark/danmaku-reset.svg</file>
         <file>svg/dark/danmaku-hide-scroll.svg</file>
         <file>svg/dark/danmaku-hide-top.svg</file>
         <file>svg/dark/danmaku-hide-bottom.svg</file>
@@ -248,6 +274,9 @@
         <file>svg/light/appearance-sidebar-pin.svg</file>
         <file>svg/light/appearance-sidebar-custom.svg</file>
         <file>svg/light/appearance-window-state.svg</file>
+        <file>svg/light/window-width.svg</file>
+        <file>svg/light/window-height.svg</file>
+        <file>svg/light/window-position.svg</file>
         <file>svg/light/library.svg</file>
         <file>svg/light/folder-heart.svg</file>
         <file>svg/light/now-playing.svg</file>
@@ -265,6 +294,9 @@
         <file>svg/dark/video-sync.svg</file>
         <file>svg/dark/audio-lang.svg</file>
         <file>svg/dark/subtitle-lang.svg</file>
+        <file>svg/dark/subtitle-hide.svg</file>
+        <file>svg/dark/subtitle-ass-style.svg</file>
+        <file>svg/dark/subtitle-ass-override-mode.svg</file>
         <file>svg/dark/video-version.svg</file>
         <file>svg/dark/window-player.svg</file>
         <file>svg/dark/mpv-conf.svg</file>
@@ -275,6 +307,9 @@
         <file>svg/light/video-sync.svg</file>
         <file>svg/light/audio-lang.svg</file>
         <file>svg/light/subtitle-lang.svg</file>
+        <file>svg/light/subtitle-hide.svg</file>
+        <file>svg/light/subtitle-ass-style.svg</file>
+        <file>svg/light/subtitle-ass-override-mode.svg</file>
         <file>svg/light/video-version.svg</file>
         <file>svg/light/window-player.svg</file>
         <file>svg/light/mpv-conf.svg</file>
@@ -301,8 +336,18 @@
         <file>svg/light/manage-restart.svg</file>
         <file>svg/light/manage-shutdown.svg</file>
         <file>svg/dark/folder.svg</file>
+        <file>svg/dark/folder-stack.svg</file>
+        <file>svg/dark/library-film.svg</file>
+        <file>svg/dark/library-music.svg</file>
+        <file>svg/dark/library-photos.svg</file>
+        <file>svg/dark/library-playlist.svg</file>
         <file>svg/dark/hard-drive.svg</file>
         <file>svg/light/folder.svg</file>
+        <file>svg/light/folder-stack.svg</file>
+        <file>svg/light/library-film.svg</file>
+        <file>svg/light/library-music.svg</file>
+        <file>svg/light/library-photos.svg</file>
+        <file>svg/light/library-playlist.svg</file>
         <file>svg/light/hard-drive.svg</file>
         <file>svg/dark/tree-closed.svg</file>
         <file>svg/dark/tree-open.svg</file>
@@ -318,6 +363,9 @@
         <file>svg/light/spinbox-down.svg</file>
         <file>svg/dark/check.svg</file>
         <file>svg/light/check.svg</file>
+        <file>svg/dark/detail-play.svg</file>
+        <file>svg/dark/detail-restart.svg</file>
+        <file>svg/light/detail-restart.svg</file>
         <file>svg/dark/played-check.svg</file>
         <file>svg/light/played-check.svg</file>
         <file>svg/dark/unplayed-check.svg</file>

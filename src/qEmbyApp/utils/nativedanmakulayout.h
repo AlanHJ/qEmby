@@ -37,6 +37,8 @@ struct Item {
     int source = -1;
     int row = 0;
     int span = 1;
+
+    qreal xAt(qreal positionMs) const;
 };
 
 struct Source {
@@ -79,8 +81,9 @@ Schedule build(QList<DanmakuComment> comments, DanmakuRenderOptions options,
 QImage rasterize(const Sprite &sprite, qreal dpr);
 
 
+
 Schedule reflow(const Schedule &previous, QRectF surface, qreal positionMs,
-                Cancellation cancelled);
+                Cancellation cancelled, qreal resizeHoldMs = 0.0);
 
 } 
 #endif

@@ -105,6 +105,12 @@ void DanmakuProgressSlider::mouseReleaseEvent(QMouseEvent *event)
     }
 }
 
+void DanmakuProgressSlider::setRecognitionRanges(const QList<QPointF> &ranges)
+{
+    m_recognitionRanges = ranges;
+    update();
+}
+
 void DanmakuProgressSlider::setComments(const QList<DanmakuComment> &comments)
 {
     m_timesMs.clear();
@@ -160,7 +166,18 @@ qreal DanmakuProgressSlider::horizontalTrackCenter() const
 
 void DanmakuProgressSlider::paintTrackBackground(QPainter &painter, const QRectF &trackRect)
 {
-    if (m_heatmap.isEmpty() || trackRect.width() <= 0.0) return;
+    if (trackRect.width() <= 0.0) return;
+    if (m_durationSeconds > 0.0) {
+        const qreal y = trackRect.bottom();
+        for (const auto &range : m_recognitionRanges) {
+            const qreal start = qBound(0.0, range.x() / m_durationSeconds, 1.0);
+            const qreal end = qBound(0.0, range.y() / m_durationSeconds, 1.0);
+            if (end > start)
+                painter.fillRect(QRectF(trackRect.left() + start * trackRect.width(), y,
+                                        (end - start) * trackRect.width(), 1.0), m_recognitionColor);
+        }
+    }
+    if (m_heatmap.isEmpty()) return;
     const qreal waveHeight = std::max(0.0, horizontalTrackCenter() - 3.0);
     DanmakuHeatmapUtils::paint(painter, m_heatmap,
         QRectF(trackRect.left(), horizontalTrackCenter() - waveHeight, trackRect.width(), waveHeight),

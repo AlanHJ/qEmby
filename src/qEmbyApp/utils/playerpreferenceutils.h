@@ -10,7 +10,13 @@
 namespace PlayerPreferenceUtils {
 
 const QList<double> &playbackSpeedOptions();
+const QList<VideoQuality> &videoQualityOptions();
+VideoQuality defaultVideoQuality();
+QString videoQualityLabel(VideoQuality quality);
 double defaultPlaybackSpeed();
+bool usesD3D11Renderer();
+QStringList defaultHardwareDecoders();
+QString hardwareDecodingOption();
 
 struct RememberedStreamSelection {
     std::optional<int> audioIndex;

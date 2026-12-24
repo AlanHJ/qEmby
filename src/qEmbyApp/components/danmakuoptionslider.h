@@ -23,6 +23,7 @@ public:
                                  QWidget *parent = nullptr);
 
     int value() const;
+    void resetToDefault();
     void setCompactMode(bool compact);
     bool isCompactMode() const;
     void setAdaptiveRangeLabelPlacementEnabled(bool enabled);

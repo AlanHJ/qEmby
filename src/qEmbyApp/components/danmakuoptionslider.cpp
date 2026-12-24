@@ -128,6 +128,12 @@ int DanmakuOptionSlider::value() const
     return m_slider ? m_slider->value() : 0;
 }
 
+void DanmakuOptionSlider::resetToDefault()
+{
+    const int defaultValue = DanmakuOptionUtils::sliderSpec(m_kind).defaultValue;
+    setCurrentValue(defaultValue, true, value() != defaultValue);
+}
+
 void DanmakuOptionSlider::setCompactMode(bool compact)
 {
     if (m_mainLayout) {

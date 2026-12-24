@@ -4,6 +4,7 @@
 #include "../baseview.h" 
 #include <models/media/mediaitem.h>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <qcorotask.h>
 
@@ -23,7 +24,7 @@ public:
     explicit CategoryView(QEmbyCore* core, QWidget *parent = nullptr);
     
     
-    QCoro::Task<void> loadCategory(const QString& categoryType, const QString& title);
+    QCoro::Task<void> loadCategory(QString categoryType, QString title);
 
 protected:
     
@@ -37,39 +38,32 @@ private slots:
     QCoro::Task<void> onFilterChanged();
 
 private:
-    struct DashboardCategoryQuery {
-        QString category;
+    struct CategoryPagination {
+        enum Mode { Detect, Automatic, OnScroll };
+        Mode mode = Detect;
+        QString favoriteType;
         QString sortBy;
         QString sortOrder;
         int requestLimit = 0;
-        int firstPageSize = 100;
         int pageSize = 300;
-    };
-
-    struct DashboardCategoryPage {
-        QList<MediaItem> items;
-        QString fingerprint;
-        int rawItemCount = 0;
-        int totalRecordCount = 0;
-        bool hasTotalRecordCount = false;
-    };
+        int offset = 0;
+        int total = -1;
+        bool loading = false;
+        bool hasMore = false;
+        QSet<QString> seenIds;
+        QSet<QByteArray> pageFingerprints;
+    } m_page;
 
     void setupTopBar(QHBoxLayout* headerLayout);
     bool isCastStyleCategory(const QString& categoryType) const;
-    bool isProgressiveDashboardCategory(const QString& categoryType) const;
     QString currentViewPreferenceCategoryId() const;
     void applyViewMode(bool isTile);
     void saveViewPreference(QString viewMode);
     void restoreViewPreference();
     int dashboardCategoryRequestLimit(const QString& categoryType) const;
-    DashboardCategoryQuery buildDashboardCategoryQuery(const QString& sortBy,
-                                                       const QString& sortOrder) const;
-    QCoro::Task<void> loadDashboardCategoryProgressively(DashboardCategoryQuery query);
-    QCoro::Task<DashboardCategoryPage> fetchDashboardCategoryPage(DashboardCategoryQuery query,
-                                                                  int startIndex,
-                                                                  int limit);
-    void appendUniqueLoadedItems(const QList<MediaItem>& items);
-    void setLoadedItems(const QList<MediaItem>& items);
+    QCoro::Task<void> loadCategoryPage();
+    void updateCategoryStats();
+    void queueNextPage();
 
     
     QCoro::Task<void> refreshData();
@@ -83,7 +77,6 @@ private:
     QLabel* m_statsLabel;
     
     MediaGridWidget* m_mediaGrid;
-    QList<MediaItem> m_loadedItems;
     int m_requestGeneration = 0;
 
     

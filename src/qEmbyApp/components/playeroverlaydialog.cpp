@@ -1,5 +1,5 @@
 #include "playeroverlaydialog.h"
-#include "../managers/thememanager.h"
+#include "elidedlabel.h"
 
 #include <QEvent>
 #include <QGraphicsDropShadowEffect>
@@ -9,9 +9,11 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStyle>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace
@@ -23,7 +25,7 @@ constexpr int kMinimumSurfaceHeight = 180;
 
 } 
 
-PlayerOverlayDialog::PlayerOverlayDialog(QWidget *parent)
+PlayerOverlayDialog::PlayerOverlayDialog(QWidget *parent, bool scrollContent)
     : QWidget(parent)
 {
     setAttribute(Qt::WA_StyledBackground, false);
@@ -56,49 +58,60 @@ PlayerOverlayDialog::PlayerOverlayDialog(QWidget *parent)
     m_titleBarWidget->setObjectName("dialog-titlebar");
     m_titleBarWidget->installEventFilter(this);
 
-    auto *titleBarLayout = new QHBoxLayout(m_titleBarWidget);
-    titleBarLayout->setContentsMargins(16, 0, 0, 0);
-    titleBarLayout->setSpacing(0);
+    m_titleBarLayout = new QHBoxLayout(m_titleBarWidget);
+    m_titleBarLayout->setContentsMargins(20, 7, 12, 7);
+    m_titleBarLayout->setSpacing(0);
 
     m_titleLabel = new QLabel(m_titleBarWidget);
     m_titleLabel->setObjectName("dialog-title");
     
     m_titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    titleBarLayout->addWidget(m_titleLabel);
-    titleBarLayout->addStretch();
+    m_titleBarLayout->addWidget(m_titleLabel);
+
+    m_titleHint = new ElidedLabel(m_titleBarWidget);
+    m_titleHint->setObjectName("playerDialogTitleHint");
+    m_titleHint->setTextFormat(Qt::PlainText);
+    m_titleHint->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_titleHint->hide();
+    m_titleBarLayout->addWidget(m_titleHint, 1);
+
+    m_titleBarLayout->addStretch();
 
     auto *closeButton = new QPushButton(m_titleBarWidget);
     closeButton->setObjectName("dialog-close-btn");
     closeButton->setCursor(Qt::PointingHandCursor);
+    closeButton->setAccessibleName(tr("Close"));
+    closeButton->setToolTip(tr("Close"));
+    closeButton->setFixedSize(28, 28);
     closeButton->setIconSize(QSize(12, 12));
 
-    
-    
-    
-    
-    
-    
-    auto updateCloseIcon = [closeButton]() {
-        const QString iconPath = ThemeManager::instance()->isDarkMode()
-            ? QStringLiteral(":/svg/dark/close.svg")
-            : QStringLiteral(":/svg/light/close.svg");
-        closeButton->setIcon(QIcon(iconPath));
-    };
-    updateCloseIcon();
-    connect(ThemeManager::instance(), &ThemeManager::themeChanged,
-            closeButton, [updateCloseIcon](ThemeManager::Theme) {
-                updateCloseIcon();
-            });
+    closeButton->setIcon(QIcon(QStringLiteral(":/svg/dark/close.svg")));
 
     connect(closeButton, &QPushButton::clicked, this,
             &PlayerOverlayDialog::reject);
-    titleBarLayout->addWidget(closeButton);
+    m_titleBarLayout->addWidget(closeButton);
 
     surfaceLayout->addWidget(m_titleBarWidget);
 
     m_contentLayout = new QVBoxLayout();
     m_contentLayout->setContentsMargins(20, 10, 20, 20);
-    surfaceLayout->addLayout(m_contentLayout);
+    if (scrollContent) {
+        auto *scroll = new QScrollArea(m_surface);
+        scroll->setObjectName("playerDialogScroll");
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        auto *body = new QWidget(scroll->viewport());
+        body->setObjectName("playerDialogBody");
+        body->setLayout(m_contentLayout);
+        body->installEventFilter(this);
+        scroll->setWidget(body);
+        body->setAutoFillBackground(false);
+        scroll->viewport()->setObjectName("playerDialogViewport");
+        scroll->viewport()->setAutoFillBackground(false);
+        surfaceLayout->addWidget(scroll, 1);
+    } else {
+        surfaceLayout->addLayout(m_contentLayout);
+    }
 
     auto *escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     connect(escapeShortcut, &QShortcut::activated, this,
@@ -111,6 +124,38 @@ void PlayerOverlayDialog::setTitle(const QString &title)
     {
         m_titleLabel->setText(title);
     }
+}
+
+void PlayerOverlayDialog::addTitleBarWidget(QWidget *widget)
+{
+    if (!widget || !m_titleBarLayout)
+    {
+        return;
+    }
+
+    const int closeIndex = qMax(0, m_titleBarLayout->count() - 1);
+    m_titleBarLayout->insertWidget(closeIndex, widget, 0, Qt::AlignVCenter);
+    m_titleBarLayout->insertSpacing(closeIndex + 1, 10);
+}
+
+void PlayerOverlayDialog::showAutoSaveHint()
+{
+    m_titleHint->setFullText(tr("Changes are saved automatically."));
+    m_titleHint->show();
+}
+
+QToolButton *PlayerOverlayDialog::createSettingResetButton(const QString &settingName, QWidget *parent)
+{
+    auto *button = new QToolButton(parent);
+    button->setObjectName("playerSettingResetButton");
+    button->setIcon(QIcon(QStringLiteral(":/svg/dark/danmaku-reset.svg")));
+    button->setIconSize(QSize(15, 15));
+    button->setFixedSize(24, 24);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setToolTip(tr("Reset %1 to default").arg(settingName));
+    button->setAccessibleName(button->toolTip());
+    return button;
 }
 
 void PlayerOverlayDialog::setSurfaceObjectName(const QString &name)
@@ -127,6 +172,11 @@ void PlayerOverlayDialog::setSurfacePreferredSize(const QSize &size)
 {
     m_surfacePreferredSize = size;
     updateSurfaceBounds();
+}
+
+void PlayerOverlayDialog::setSurfacePreferredWidth(int width)
+{
+    setSurfacePreferredSize(QSize(width, -1));
 }
 
 QWidget *PlayerOverlayDialog::surfaceWidget() const
@@ -203,6 +253,11 @@ void PlayerOverlayDialog::mousePressEvent(QMouseEvent *event)
 
 bool PlayerOverlayDialog::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event && event->type() == QEvent::LayoutRequest && isVisible() && m_surfacePreferredSize.height() < 0 &&
+        m_contentLayout && watched == m_contentLayout->parentWidget()) {
+        updateSurfaceBounds();
+    }
+
     
     if (watched == m_titleBarWidget && event)
     {
@@ -327,9 +382,14 @@ void PlayerOverlayDialog::updateSurfaceBounds()
     }
 
     QSize targetSize = m_surfacePreferredSize;
-    if (!targetSize.isValid())
-    {
-        targetSize = m_surface->sizeHint();
+    if (targetSize.width() < 0) {
+        targetSize.setWidth(m_surface->sizeHint().width());
+    }
+    if (targetSize.height() < 0) {
+        m_surface->ensurePolished();
+        const int titleHeight = qMax(m_titleBarWidget->sizeHint().height(), m_titleBarWidget->minimumHeight());
+        const QMargins margins = m_surface->contentsMargins();
+        targetSize.setHeight(titleHeight + m_contentLayout->sizeHint().height() + margins.top() + margins.bottom());
     }
 
     targetSize = targetSize.boundedTo(QSize(availableWidth, availableHeight));

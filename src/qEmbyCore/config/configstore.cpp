@@ -1,6 +1,7 @@
 #include "configstore.h"
 #include "config_keys.h"
 #include <QDir>
+#include <QCryptographicHash>
 #include <QStandardPaths>
 #include <QCoreApplication>
 #include <QDebug>
@@ -11,7 +12,8 @@ ConfigStore* ConfigStore::instance() {
     return s_instance;
 }
 
-QString ConfigStore::canonicalStorageKey(const QString& key) {
+QString ConfigStore::canonicalStorageKey(const QString& key) const {
+    if (m_scopedKeys.contains(key)) return m_scopePrefix + key;
     
     
     
@@ -43,6 +45,30 @@ ConfigStore::ConfigStore(QObject* parent) : QObject(parent) {
     m_settings = new QSettings(configFile, QSettings::IniFormat, this);
     qDebug() << "ConfigStore: using config file" << configFile;
     migrateLegacyGeneralSettings();
+
+    
+    const auto migratePlayerWindow = [this](const QString &modeKey, const QString &percentKey,
+                                            const QString &fullscreenKey) {
+        const QString mode = m_settings->value(modeKey, m_settings->value(ConfigKeys::LegacyPlayerWindowMode)).toString();
+        if (mode == "video50" || mode == "video150" || mode == "video200") {
+            m_settings->setValue(percentKey, mode.mid(5).toInt());
+            m_settings->setValue(modeKey, QStringLiteral("video"));
+        } else if (mode == "fullscreenFit" || mode == "fullscreenStretch") {
+            m_settings->setValue(fullscreenKey, mode == "fullscreenFit" ? QStringLiteral("fit") : QStringLiteral("stretch"));
+            m_settings->setValue(modeKey, QStringLiteral("fullscreen"));
+        } else if (mode == "rememberState") {
+            m_settings->setValue(modeKey, QStringLiteral("remember"));
+        } else if (mode == "workArea") {
+            m_settings->setValue(modeKey, QStringLiteral("maximized"));
+        } else {
+            return;
+        }
+        qDebug() << "[Window] Migrated" << modeKey << mode << "to" << m_settings->value(modeKey).toString();
+    };
+    migratePlayerWindow(ConfigKeys::EmbeddedPlayerMode, ConfigKeys::EmbeddedPlayerScalePercent,
+                        ConfigKeys::EmbeddedPlayerFullscreenScale);
+    migratePlayerWindow(ConfigKeys::IndependentPlayerMode, ConfigKeys::IndependentPlayerScalePercent,
+                        ConfigKeys::IndependentPlayerFullscreenScale);
 
     
     if (!m_settings->contains(ConfigKeys::ShowLatestAdded)) {
@@ -122,14 +148,12 @@ void ConfigStore::migrateLegacyGeneralSettings() {
 }
 
 void ConfigStore::set(const QString& key, const QVariant& value) {
-    const QString storageKey = canonicalStorageKey(key);
     m_mutex.lock();
+    const QString storageKey = canonicalStorageKey(key);
 
     
     QVariant oldValue;
-    if (m_cache.contains(key)) {
-        oldValue = m_cache.value(key);
-    } else if (m_cache.contains(storageKey)) {
+    if (m_cache.contains(storageKey)) {
         oldValue = m_cache.value(storageKey);
     } else {
         oldValue = m_settings->value(storageKey);
@@ -150,7 +174,6 @@ void ConfigStore::set(const QString& key, const QVariant& value) {
     }
 
     
-    m_cache.insert(key, value);
     m_cache.insert(storageKey, value);
     
     m_settings->setValue(storageKey, value);
@@ -165,6 +188,41 @@ void ConfigStore::set(const QString& key, const QVariant& value) {
 
     
     emit valueChanged(key, value);
+}
+
+void ConfigStore::setServerScope(const QString &serverId, const QStringList &keys, const QString &contextKey)
+{
+    {
+        QMutexLocker locker(&m_mutex);
+        if (m_cache.contains(contextKey) && m_cache.value(contextKey).toString() == serverId) return;
+        if (m_cache.contains(contextKey)) {
+            
+            locker.unlock();
+            emit valueChanged(contextKey + QStringLiteral("/leaving"), serverId);
+            locker.relock();
+        }
+        m_scopedKeys = keys;
+        const auto hash = QCryptographicHash::hash(serverId.toUtf8(), QCryptographicHash::Sha256).toHex();
+        m_scopePrefix = QStringLiteral("server-preferences/%1/").arg(QString::fromLatin1(hash));
+        m_cache.insert(contextKey, serverId);
+        
+        
+        const auto migration = QStringLiteral("migrations/ai-subtitle-server-settings");
+        const auto remembered = m_settings->value(canonicalStorageKey(ConfigKeys::LastSelectedServerId)).toString();
+        if (!serverId.isEmpty() && !m_settings->contains(migration) &&
+            (remembered.isEmpty() || remembered == serverId)) {
+            for (const auto &key : keys) {
+                const auto scoped = canonicalStorageKey(key);
+                if (!m_settings->contains(scoped) && m_settings->contains(key))
+                    m_settings->setValue(scoped, m_settings->value(key));
+            }
+            m_settings->setValue(migration, true);
+            m_settings->sync();
+        }
+    }
+    emit valueChanged(contextKey, serverId);
+    for (const auto &key : keys)
+        emit valueChanged(key, get<QVariant>(key, QString()));
 }
 
 void ConfigStore::sync() {

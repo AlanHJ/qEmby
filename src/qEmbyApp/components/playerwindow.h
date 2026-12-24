@@ -25,6 +25,11 @@ public:
                    const QString &streamUrl, long long startPositionTicks = 0,
                    const QVariant& sourceInfoVar = QVariant());
 
+#ifdef Q_OS_WIN
+protected:
+    bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
+#endif
+
 private:
     void setMacSystemButtonsVisible(bool visible);
 

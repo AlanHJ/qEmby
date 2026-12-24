@@ -15,11 +15,14 @@ class SubtitleOptionSlider : public QWidget
     Q_OBJECT
 
 public:
+    enum class Presentation { Stacked, Inline };
     explicit SubtitleOptionSlider(SubtitleOptionUtils::SliderKind kind,
                                   QString configKey,
-                                  QWidget *parent = nullptr);
+                                  QWidget *parent = nullptr,
+                                  Presentation presentation = Presentation::Stacked);
 
     int value() const;
+    void resetToDefault();
 
 signals:
     void valueChanged(int value);

@@ -37,7 +37,8 @@ class LoadingOverlay : public QWidget {
 public:
     explicit LoadingOverlay(QWidget* parent = nullptr);
 
-    void start();
+    
+    void start(int revealDelayMs = -1);
     void stop();
     void forceStop();
     

@@ -256,6 +256,7 @@ bool ConfigBundle::shouldExcludeKey(const QString &key)
 
     
     static const QStringList prefixBlacklist = {
+        QStringLiteral("ai/"), 
         QStringLiteral("cache/"),
         QStringLiteral("player/external_subtitle/"),
         QStringLiteral("download/"),

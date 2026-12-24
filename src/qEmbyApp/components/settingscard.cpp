@@ -3,6 +3,7 @@
 #include "modernswitch.h"
 #include "moderntaginput.h"
 #include "../managers/thememanager.h"
+#include "../utils/windowutils.h"
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -119,7 +120,9 @@ void SettingsCard::setupUi(const QString &title, const QString &description) {
 void SettingsCard::updateIcon() {
   if (m_iconSvgPath.isEmpty())
     return;
-  QIcon icon = ThemeManager::getAdaptiveIcon(m_iconSvgPath);
+  const QIcon icon = WindowUtils::usesDarkPlayerContext(this)
+                         ? QIcon(m_iconSvgPath)
+                         : ThemeManager::getAdaptiveIcon(m_iconSvgPath);
   m_iconLabel->setPixmap(icon.pixmap(16, 16));
 }
 

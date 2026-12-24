@@ -3,7 +3,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRect>
-#include <QPixmapCache>
+#include <QCache>
 #include <QImage>
 #include <QVector>
 #include <QRadialGradient>
@@ -231,22 +231,27 @@ QPixmap outlinedAlphaPixmap(const QPixmap& source, const QColor& color,
     return result;
 }
 
-QPixmap scaledCoverPixmap(const QPixmap& source, const QSize& logicalSize,
-                          qreal devicePixelRatio)
+QPixmap cachedRoundedCoverPixmap(const QPixmap& source, const QSize& logicalSize,
+                                 qreal devicePixelRatio, int radius)
 {
     if (source.isNull() || logicalSize.isEmpty()) return {};
     const qreal dpr = qMax(qreal(1), devicePixelRatio);
     const QSize pixelSize(qCeil(logicalSize.width() * dpr),
                           qCeil(logicalSize.height() * dpr));
-    const QString key = QStringLiteral("ImageUtils:cover:%1:%2x%3:%4")
+    const int pixelRadius = qRound(radius * dpr);
+    const QString key = QStringLiteral("%1:%2x%3:%4:%5")
                             .arg(source.cacheKey()).arg(pixelSize.width())
-                            .arg(pixelSize.height()).arg(dpr, 0, 'g', 16);
-    QPixmap result;
-    if (QPixmapCache::find(key, &result)) return result;
-    result = source.scaled(pixelSize, Qt::KeepAspectRatioByExpanding,
-                           Qt::SmoothTransformation);
+                            .arg(pixelSize.height()).arg(dpr, 0, 'g', 16).arg(pixelRadius);
+    
+    
+    static QCache<QString, QPixmap> covers(48 * 1024);
+    if (const QPixmap* cached = covers.object(key))
+        return *cached;
+    QPixmap result = coverRoundedPixmap(source, pixelSize, pixelRadius);
     result.setDevicePixelRatio(dpr);
-    QPixmapCache::insert(key, result);
+    const qint64 bytes = qint64(result.width()) * result.height() * result.depth() / 8;
+    if (bytes > 0 && bytes <= covers.maxCost() * 1024)
+        covers.insert(key, new QPixmap(result), (bytes + 1023) / 1024);
     return result;
 }
 

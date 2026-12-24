@@ -19,6 +19,7 @@ LibraryCard::LibraryCard(const VirtualFolder& folder, int index, QWidget* parent
     setFixedSize(LibraryGrid::CardWidth, LibraryGrid::CardHeight);
     setCursor(Qt::OpenHandCursor);
     setMouseTracking(true);
+    setAttribute(Qt::WA_Hover);
 
     
     auto makeBtn = [this](const QString& objName) {
@@ -269,6 +270,8 @@ void LibraryCard::paintEvent(QPaintEvent* event)
         p.setPen(QColor(255, 255, 255, 210));
         p.drawText(arcRect, Qt::AlignCenter, QString("%1%").arg(m_scanProgress));
     }
+    if (underMouse())
+        m_hoverComet.paint(p, *this, rect(), 12, m_hoverCometColor);
 }
 
 void LibraryCard::resizeEvent(QResizeEvent* event)

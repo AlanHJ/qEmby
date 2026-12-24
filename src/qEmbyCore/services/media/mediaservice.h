@@ -16,6 +16,7 @@
 #include <QPromise>
 #include <QSharedPointer>
 #include <QSet>
+#include <QStringList>
 #include <qcorotask.h>
 
 
@@ -24,7 +25,8 @@ struct RecommendCache {
     QDateTime fetchTime;
     QString userId;
     QString serverId;  
-    int requestLimit = 0; 
+    int requestLimit = 0;
+    int totalRecordCount = -1;
 
     bool isValid(const QString& currentServerId, const QString& currentUserId,
                  int hours = 24, int requiredLimit = -1) const {
@@ -103,6 +105,7 @@ struct QEMBYCORE_EXPORT MediaResourceItems {
 class ServerManager;
 class QNetworkAccessManager;
 class ApiClient;
+class WatchPreferences;
 
 enum class ImageRequestPriority
 {
@@ -129,11 +132,12 @@ public:
     QCoro::Task<QList<MediaItem>> getUserViews(bool includeHidden = false);
     void clearUserViewsCache();
     
-    QCoro::Task<MediaQueryPage> getLibraryItemsPage(QString parentId, QString sortBy = "IsFolder,SortName", QString sortOrder = "Ascending", QString filters = "", QString includeItemTypes = "", int startIndex = 0, int limit = 50, bool recursive = false, bool includeChildCount = false, QObject* requestContext = nullptr);
+    QCoro::Task<MediaQueryPage> getLibraryItemsPage(QString parentId, QString sortBy = "IsFolder,SortName", QString sortOrder = "Ascending", QString filters = "", QString includeItemTypes = "", int startIndex = 0, int limit = 50, bool recursive = false, bool includeChildCount = false, QObject* requestContext = nullptr, bool includePeople = false);
     QCoro::Task<QList<MediaItem>> getLibraryItems(QString parentId, QString sortBy = "IsFolder,SortName", QString sortOrder = "Ascending", QString filters = "", QString includeItemTypes = "", int startIndex = 0, int limit = 50, bool recursive = false, bool includeChildCount = false);
     
-    QCoro::Task<QList<MediaItem>> getResumeItems(int limit = 0, const QString& sortBy = "", const QString& sortOrder = "");
-    QCoro::Task<QList<MediaItem>> getLatestItems(int limit = 1000, const QString& sortBy = "DateCreated", const QString& sortOrder = "Descending");
+    QCoro::Task<QList<MediaItem>> getResumeItems(int limit = 0, QString sortBy = "", QString sortOrder = "",
+                                                  bool includePlayback = true);
+    QCoro::Task<QList<MediaItem>> getLatestItems(int limit = 1000, QString sortBy = "DateCreated", QString sortOrder = "Descending");
     
     
     QCoro::Task<QList<MediaItem>> getFeaturedCandidates();
@@ -141,21 +145,23 @@ public:
     
     
     QCoro::Task<MediaItem> getFeaturedItemMetadata(MediaItem item);
-    QCoro::Task<QList<MediaItem>> getPlayedItems(int limit = 0, const QString& sortBy = "DatePlayed", const QString& sortOrder = "Descending");
+    QCoro::Task<QList<MediaItem>> getPlayedItems(int limit = 0, QString sortBy = "DatePlayed", QString sortOrder = "Descending");
     QCoro::Task<QList<MediaItem>> getRecommendedMovies(int limit = 1000, const QString& sortBy = "Random", const QString& sortOrder = "Ascending");
-    QCoro::Task<MediaQueryPage> getResumeItemsPage(const QString& sortBy = "", const QString& sortOrder = "", int startIndex = 0, int limit = 50);
-    QCoro::Task<MediaQueryPage> getLatestItemsPage(const QString& sortBy = "DateCreated", const QString& sortOrder = "Descending", int startIndex = 0, int limit = 50);
-    QCoro::Task<MediaQueryPage> getPlayedItemsPage(const QString& sortBy = "DatePlayed", const QString& sortOrder = "Descending", int startIndex = 0, int limit = 50);
-    QCoro::Task<MediaQueryPage> getRecommendedMoviesPage(const QString& sortBy = "Random", const QString& sortOrder = "Ascending", int startIndex = 0, int limit = 50);
+    QCoro::Task<MediaQueryPage> getResumeItemsPage(QString sortBy = "", QString sortOrder = "", int startIndex = 0, int limit = 50);
+    QCoro::Task<MediaQueryPage> getLatestItemsPage(QString sortBy = "DateCreated", QString sortOrder = "Descending", int startIndex = 0, int limit = 50);
+    QCoro::Task<MediaQueryPage> getPlayedItemsPage(QString sortBy = "DatePlayed", QString sortOrder = "Descending", int startIndex = 0, int limit = 50);
+    QCoro::Task<MediaQueryPage> getRecommendedMoviesPage(int startIndex, int limit);
+    QCoro::Task<QList<MediaItem>> resolveCompletedItems(QList<MediaItem> items);
     
-    QCoro::Task<QList<MediaItem>> searchMedia(const QString& searchTerm, const QString& includeItemTypes = "Movie,Series,BoxSet,Person", const QString& sortBy = "", const QString& sortOrder = "Ascending", int limit = 50);
+    QCoro::Task<QList<MediaItem>> searchMedia(QString searchTerm, QString includeItemTypes = "Movie,Series,BoxSet,Person", QString sortBy = "", QString sortOrder = "Ascending", int limit = 50, QStringList libraryIds = {});
 
     QCoro::Task<MediaItem> getItemDetail(QString itemId);
     QCoro::Task<double> getItemCommunityRating(QString itemId);
     QCoro::Task<QList<MediaItem>> getItemsByIds(
         QStringList itemIds, QString fields = QStringLiteral("Overview"));
     
-    QCoro::Task<PlaybackInfo> getPlaybackInfo(QString itemId, bool liveTv = false, QObject* requestContext = nullptr);
+    QCoro::Task<PlaybackInfo> getPlaybackInfo(QString itemId, bool liveTv = false, QObject* requestContext = nullptr,
+                                               VideoTranscodeRequest transcode = {});
     QCoro::Task<void> closeLiveStream(QString liveStreamId);
     QCoro::Task<void> discardPlaybackSources(QList<MediaSourceInfo> sources);
     QCoro::Task<MediaResourceItems> getLiveTvChannels(int limit = 60);
@@ -213,21 +219,27 @@ public:
     void invalidateImageCache(QString itemId, QString imageType,
                               int imageIndex = -1);
     
-    QCoro::Task<QList<MediaItem>> getFavoriteMovies(int limit = 50, const QString& sortBy = "SortName", const QString& sortOrder = "Ascending");
-    QCoro::Task<QList<MediaItem>> getFavoriteSeries(int limit = 50, const QString& sortBy = "SortName", const QString& sortOrder = "Ascending");
-    QCoro::Task<QList<MediaItem>> getFavoriteCollections(int limit = 50, const QString& sortBy = "SortName", const QString& sortOrder = "Ascending");
+    enum class FavoriteFields { Cards, WithPlayback };
+    QCoro::Task<MediaQueryPage> getFavoriteItemsPage(
+        QString type, QString sortBy, QString sortOrder, int startIndex, int limit,
+        FavoriteFields fields = FavoriteFields::WithPlayback);
+    QCoro::Task<QList<MediaItem>> getFavoriteMovies(int limit = 50, QString sortBy = "SortName", QString sortOrder = "Ascending");
+    QCoro::Task<QList<MediaItem>> getFavoriteSeries(int limit = 50, QString sortBy = "SortName", QString sortOrder = "Ascending");
+    QCoro::Task<QList<MediaItem>> getFavoriteCollections(int limit = 50, QString sortBy = "SortName", QString sortOrder = "Ascending");
     
     
-    QCoro::Task<QList<MediaItem>> getFavoritePlaylists(int limit = 50, const QString& sortBy = "SortName", const QString& sortOrder = "Ascending");
-    QCoro::Task<QList<MediaItem>> getFavoriteFolders(int limit = 50, const QString& sortBy = "SortName", const QString& sortOrder = "Ascending");
+    QCoro::Task<QList<MediaItem>> getFavoritePlaylists(int limit = 50, QString sortBy = "SortName", QString sortOrder = "Ascending");
+    QCoro::Task<QList<MediaItem>> getFavoriteFolders(int limit = 50, QString sortBy = "SortName", QString sortOrder = "Ascending");
     
-    QCoro::Task<QList<MediaItem>> getFavoritePeople(int limit = 50, const QString& sortBy = "SortName", const QString& sortOrder = "Ascending");
+    QCoro::Task<QList<MediaItem>> getFavoritePeople(int limit = 50, QString sortBy = "SortName", QString sortOrder = "Ascending");
 
     QString getStreamUrl(const QString& itemId, const QString& mediaSourceId) const;
     QString getStreamUrl(const QString& itemId, const MediaSourceInfo& sourceInfo) const;
+    QString playbackResourceUrl(const QString& resource) const;
 
     QCoro::Task<QString> reportPlaybackStart(QString itemId, QString mediaSourceId, long long positionTicks,
-        QString negotiatedSessionId = {}, bool audio = false, bool canSeek = true, QString liveStreamId = {});
+        QString negotiatedSessionId = {}, bool audio = false, bool canSeek = true, QString liveStreamId = {},
+        bool transcoding = false);
     QCoro::Task<void> reportPlaybackProgress(QString itemId, QString mediaSourceId, long long positionTicks, bool isPaused, QString playSessionId);
     QCoro::Task<void> reportPlaybackStopped(QString itemId, QString mediaSourceId, long long positionTicks, QString playSessionId);
 
@@ -259,11 +271,19 @@ private:
     ServerManager* m_serverManager;
     QNetworkAccessManager* m_imageManager;
     RecommendCache m_recommendCache; 
+    quint64 m_recommendGeneration = 0;
+    QSharedPointer<WatchPreferences> m_recommendPreferences;
     UserViewsCache m_userViewsCache;
     QHash<QString, QString> m_additionalPartOwners;
     QHash<QString, QSharedPointer<ApiClient>> m_liveStreams;
     QHash<QString, QSharedPointer<ApiClient>> m_playbackClients;
-    QHash<QString, QPair<bool, bool>> m_playbackTraits;
+    struct PlaybackTraits {
+        bool audio = false;
+        bool canSeek = true;
+        QString playMethod;
+        QString encodingDeviceId;
+    };
+    QHash<QString, PlaybackTraits> m_playbackTraits;
     QStringList m_playbackClientOrder;
     quint64 m_additionalPartsGeneration = 0;
     quint64 m_userViewsCacheGeneration = 0;
@@ -288,6 +308,7 @@ private:
     
     
     void ensureValidProfile() const;
+    QCoro::Task<WatchPreferences> getWatchPreferences();
     QCoro::Task<MediaQueryPage> fetchItemPage(QString basePath,
                                               int startIndex, int limit,
                                               QString context, QPointer<QObject> requestContext = {});

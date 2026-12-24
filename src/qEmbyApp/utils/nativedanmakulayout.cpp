@@ -32,17 +32,19 @@ Schedule build(QList<DanmakuComment> comments, DanmakuRenderOptions options,
     if (surface.isEmpty() || !options.enabled) {
         return result;
     }
-    std::stable_sort(comments.begin(), comments.end(),
-        [](const DanmakuComment &a, const DanmakuComment &b) {
-            return a.timeMs < b.timeMs;
-        });
+    const auto byTime = [](const DanmakuComment &a, const DanmakuComment &b) {
+        return a.timeMs < b.timeMs;
+    };
+    if (!std::is_sorted(comments.cbegin(), comments.cend(), byTime))
+        std::stable_sort(comments.begin(), comments.end(), byTime);
     const qreal fontScale = std::clamp(options.fontScale, 0.6, 2.4);
     const qreal outline = std::clamp(options.outlineSize, 0.0, 6.0);
     const qreal shadow = std::clamp(options.shadowOffset, 0.0, 4.0);
     const qreal padding = std::ceil(outline + shadow) + 2.0;
     font.setWeight(static_cast<QFont::Weight>(std::clamp(options.fontWeight, 100, 900)));
     font.setPixelSize(qRound(25.0 * fontScale));
-    const qreal rowHeight = std::ceil(QFontMetricsF(font).height() + padding * 2.0 + 2.0);
+    QFontMetricsF metrics(font);
+    const qreal rowHeight = std::ceil(metrics.height() + padding * 2.0 + 2.0);
     const qreal scale = std::max(0.4, std::min(surface.width() / 1920.0,
                                              surface.height() / 1080.0));
     result.rowHeight = rowHeight;
@@ -74,7 +76,7 @@ Schedule build(QList<DanmakuComment> comments, DanmakuRenderOptions options,
             keywords.append(keyword);
         }
     }
-    QHash<QString, int> spriteIds;
+    QHash<QPair<int, QRgb>, QHash<QString, int>> spriteIdsByStyle;
     result.sources.reserve(comments.size());
     for (const DanmakuComment &comment : std::as_const(comments)) {
         if (cancelled->load(std::memory_order_relaxed)) {
@@ -116,35 +118,43 @@ Schedule build(QList<DanmakuComment> comments, DanmakuRenderOptions options,
         const int pixels = std::clamp(qRound((comment.fontLevel > 0
             ? comment.fontLevel : 25) * fontScale), 8, 96);
         const QColor color = comment.color.isValid() ? comment.color : QColor(Qt::white);
-        const QString key = QString::number(pixels) + QLatin1Char(':') +
-            QString::number(color.rgba()) + QLatin1Char(':') + text;
-        int spriteId = spriteIds.value(key, -1);
+        auto &spriteIds = spriteIdsByStyle[{pixels, color.rgba()}];
+        int spriteId = spriteIds.value(text, -1);
         if (spriteId < 0) {
+            if (font.pixelSize() != pixels) {
+                font.setPixelSize(pixels);
+                metrics = QFontMetricsF(font);
+            }
             Sprite sprite;
             sprite.text = text;
             sprite.font = font;
-            sprite.font.setPixelSize(pixels);
             sprite.color = color;
             sprite.outline = outline;
             sprite.shadow = shadow;
             sprite.padding = padding;
-            const QFontMetricsF metrics(sprite.font);
-            const QStringList lines = text.split(QLatin1Char('\n'));
             qreal right = 0.0;
             qreal left = 0.0;
-            for (const QString &line : lines) {
+            const auto measureLine = [&](const QString &line) {
                 const QRectF ink = metrics.tightBoundingRect(line);
                 left = std::min(left, ink.left());
                 right = std::max({right, ink.right(), metrics.horizontalAdvance(line)});
+            };
+            qsizetype lineCount = 1;
+            if (text.contains(QLatin1Char('\n'))) {
+                const auto lines = text.split(QLatin1Char('\n'));
+                lineCount = lines.size();
+                for (const QString &line : lines) measureLine(line);
+            } else {
+                measureLine(text);
             }
             sprite.leftBearing = left;
             sprite.baseline = metrics.ascent();
             sprite.size = QSizeF(std::ceil(right - left + padding * 2.0),
-                std::ceil(metrics.height() + (lines.size() - 1) * metrics.lineSpacing() +
+                std::ceil(metrics.height() + (lineCount - 1) * metrics.lineSpacing() +
                           padding * 2.0));
             spriteId = result.sprites.size();
             result.sprites.append(std::move(sprite));
-            spriteIds.insert(key, spriteId);
+            spriteIds.insert(text, spriteId);
         }
         result.sources.append({motion, static_cast<qreal>(comment.timeMs) + options.offsetMs, spriteId});
     }
@@ -173,23 +183,26 @@ QImage rasterize(const Sprite &sprite, qreal dpr)
     painter.setFont(sprite.font);
     const QFontMetricsF metrics(sprite.font);
     const QStringList lines = sprite.text.split(QLatin1Char('\n'));
-    QPainterPath path;
-    QPointF baseline(sprite.padding - sprite.leftBearing, sprite.padding + sprite.baseline);
-    for (const QString &line : lines) {
-        path.addText(baseline, sprite.font, line);
-        baseline.ry() += metrics.lineSpacing();
-    }
-    if (sprite.shadow > 0.0) {
-        QPainterPath shadowPath = path.translated(sprite.shadow, sprite.shadow);
-        painter.fillPath(shadowPath, QColor(0, 0, 0, qRound(sprite.color.alphaF() * 96)));
-    }
-    if (sprite.outline > 0.0) {
-        painter.strokePath(path, QPen(QColor(0, 0, 0, qRound(sprite.color.alphaF() * 180)),
-            sprite.outline * 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    const QPointF firstBaseline(sprite.padding - sprite.leftBearing, sprite.padding + sprite.baseline);
+    if (sprite.shadow > 0.0 || sprite.outline > 0.0) {
+        QPainterPath path;
+        QPointF baseline = firstBaseline;
+        for (const QString &line : lines) {
+            path.addText(baseline, sprite.font, line);
+            baseline.ry() += metrics.lineSpacing();
+        }
+        if (sprite.shadow > 0.0) {
+            const QPainterPath shadowPath = path.translated(sprite.shadow, sprite.shadow);
+            painter.fillPath(shadowPath, QColor(0, 0, 0, qRound(sprite.color.alphaF() * 96)));
+        }
+        if (sprite.outline > 0.0) {
+            painter.strokePath(path, QPen(QColor(0, 0, 0, qRound(sprite.color.alphaF() * 180)),
+                sprite.outline * 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        }
     }
     
     painter.setPen(sprite.color);
-    baseline = QPointF(sprite.padding - sprite.leftBearing, sprite.padding + sprite.baseline);
+    QPointF baseline = firstBaseline;
     for (const QString &line : lines) {
         painter.drawText(baseline, line);
         baseline.ry() += metrics.lineSpacing();

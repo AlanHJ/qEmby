@@ -1,10 +1,12 @@
 #include "mainwindow.h"
+#include "../plugins/aisubtitlesplugin.h"
 #include <qembycore.h>
 #include "views/public/loginview.h"
 #include "views/media/playerview.h" 
 #include "views/user/homeview.h"
 #include "components/searchcompleterpopup.h"
 #include "components/searchhistorypopup.h"
+#include "components/searchscopelineedit.h"
 #include "managers/thememanager.h" 
 #include "managers/playbackmanager.h"
 #include "managers/searchhistorymanager.h"
@@ -17,6 +19,7 @@
 #include "utils/windowutils.h"
 #include <services/manager/servermanager.h>
 #include <QStackedWidget>
+#include <QShortcut>
 #include <QDebug>
 #include <QApplication>
 #include <QGuiApplication>
@@ -94,8 +97,28 @@ static inline void emulateLeaveEvent(QWidget *widget) {
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
-    WindowUtils::prepareOpenGLComposition(this);
+    if (!WindowUtils::useNativeEmbeddedPlayer()) {
+        WindowUtils::preparePlayerComposition(this);
+    } else {
+        qInfo() << "[MainWindow] Deferring OpenGL composition to embedded PlayerView";
+    }
     m_core = new QEmbyCore(this);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveWindowPlacement);
+    auto *toggleFullscreen = new QShortcut(QKeySequence(Qt::Key_F11), this);
+    connect(toggleFullscreen, &QShortcut::activated, this, [this]() {
+        if (m_windowSizeMode != WindowSizeMode::Home || m_windowTransitioning) return;
+        if (isFullScreen()) showNormal();
+        else showFullScreen();
+    });
+    const auto bindSubtitlePreferences = [](const ServerProfile &profile) {
+        ConfigStore::instance()->setServerScope(profile.url.isEmpty() ? QString() : profile.id, {
+            "ai/subtitles", "ai/provider", "ai/language", "ai/speech_online",
+            "ai/subtitle_appearance", "ai/subtitle_window_geometry", "ai/regenerate_on_playback",
+            "ai/ui/playback_settings_tab", ConfigKeys::PlayerAiKeepSourceSubtitles, QEmbyAiSubtitles::DisplayMode
+        }, QEmbyAiSubtitles::ServerContext);
+    };
+    bindSubtitlePreferences(m_core->serverManager()->activeProfile());
+    connect(m_core->serverManager(), &ServerManager::activeServerChanged, this, bindSubtitlePreferences);
 
     
     m_trayManager = new TrayManager(this);
@@ -288,7 +311,7 @@ MainWindow::MainWindow(QWidget *parent)
     windowBar->setHostWidget(this);
 
     
-    m_globalSearchBox = new QLineEdit(windowBar);
+    m_globalSearchBox = new SearchScopeLineEdit(windowBar);
     m_globalSearchBox->setObjectName("titlebar-search");
     m_globalSearchBox->setPlaceholderText(tr("Search..."));
 #if defined(Q_OS_MACOS) || defined(Q_OS_MAC)
@@ -427,6 +450,17 @@ MainWindow::MainWindow(QWidget *parent)
     m_loginView = new LoginView(m_core, this);
     m_homeView = new HomeView(m_core, this);
     setupGlobalSearchHistory();
+    m_homeView->attachSearchScopePicker(m_globalSearchBox);
+    connect(m_homeView, &HomeView::serverSwitchingChanged, this,
+            [this, backButton, homeButton, favButton](bool switching) {
+                backButton->setDisabled(switching);
+                homeButton->setDisabled(switching);
+                favButton->setDisabled(switching);
+                m_globalSearchBox->setDisabled(switching);
+                m_backClickTimer.invalidate();
+            });
+    connect(m_globalSearchBox, &SearchScopeLineEdit::scopeMenuOpening,
+            this, &MainWindow::hideGlobalSearchTransientUi);
 
     m_viewStack->addWidget(m_loginView);
     m_viewStack->addWidget(m_homeView);
@@ -660,12 +694,16 @@ MainWindow::MainWindow(QWidget *parent)
     
 #ifdef Q_OS_WIN
     
-    connect(ThemeManager::instance(), &ThemeManager::themeChanged, agent,
-            [agent](ThemeManager::Theme theme) {
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this, agent](ThemeManager::Theme theme) {
         const bool applied = agent->setWindowAttribute("dark-mode", theme == ThemeManager::Dark);
         qInfo() << "[MainWindow] Native frame theme | dark:" << (theme == ThemeManager::Dark)
                 << "| applied:" << applied
                 << "| systemBorders:" << agent->windowAttribute("windows-system-border-enabled").toBool();
+        
+        QTimer::singleShot(0, this, [this]() {
+            WindowUtils::suppressNativeFrameBorder(this);
+        });
     });
 #endif
     QString savedThemeMode = ConfigStore::instance()->get<QString>(ConfigKeys::ThemeMode, "system");
@@ -1039,7 +1077,7 @@ void MainWindow::submitGlobalSearch(const QString &query)
 
     hideGlobalSearchTransientUi();
 
-    m_homeView->triggerSearch(trimmedQuery);
+    m_homeView->triggerScopedSearch(trimmedQuery);
     m_globalSearchBox->clear();
     hideGlobalSearchTransientUi();
 }
@@ -1062,9 +1100,10 @@ void MainWindow::applyWindowSizeMode(WindowSizeMode mode)
     if (mode == WindowSizeMode::Login) {
         LayoutUtils::fixWindowToContents(this, QSize(m_defaultWidth, m_defaultHeight));
     } else if (mode == WindowSizeMode::Home) {
-        setMinimumSize(QSize(900, 600).boundedTo(screen()->availableGeometry().size()));
+        WindowUtils::applyMinimumSize(this, WindowUtils::WindowRole::Home);
     }
     WindowUtils::syncNativeMaximizeCapability(this, mode == WindowSizeMode::Home);
+    WindowUtils::suppressNativeFrameBorder(this);
     qInfo() << "[MainWindow] Window size mode | mode:" << static_cast<int>(mode)
             << "| platform:" << QGuiApplication::platformName()
             << "| Qt:" << qVersion()
@@ -1072,6 +1111,37 @@ void MainWindow::applyWindowSizeMode(WindowSizeMode mode)
             << "| size:" << size() << "| state:" << windowState()
             << "| nativeMinimum:" << (windowHandle() ? windowHandle()->minimumSize() : QSize())
             << "| nativeMaximum:" << (windowHandle() ? windowHandle()->maximumSize() : QSize());
+}
+
+void MainWindow::saveWindowPlacement()
+{
+    if (m_windowSizeMode != WindowSizeMode::Home || m_windowTransitioning ||
+        (m_loginWindow && m_showingLoginWindow)) return;
+    const auto current = WindowUtils::capture(this);
+    WindowUtils::remember(WindowUtils::WindowRole::Home, m_beforePlayback.value_or(current));
+    if (m_beforePlayback)
+        WindowUtils::remember(WindowUtils::WindowRole::Embedded, current);
+}
+
+void MainWindow::beginEmbeddedPlayback()
+{
+    ++m_placementGeneration;
+    if (!m_beforePlayback) m_beforePlayback = WindowUtils::capture(this);
+    WindowUtils::applyMinimumSize(this, WindowUtils::WindowRole::Embedded);
+}
+
+void MainWindow::endEmbeddedPlayback()
+{
+    if (!m_beforePlayback) return;
+    WindowUtils::remember(WindowUtils::WindowRole::Embedded, WindowUtils::capture(this));
+    
+    QTimer::singleShot(0, this, [this, generation = ++m_placementGeneration]() {
+        if (generation != m_placementGeneration || !m_beforePlayback) return;
+        const auto home = *m_beforePlayback;
+        m_beforePlayback.reset();
+        WindowUtils::applyMinimumSize(this, WindowUtils::WindowRole::Home, home.geometry);
+        WindowUtils::applyPlacement(this, home);
+    });
 }
 
 void MainWindow::switchStandaloneWindow(bool toHome)
@@ -1083,11 +1153,14 @@ void MainWindow::switchStandaloneWindow(bool toHome)
     m_showingLoginWindow = !toHome;
     if (toHome) {
         m_viewStack->setCurrentWidget(m_homeView);
-        const bool shouldMaximize = ConfigStore::instance()->get<QString>(
-            ConfigKeys::StartupWindowState, "normal") == "maximized";
+        const auto home = WindowUtils::initialPlacement(this, WindowUtils::WindowRole::Home);
+        setWindowState(Qt::WindowNoState);
+        WindowUtils::applyMinimumSize(this, WindowUtils::WindowRole::Home, home.geometry);
+        setGeometry(home.geometry);
         
         
-        setWindowState(shouldMaximize ? Qt::WindowMaximized : Qt::WindowNoState);
+        setWindowState(home.fullscreen ? Qt::WindowFullScreen :
+                       home.maximized ? Qt::WindowMaximized : Qt::WindowNoState);
         showCurrentWindow();
         m_loginWindow->hide();
     } else {
@@ -1118,10 +1191,8 @@ void MainWindow::navigateToHome()
     
     bool reduceAnimations = ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false);
     if (reduceAnimations) {
-        QString windowState = ConfigStore::instance()->get<QString>(
-            ConfigKeys::StartupWindowState, "normal");
-        bool shouldMaximize = (windowState == "maximized");
-
+        const auto home = WindowUtils::initialPlacement(this, WindowUtils::WindowRole::Home);
+        setGeometry(home.geometry);
         applyWindowSizeMode(WindowSizeMode::Home);
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_MAC)
         if (auto* minBtn = findChild<QWidget*>("min-button")) minBtn->show();
@@ -1130,14 +1201,7 @@ void MainWindow::navigateToHome()
 
         m_viewStack->setCurrentWidget(m_homeView);
 
-        const QRect screenGeo = screen()->availableGeometry();
-        const QSize homeSize = QSize(1280, 800).boundedTo(screenGeo.size());
-        
-        
-        setGeometry(QRect(screenGeo.center() - QPoint(homeSize.width() / 2,
-                                                     homeSize.height() / 2), homeSize));
-        if (shouldMaximize)
-            showMaximized();
+        WindowUtils::applyPlacement(this, home);
         m_windowTransitioning = false;
         m_viewStack->setEnabled(true);
         return;
@@ -1157,40 +1221,18 @@ void MainWindow::navigateToHome()
         
 
         
-        QString windowState = ConfigStore::instance()->get<QString>(
-            ConfigKeys::StartupWindowState, "normal");
-        bool shouldMaximize = (windowState == "maximized");
-
+        const auto home = WindowUtils::initialPlacement(this, WindowUtils::WindowRole::Home);
         QRect startGeo = this->geometry();
-        const QRect screenGeo = screen()->availableGeometry();
-        const QSize homeSize = QSize(1280, 800).boundedTo(screenGeo.size());
-        
-        
-        const int targetWidth = homeSize.width();
-        const int targetHeight = homeSize.height();
-        QRect targetGeo(
-            startGeo.x() - (targetWidth - startGeo.width()) / 2,
-            startGeo.y() - (targetHeight - startGeo.height()) / 2,
-            targetWidth, targetHeight);
-
-        
-        if (targetGeo.left() < screenGeo.left())
-            targetGeo.moveLeft(screenGeo.left());
-        if (targetGeo.top() < screenGeo.top())
-            targetGeo.moveTop(screenGeo.top());
-        if (targetGeo.right() > screenGeo.right())
-            targetGeo.moveRight(screenGeo.right());
-        if (targetGeo.bottom() > screenGeo.bottom())
-            targetGeo.moveBottom(screenGeo.bottom());
+        const QRect targetGeo = home.geometry;
 
         auto *geoAnim = new QPropertyAnimation(this, "geometry", this);
         
-        geoAnim->setDuration(shouldMaximize ? 500 : 350);
+        geoAnim->setDuration(home.maximized || home.fullscreen ? 500 : 350);
         geoAnim->setStartValue(startGeo);
         geoAnim->setEndValue(targetGeo);
         geoAnim->setEasingCurve(QEasingCurve::InOutCubic);
 
-        connect(geoAnim, &QPropertyAnimation::finished, this, [this, shouldMaximize]() {
+        connect(geoAnim, &QPropertyAnimation::finished, this, [this, home]() {
             
             applyWindowSizeMode(WindowSizeMode::Home);
             
@@ -1202,10 +1244,7 @@ void MainWindow::navigateToHome()
             
             m_loginView->setGraphicsEffect(nullptr);
 
-            
-            if (shouldMaximize) {
-                showMaximized();
-            }
+            WindowUtils::applyPlacement(this, home);
 
             
             auto *homeOpacity = new QGraphicsOpacityEffect(m_homeView);
@@ -1234,12 +1273,14 @@ void MainWindow::navigateToHome()
 }
 
 void MainWindow::navigateToLogin() {
+    if (!m_loginWindow && (m_windowTransitioning || m_windowSizeMode == WindowSizeMode::Login))
+        return;
+    saveWindowPlacement();
+    m_beforePlayback.reset();
     if (m_loginWindow) {
         switchStandaloneWindow(false);
         return;
     }
-    if (m_windowTransitioning || m_windowSizeMode == WindowSizeMode::Login)
-        return;
     m_windowTransitioning = true;
     m_viewStack->setEnabled(false);
     applyWindowSizeMode(WindowSizeMode::Transition);
@@ -1347,12 +1388,27 @@ void MainWindow::navigateToLogin() {
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_loginView && event->type() == QEvent::Paint && !m_loginPaintLogged) {
+        m_loginPaintLogged = true;
+        const auto *host = m_loginView->window()->windowHandle();
+        qInfo() << "[MainWindow] Login paint | size:" << m_loginView->size()
+                << "| exposed:" << (host && host->isExposed())
+                << "| surfaceType:" << (host ? static_cast<int>(host->surfaceType()) : -1);
+    }
     if (watched == this && (event->type() == QEvent::WinIdChange ||
                            event->type() == QEvent::Show)) {
         
         
         QTimer::singleShot(0, this, [this]() {
             WindowUtils::syncNativeMaximizeCapability(this, m_windowSizeMode == WindowSizeMode::Home);
+            WindowUtils::suppressNativeFrameBorder(this);
+        });
+    }
+    if (watched == this && (event->type() == QEvent::WindowActivate ||
+                           event->type() == QEvent::WindowDeactivate ||
+                           event->type() == QEvent::WindowStateChange)) {
+        QTimer::singleShot(0, this, [this]() {
+            WindowUtils::suppressNativeFrameBorder(this);
         });
     }
     if (watched == this && event->type() == QEvent::LayoutRequest &&
@@ -1476,6 +1532,17 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 
     return QMainWindow::eventFilter(watched, event);
 }
+
+#ifdef Q_OS_WIN
+bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
+{
+    if (WindowUtils::VideoResize::isSizingMessage(message) && m_homeView) {
+        auto *player = m_homeView->activePlayerView();
+        if (player && player->handleWindowSizing(message, result)) return true;
+    }
+    return QMainWindow::nativeEvent(type, message, result);
+}
+#endif
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {

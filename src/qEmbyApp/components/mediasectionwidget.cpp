@@ -94,6 +94,15 @@ void MediaSectionWidget::setTileSize(const QSize &size) {
     m_gallery->setTileSize(size);
 }
 
+void MediaSectionWidget::setSectionLayout(int horizontalMargin, int topMargin, int titleSpacing) {
+    const auto *delegate = qobject_cast<MediaCardDelegate *>(m_gallery->listView()->itemDelegate());
+    const int padding = delegate ? delegate->contentPadding() : 0;
+    const int inset = qMin(horizontalMargin, padding);
+    layout()->setContentsMargins(horizontalMargin - inset, topMargin, horizontalMargin - inset, 0);
+    m_headerLayout->setContentsMargins(inset, 0, inset, 0);
+    layout()->setSpacing(qMax(0, titleSpacing - padding));
+}
+
 int MediaSectionWidget::galleryBottomInset() const {
     auto *view = m_gallery->listView();
     auto *delegate = qobject_cast<MediaCardDelegate *>(view->itemDelegate());

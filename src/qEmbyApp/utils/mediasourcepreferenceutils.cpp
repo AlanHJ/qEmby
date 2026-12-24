@@ -382,6 +382,36 @@ QList<SortCriterion> collectFollowingSortCriteria(const QList<ParsedRule> &rules
 
 namespace MediaSourcePreferenceUtils {
 
+bool hasReadySingleSource(const QList<MediaSourceInfo> &sources) {
+    return sources.size() == 1 && !sources.first().id.isEmpty() && hasAudioTracks(sources.first());
+}
+
+bool hasAudioTracks(const MediaSourceInfo &source) {
+    return std::any_of(source.mediaStreams.cbegin(), source.mediaStreams.cend(),
+                       [](const MediaStreamInfo &stream) {
+                           return stream.type == QStringLiteral("Audio") && stream.index >= 0;
+                       });
+}
+
+bool completeAudioTracks(QList<MediaSourceInfo> &sources,
+                         const QList<MediaSourceInfo> &fallback) {
+    bool complete = !sources.isEmpty();
+    for (auto &source : sources) {
+        if (hasAudioTracks(source))
+            continue;
+        
+        for (const auto &candidate : fallback) {
+            if (!source.id.isEmpty() && source.id == candidate.id && hasAudioTracks(candidate)) {
+                source.mediaStreams = candidate.mediaStreams;
+                break;
+            }
+        }
+        if (!hasAudioTracks(source))
+            complete = false;
+    }
+    return complete;
+}
+
 QStringList splitPreferredVersionRules(const QString &rawRules) {
     QString normalizedRules = rawRules;
     normalizedRules.replace(QChar(0xFF0C), QChar(','));

@@ -2,14 +2,18 @@
 #define SUBTITLESTYLEUTILS_H
 
 #include <QString>
+#include <QVariant>
 
 class MpvController;
 
 namespace SubtitleStyleUtils {
 
 bool isSubtitleStyleKey(const QString &key);
+bool isAssTrack(const QVariantList &tracks, int trackId);
+const QVariantMap &danmakuPrimarySubtitleOptions();
 void applyToController(MpvController *controller,
-                       bool protectPrimarySubtitleForDanmaku = false);
+                       bool danmakuOnPrimary = false,
+                       bool contentIsAss = false);
 
 } 
 

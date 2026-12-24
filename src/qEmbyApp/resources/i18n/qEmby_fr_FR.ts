@@ -349,28 +349,28 @@ Erreur : </translation>
 <context>
     <name>DetailActionWidget</name>
     <message>
-        <source>▶ Resume</source>
-        <translation>▶ Reprendre</translation>
+        <source>Resume</source>
+        <translation>Reprendre</translation>
     </message>
     <message>
-        <source>▶ Play</source>
-        <translation>▶ Jouer</translation>
+        <source>Play</source>
+        <translation>Jouer</translation>
     </message>
     <message>
-        <source>↺ Play from Beginning</source>
-        <translation>↺ Lire depuis le début</translation>
+        <source>Play from Beginning</source>
+        <translation>Lire depuis le début</translation>
     </message>
     <message>
-        <source>▶ Resume %1</source>
-        <translation>▶ Reprendre %1</translation>
+        <source>Resume %1</source>
+        <translation>Reprendre %1</translation>
     </message>
     <message>
-        <source>↺ Restart %1</source>
-        <translation>↺ Redémarrer %1</translation>
+        <source>Restart %1</source>
+        <translation>Redémarrer %1</translation>
     </message>
     <message>
-        <source>▶ Play %1</source>
-        <translation>▶ Jouer %1</translation>
+        <source>Play %1</source>
+        <translation>Jouer %1</translation>
     </message>
     <message>
         <source>%1 remaining</source>
@@ -1878,10 +1878,38 @@ Sélectionnez un fichier, collez URL d'une image ou faites-en glisser une.</tran
         <source>Fullscreen</source>
         <translation>Plein écran</translation>
     </message>
+    <message>
+        <source>mpv Information</source>
+        <translation>Informations mpv</translation>
+    </message>
+    <message>
+        <source>Render Backend</source>
+        <translation>Moteur de rendu</translation>
+    </message>
+    <message>
+        <source>mpv Version</source>
+        <translation>Version de mpv</translation>
+    </message>
+    <message>
+        <source>Decoder Priority</source>
+        <translation>Priorité des décodeurs</translation>
+    </message>
+    <message>
+        <source>Video Sync Mode</source>
+        <translation>Mode de synchronisation vidéo</translation>
+    </message>
+    <message>
+        <source>Active Shaders</source>
+        <translation>Shaders actifs</translation>
+    </message>
 </context>
 
 <context>
     <name>SettingsView</name>
+    <message>
+        <source> Plugins</source>
+        <translation> Extensions</translation>
+    </message>
     <message>
         <source>Settings</source>
         <translation>Paramètres</translation>
@@ -1905,6 +1933,153 @@ Sélectionnez un fichier, collez URL d'une image ou faites-en glisser une.</tran
     <message>
         <source> About</source>
         <translation> À propos</translation>
+    </message>
+</context>
+
+<context>
+    <name>PagePlugins</name>
+    <message>
+        <source>Enable %1</source>
+        <translation>Activer %1</translation>
+    </message>
+    <message>
+        <source>Playback changes apply when you open a new player.</source>
+        <translation>La modification prendra effet à l’ouverture d’un nouveau lecteur.</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Extensions</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>Installée</translation>
+    </message>
+    <message>
+        <source>AI subtitles</source>
+        <translation>Sous-titres IA</translation>
+    </message>
+    <message>
+        <source>Not installed</source>
+        <translation>Non installée</translation>
+    </message>
+    <message>
+        <source>Place qEmbyAiSubtitles in the application's plugin folder and restart qEmby.</source>
+        <translation>Placez qEmbyAiSubtitles dans le dossier des extensions de l’application et redémarrez qEmby.</translation>
+    </message>
+    <message>
+        <source>This plugin has no settings.</source>
+        <translation>Cette extension n’a aucun paramètre.</translation>
+    </message>
+    <message>
+        <source>Translate existing subtitles or create them from speech using online or local recognition.</source>
+        <translation>Traduisez les sous-titres existants ou créez-en grâce à la reconnaissance vocale en ligne ou locale.</translation>
+    </message>
+</context>
+<context>
+    <name>WhisperRuntimeSettings</name>
+    <message>
+        <source>Whisper runtime</source>
+        <translation>Environnement Whisper</translation>
+    </message>
+    <message>
+        <source>With the CUDA runtime installed, local recognition prefers a supported NVIDIA GPU and falls back to the CPU with automatic thread allocation.</source>
+        <translation>Avec CUDA installé, la reconnaissance locale privilégie un GPU NVIDIA compatible. Si l’accélération échoue, elle tente d’utiliser le processeur avec un nombre de threads automatique.</translation>
+    </message>
+    <message>
+        <source>Whisper backend</source>
+        <translation>Moteur Whisper</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>CPU</translation>
+    </message>
+    <message>
+        <source>NVIDIA CUDA 12.4 (recommended)</source>
+        <translation>NVIDIA CUDA 12.4 (recommandé)</translation>
+    </message>
+    <message>
+        <source>Installed · %1 · %2</source>
+        <translation>Installé · %1 · %2</translation>
+    </message>
+    <message>
+        <source>Incomplete installation · %1</source>
+        <translation>Installation incomplète · %1</translation>
+    </message>
+    <message>
+        <source>NVIDIA CUDA 12.4</source>
+        <translation>NVIDIA CUDA 12.4</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation>Rechercher les mises à jour</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Recherche de mises à jour…</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Delete Whisper runtime</source>
+        <translation>Supprimer l’environnement Whisper</translation>
+    </message>
+    <message>
+        <source>Delete the %1 runtime? Downloaded models will be kept.</source>
+        <translation>Supprimer l’environnement %1 ? Les modèles téléchargés seront conservés.</translation>
+    </message>
+    <message>
+        <source>Whisper is in use. Close all qEmby instances, then reopen qEmby and delete it before starting local recognition.</source>
+        <translation>Whisper est en cours d’utilisation. Fermez toutes les instances de qEmby, puis rouvrez qEmby et supprimez-le avant de lancer la reconnaissance locale.</translation>
+    </message>
+    <message>
+        <source>Could not delete the Whisper runtime. Try again.</source>
+        <translation>Impossible de supprimer l’environnement Whisper. Réessayez.</translation>
+    </message>
+    <message>
+        <source>Could not check for Whisper runtime updates. Try again.</source>
+        <translation>Impossible de rechercher les mises à jour de Whisper. Réessayez.</translation>
+    </message>
+    <message>
+        <source>No newer official release was found for this Whisper package.</source>
+        <translation>Aucune nouvelle version officielle n’a été trouvée pour ce paquet Whisper.</translation>
+    </message>
+    <message>
+        <source>Official Whisper %1 is available. A compatible qEmby update is required to install it.</source>
+        <translation>La version officielle %1 de Whisper est disponible. Une mise à jour compatible de qEmby est nécessaire pour l’installer.</translation>
+    </message>
+    <message>
+        <source>Ready to install · %1 · %2</source>
+        <translation>Prêt à installer · %1 · %2</translation>
+    </message>
+    <message>
+        <source>Downloading the Whisper runtime…</source>
+        <translation>Téléchargement de l’environnement Whisper…</translation>
+    </message>
+    <message>
+        <source>Downloading the %1 runtime · %2%</source>
+        <translation>Téléchargement de l’environnement %1 · %2 %</translation>
+    </message>
+    <message>
+        <source>Verifying and installing the Whisper runtime…</source>
+        <translation>Vérification et installation de l’environnement Whisper…</translation>
+    </message>
+    <message>
+        <source>Installed · %1. Restart qEmby to use the runtime.</source>
+        <translation>Installé · %1. Redémarrez qEmby pour utiliser cet environnement.</translation>
+    </message>
+    <message>
+        <source>Could not install the Whisper runtime. Try again.</source>
+        <translation>Impossible d’installer l’environnement Whisper. Réessayez.</translation>
+    </message>
+    <message>
+        <source>Install runtime</source>
+        <translation>Installer l’environnement</translation>
     </message>
 </context>
 
@@ -2057,6 +2232,46 @@ Cette opération supprimera le fichier journal actuel ainsi que les sauvegardes 
     <message>
         <source>Rendering backend used by the player engine</source>
         <translation>Moteur de rendu utilisé par le lecteur</translation>
+    </message>
+    <message>
+        <source>Configure…</source>
+        <translation>Configurer…</translation>
+    </message>
+    <message>
+        <source>Configure decoder priority and software fallback</source>
+        <translation>Configurer la priorité des décodeurs et le repli logiciel</translation>
+    </message>
+    <message>
+        <source>Rendering GPU</source>
+        <translation>GPU de rendu</translation>
+    </message>
+    <message>
+        <source>The GPU preference applies after restarting qEmby</source>
+        <translation>La préférence GPU s’applique après le redémarrage de qEmby</translation>
+    </message>
+    <message>
+        <source>Power Saving</source>
+        <translation>Économie d’énergie</translation>
+    </message>
+    <message>
+        <source>High Performance</source>
+        <translation>Haute performance</translation>
+    </message>
+    <message>
+        <source>OpenGL</source>
+        <translation>OpenGL</translation>
+    </message>
+    <message>
+        <source>Direct3D 11</source>
+        <translation>Direct3D 11</translation>
+    </message>
+    <message>
+        <source>Video Rendering Backend</source>
+        <translation>Moteur de rendu vidéo</translation>
+    </message>
+    <message>
+        <source>The selected backend applies after restarting qEmby</source>
+        <translation>Le moteur sélectionné s’applique après le redémarrage de qEmby</translation>
     </message>
 </context>
 
@@ -2327,12 +2542,12 @@ Cette opération supprimera le fichier journal actuel ainsi que les sauvegardes 
         <translation>Erreur lors du chargement des épisodes</translation>
     </message>
     <message>
-        <source>▶ Play</source>
-        <translation>▶ Jouer</translation>
+        <source>Play</source>
+        <translation>Jouer</translation>
     </message>
     <message>
-        <source>▶ Continue E%1</source>
-        <translation>▶ Continuer E%1</translation>
+        <source>Continue E%1</source>
+        <translation>Continuer E%1</translation>
     </message>
     <message>
         <source>0 Episodes</source>
@@ -2357,6 +2572,10 @@ Cette opération supprimera le fichier journal actuel ainsi que les sauvegardes 
     <message>
         <source>OpenGL rendering initialization failed.</source>
         <translation>Échec de l'initialisation du rendu OpenGL.</translation>
+    </message>
+    <message>
+        <source>Direct3D 11 rendering initialization failed.</source>
+        <translation>L’initialisation du rendu Direct3D 11 a échoué.</translation>
     </message>
 </context>
 
@@ -2443,14 +2662,6 @@ Cette opération supprimera le fichier journal actuel ainsi que les sauvegardes 
         <translation>Réduisez les transitions entre les pages et les effets au survol pour améliorer les performances</translation>
     </message>
     <message>
-        <source>Snapshot Navigation</source>
-        <translation>Navigation par aperçus</translation>
-    </message>
-    <message>
-        <source>Use static screenshots during page transitions for smoother animation on complex views</source>
-        <translation>Utilisez des captures d'écran statiques lors des transitions entre les pages pour obtenir des animations plus fluides sur les vues complexes</translation>
-    </message>
-    <message>
         <source>Enable Search History</source>
         <translation>Activer l'historique de recherche</translation>
     </message>
@@ -2505,6 +2716,30 @@ Cette action ne peut pas être annulée.</translation>
     <message>
         <source>Auto</source>
         <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Auto (copy-back, default)</source>
+        <translation>Automatique (copie en mémoire, par défaut)</translation>
+    </message>
+    <message>
+        <source>Auto (allow direct decoding)</source>
+        <translation>Automatique (décodage direct autorisé)</translation>
+    </message>
+    <message>
+        <source>VideoToolbox</source>
+        <translation>VideoToolbox</translation>
+    </message>
+    <message>
+        <source>VA-API</source>
+        <translation>VA-API</translation>
+    </message>
+    <message>
+        <source>NVDEC (NVIDIA)</source>
+        <translation>NVDEC (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>Configured (%1)</source>
+        <translation>Valeur configurée (%1)</translation>
     </message>
     <message>
         <source>D3D11VA</source>
@@ -2793,6 +3028,14 @@ Cette action ne peut pas être annulée.</translation>
     <message>
         <source>Open video in a separate detached window</source>
         <translation>Ouvrir la vidéo dans une fenêtre séparée</translation>
+    </message>
+    <message>
+        <source>Keep video aspect ratio when resizing</source>
+        <translation>Conserver les proportions de la vidéo lors du redimensionnement</translation>
+    </message>
+    <message>
+        <source>Drag a window edge or corner to resize both dimensions to match the current video</source>
+        <translation>Faites glisser un bord ou un coin de la fenêtre pour adapter ses dimensions aux proportions de la vidéo en cours</translation>
     </message>
     <message>
         <source>Volume Normalization</source>
@@ -7223,6 +7466,10 @@ Taille: %5</translation>
 <context>
     <name>PlayerView</name>
     <message>
+        <source>AI subtitles</source>
+        <translation>Sous-titres par IA</translation>
+    </message>
+    <message>
         <source>Danmaku</source>
         <translation>Danmaku</translation>
     </message>
@@ -7411,6 +7658,10 @@ Commentaires: %4</translation>
     <message>
         <source>Danmaku Hidden</source>
         <translation>Danmaku caché</translation>
+    </message>
+    <message>
+        <source>ASS danmaku is unavailable with the current mpv subtitle settings.</source>
+        <translation>Le danmaku ASS est indisponible avec les réglages de sous-titres mpv actuels.</translation>
     </message>
 </context>
 
@@ -8284,6 +8535,18 @@ Adresse: %2</translation>
         <source>Shadow Offset</source>
         <translation>Décalage de l'ombre</translation>
     </message>
+    <message>
+        <source>ASS Subtitles</source>
+        <translation>Sous-titres ASS</translation>
+    </message>
+    <message>
+        <source>Override ASS Styles</source>
+        <translation>Remplacer les styles ASS</translation>
+    </message>
+    <message>
+        <source>The selected mode controls which styles apply. mpv.conf takes priority.</source>
+        <translation>Le mode choisi détermine les styles appliqués. mpv.conf est prioritaire.</translation>
+    </message>
 </context>
 
 <context>
@@ -8319,6 +8582,22 @@ Adresse: %2</translation>
     <message>
         <source>Choose whether recent movies and season or episode switching appear in the right sidebar or the bottom HUD</source>
         <translation>Choisissez si les films récents et le changement de saison ou d'épisode s'affichent dans la barre latérale droite ou dans l'interface en bas de l'écran</translation>
+    </message>
+    <message>
+        <source>Override ASS Subtitle Styles</source>
+        <translation>Remplacer les styles des sous-titres ASS</translation>
+    </message>
+    <message>
+        <source>Keep native ASS effects and styles by default; enable to apply custom subtitle settings (mpv.conf takes highest priority)</source>
+        <translation>Conserve par défaut les styles et effets ASS. Activez cette option pour personnaliser les sous-titres ASS (mpv.conf est prioritaire).</translation>
+    </message>
+    <message>
+        <source>ASS Override Mode</source>
+        <translation>Mode de remplacement des styles ASS</translation>
+    </message>
+    <message>
+        <source>Choose how custom subtitle settings override ASS subtitles when enabled</source>
+        <translation>Choisissez comment les réglages personnalisés s’appliquent aux sous-titres ASS.</translation>
     </message>
 </context>
 
@@ -8484,6 +8763,1395 @@ Adresse: %2</translation>
     <message>
         <source>Unable to load media. Please check your connection and try again.</source>
         <translation>Impossible de charger les médias. Vérifiez votre connexion et réessayez.</translation>
+    </message>
+</context>
+<context>
+    <name>AiSubtitleSettings</name>
+    <message>
+        <source>Manage…</source>
+        <translation>Gérer…</translation>
+    </message>
+    <message>
+        <source>Generated subtitles</source>
+        <translation>Sous-titres générés</translation>
+    </message>
+    <message>
+        <source>Browse and delete saved subtitle intervals by media.</source>
+        <translation>Consulter et supprimer les intervalles de sous-titres enregistrés par média.</translation>
+    </message>
+    <message>
+        <source>Local speech recognition</source>
+        <translation>Reconnaissance vocale locale</translation>
+    </message>
+    <message>
+        <source>Install the Whisper runtime above, then restart qEmby to manage local models.</source>
+        <translation>Installez l’environnement Whisper ci-dessus, puis redémarrez qEmby pour gérer les modèles locaux.</translation>
+    </message>
+    <message>
+        <source>Add provider</source>
+        <translation>Ajouter un fournisseur</translation>
+    </message>
+    <message>
+        <source>Translation providers</source>
+        <translation>Fournisseurs de traduction</translation>
+    </message>
+    <message>
+        <source>Enable one provider to use it for AI subtitles.</source>
+        <translation>Activez un fournisseur pour traduire les sous-titres par IA.</translation>
+    </message>
+    <message>
+        <source>Enable subtitles</source>
+        <translation>Activer les sous-titres</translation>
+    </message>
+    <message>
+        <source>Send subtitle or transcribed dialogue to the selected provider for translation.</source>
+        <translation>Envoyer les sous-titres ou les dialogues transcrits au fournisseur sélectionné pour traduction.</translation>
+    </message>
+    <message>
+        <source>System language</source>
+        <translation>Langue du système</translation>
+    </message>
+    <message>
+        <source>Simplified Chinese</source>
+        <translation>Chinois simplifié</translation>
+    </message>
+    <message>
+        <source>Traditional Chinese</source>
+        <translation>Chinois traditionnel</translation>
+    </message>
+    <message>
+        <source>English</source>
+        <translation>Anglais</translation>
+    </message>
+    <message>
+        <source>Japanese</source>
+        <translation>Japonais</translation>
+    </message>
+    <message>
+        <source>Korean</source>
+        <translation>Coréen</translation>
+    </message>
+    <message>
+        <source>French</source>
+        <translation>Français</translation>
+    </message>
+    <message>
+        <source>German</source>
+        <translation>Allemand</translation>
+    </message>
+    <message>
+        <source>Spanish</source>
+        <translation>Espagnol</translation>
+    </message>
+    <message>
+        <source>Translate into</source>
+        <translation>Traduire en</translation>
+    </message>
+    <message>
+        <source>Local</source>
+        <translation>Local</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>En ligne</translation>
+    </message>
+    <message>
+        <source>Speech recognition model</source>
+        <translation>Modèle de reconnaissance vocale</translation>
+    </message>
+    <message>
+        <source>Choose how to recognize speech when the video has no text subtitles.</source>
+        <translation>Choisissez le mode de reconnaissance vocale lorsque la vidéo ne possède pas de sous-titres textuels.</translation>
+    </message>
+    <message>
+        <source>Online speech recognition</source>
+        <translation>Reconnaissance vocale en ligne</translation>
+    </message>
+    <message>
+        <source>Configure…</source>
+        <translation>Configurer…</translation>
+    </message>
+    <message>
+        <source>%1 · Audio clips are sent to this service in online mode.</source>
+        <translation>%1 · En mode en ligne, les extraits audio sont envoyés à ce service.</translation>
+    </message>
+    <message>
+        <source>%1 · Setup required</source>
+        <translation>%1 · Configuration requise</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>Modifier</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <source>Enable %1</source>
+        <translation>Activer %1</translation>
+    </message>
+    <message>
+        <source>Remove provider</source>
+        <translation>Supprimer le fournisseur</translation>
+    </message>
+    <message>
+        <source>Remove %1 and its saved API key?</source>
+        <translation>Supprimer %1 et sa clé API enregistrée ?</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>This plugin build does not provide local speech recognition.</source>
+        <translation>Cette version de l’extension ne prend pas en charge la reconnaissance vocale locale.</translation>
+    </message>
+</context>
+<context>
+    <name>AiProvider</name>
+    <message>
+        <source>Enter a valid API base URL.</source>
+        <translation>Saisissez une URL de base d’API valide.</translation>
+    </message>
+    <message>
+        <source>Enter the provider's API key under Settings → Plugins → AI subtitles.</source>
+        <translation>Saisissez la clé API du fournisseur dans Paramètres → Extensions → Sous-titres IA.</translation>
+    </message>
+    <message>
+        <source>Enter a provider name and model ID.</source>
+        <translation>Saisissez un nom de fournisseur et un identifiant de modèle.</translation>
+    </message>
+    <message>
+        <source>OpenAI</source>
+        <translation>OpenAI</translation>
+    </message>
+    <message>
+        <source>DeepSeek</source>
+        <translation>DeepSeek</translation>
+    </message>
+    <message>
+        <source>Qwen (Alibaba Cloud)</source>
+        <translation>Qwen (Alibaba Cloud)</translation>
+    </message>
+    <message>
+        <source>Google Gemini</source>
+        <translation>Google Gemini</translation>
+    </message>
+    <message>
+        <source>Anthropic</source>
+        <translation>Anthropic</translation>
+    </message>
+    <message>
+        <source>Ollama</source>
+        <translation>Ollama</translation>
+    </message>
+    <message>
+        <source>Custom (OpenAI compatible)</source>
+        <translation>Personnalisé (compatible OpenAI)</translation>
+    </message>
+</context>
+<context>
+    <name>AiSubtitleTranslator</name>
+    <message>
+        <source>Could not fetch models (HTTP %1). You can enter a model ID manually.</source>
+        <translation>Impossible de récupérer les modèles (HTTP %1). Vous pouvez saisir un identifiant manuellement.</translation>
+    </message>
+    <message>
+        <source>Could not reach the provider. You can enter a model ID manually.</source>
+        <translation>Impossible de joindre le fournisseur. Vous pouvez saisir un identifiant de modèle manuellement.</translation>
+    </message>
+    <message>
+        <source>AI translation failed (HTTP %1). Check the provider, model and API key.</source>
+        <translation>Échec de la traduction (HTTP %1). Vérifiez le fournisseur, le modèle et la clé API.</translation>
+    </message>
+    <message>
+        <source>Could not reach the AI provider.</source>
+        <translation>Impossible de joindre le fournisseur d’IA.</translation>
+    </message>
+    <message>
+        <source>The AI provider returned no translated text.</source>
+        <translation>Le fournisseur d’IA n’a renvoyé aucune traduction.</translation>
+    </message>
+</context>
+<context>
+    <name>SpeechRecognition</name>
+    <message>
+        <source>Could not read the selected audio track for speech recognition.</source>
+        <translation>Impossible de lire la piste audio sélectionnée pour la reconnaissance vocale.</translation>
+    </message>
+    <message>
+        <source>Could not load the Whisper model. Select a compatible GGML model under Settings → Plugins → AI subtitles.</source>
+        <translation>Impossible de charger le modèle Whisper. Sélectionnez un modèle GGML compatible dans Paramètres → Extensions → Sous-titres IA.</translation>
+    </message>
+    <message>
+        <source>The local speech recognizer could not transcribe this audio.</source>
+        <translation>Le moteur local n’a pas pu transcrire cet extrait audio.</translation>
+    </message>
+</context>
+<context>
+    <name>PlayerAiSubtitleController</name>
+    <message>
+        <source>Floating subtitle settings</source>
+        <translation>Paramètres des sous-titres flottants</translation>
+    </message>
+    <message>
+        <source>AI subtitle preview</source>
+        <translation>Aperçu des sous-titres IA</translation>
+    </message>
+    <message>
+        <source>Audio %1 · Online %2</source>
+        <translation>Piste audio %1 · En ligne %2</translation>
+    </message>
+    <message>
+        <source>Audio %1 · Whisper %2</source>
+        <translation>Piste audio %1 · Whisper %2</translation>
+    </message>
+    <message>
+        <source>Subtitle %1 · Translate to %2</source>
+        <translation>Piste de sous-titres %1 · Traduction vers %2</translation>
+    </message>
+    <message>
+        <source>Drag this window to position AI subtitles</source>
+        <translation>Faites glisser la fenêtre pour placer les sous-titres IA</translation>
+    </message>
+    <message>
+        <source>Open Settings → Plugins → AI subtitles to install Whisper or select Online.</source>
+        <translation>Ouvrez Paramètres → Extensions → Sous-titres IA pour installer Whisper ou choisir le mode en ligne.</translation>
+    </message>
+    <message>
+        <source>The player could not capture buffered audio for recognition.</source>
+        <translation>Impossible d’extraire l’audio en mémoire tampon pour la reconnaissance vocale.</translation>
+    </message>
+    <message>
+        <source>Enable a translation provider under Settings → Plugins → AI subtitles.</source>
+        <translation>Activez un fournisseur de traduction dans Paramètres → Extensions → Sous-titres IA.</translation>
+    </message>
+    <message>
+        <source>Download or select a Whisper model under Settings → Plugins → AI subtitles.</source>
+        <translation>Téléchargez ou sélectionnez un modèle Whisper dans Paramètres → Extensions → Sous-titres IA.</translation>
+    </message>
+</context>
+<context>
+    <name>OnlineSpeechClient</name>
+    <message>
+        <source>Online speech recognition failed (HTTP %1).</source>
+        <translation>Échec de la reconnaissance vocale en ligne (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not reach the speech recognition service.</source>
+        <translation>Impossible de joindre le service de reconnaissance vocale.</translation>
+    </message>
+    <message>
+        <source>The service returned an invalid speech recognition response.</source>
+        <translation>Le service a renvoyé une réponse de reconnaissance vocale non valide.</translation>
+    </message>
+</context>
+<context>
+    <name>SpeechProvider</name>
+    <message>
+        <source>DeepSeek</source>
+        <translation>DeepSeek</translation>
+    </message>
+    <message>
+        <source>OpenAI</source>
+        <translation>OpenAI</translation>
+    </message>
+    <message>
+        <source>Custom (OpenAI compatible)</source>
+        <translation>Personnalisé (compatible OpenAI)</translation>
+    </message>
+    <message>
+        <source>Enter a valid transcription API URL.</source>
+        <translation>Saisissez une URL d’API de transcription valide.</translation>
+    </message>
+    <message>
+        <source>Enter a transcription model ID.</source>
+        <translation>Saisissez un identifiant de modèle de transcription.</translation>
+    </message>
+    <message>
+        <source>The inherited API key is unavailable for this address. Choose another key source.</source>
+        <translation>La clé API héritée est indisponible pour cette adresse. Choisissez une autre source de clé.</translation>
+    </message>
+    <message>
+        <source>Configure an API key in the online speech settings.</source>
+        <translation>Configurez une clé API dans les paramètres de reconnaissance vocale en ligne.</translation>
+    </message>
+</context>
+<context>
+    <name>SpeechProviderDialog</name>
+    <message>
+        <source>Online speech recognition</source>
+        <translation>Reconnaissance vocale en ligne</translation>
+    </message>
+    <message>
+        <source>For example, %1</source>
+        <translation>Par exemple, %1</translation>
+    </message>
+    <message>
+        <source>Speech service</source>
+        <translation>Service de reconnaissance vocale</translation>
+    </message>
+    <message>
+        <source>Transcription API URL</source>
+        <translation>URL de l’API de transcription</translation>
+    </message>
+    <message>
+        <source>Transcription model</source>
+        <translation>Modèle de transcription</translation>
+    </message>
+    <message>
+        <source>API key source</source>
+        <translation>Source de la clé API</translation>
+    </message>
+    <message>
+        <source>API key</source>
+        <translation>Clé API</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+    <message>
+        <source>Optional for custom services</source>
+        <translation>Facultatif pour les services personnalisés</translation>
+    </message>
+    <message>
+        <source>Could not encrypt and save the API key.</source>
+        <translation>Impossible de chiffrer et d’enregistrer la clé API.</translation>
+    </message>
+    <message>
+        <source>Separate API key</source>
+        <translation>Utiliser une clé API distincte</translation>
+    </message>
+    <message>
+        <source>Inherit from %1</source>
+        <translation>Hériter de %1</translation>
+    </message>
+    <message>
+        <source>Inherited key unavailable</source>
+        <translation>Clé héritée indisponible</translation>
+    </message>
+    <message>
+        <source>Keys can be inherited from a saved provider with the same API origin.</source>
+        <translation>Vous pouvez hériter de la clé d’un fournisseur enregistré dont l’API a la même origine.</translation>
+    </message>
+</context>
+<context>
+    <name>AiProviderDialog</name>
+    <message>
+        <source>Add provider</source>
+        <translation>Ajouter un fournisseur</translation>
+    </message>
+    <message>
+        <source>Edit provider</source>
+        <translation>Modifier le fournisseur</translation>
+    </message>
+    <message>
+        <source>Select or enter a model ID</source>
+        <translation>Sélectionner ou saisir un identifiant de modèle</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>Actualiser les modèles</translation>
+    </message>
+    <message>
+        <source>Provider type</source>
+        <translation>Type de fournisseur</translation>
+    </message>
+    <message>
+        <source>Provider name</source>
+        <translation>Nom du fournisseur</translation>
+    </message>
+    <message>
+        <source>API base URL</source>
+        <translation>URL de base de l’API</translation>
+    </message>
+    <message>
+        <source>API key</source>
+        <translation>Clé API</translation>
+    </message>
+    <message>
+        <source>Show API key</source>
+        <translation>Afficher la clé API</translation>
+    </message>
+    <message>
+        <source>Hide API key</source>
+        <translation>Masquer la clé API</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Modèle</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Tester la connexion</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+    <message>
+        <source>No models were returned. Enter a model ID manually.</source>
+        <translation>Aucun modèle renvoyé. Saisissez un identifiant de modèle.</translation>
+    </message>
+    <message>
+        <source>Available models: %1</source>
+        <translation>Modèles disponibles : %1</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>Test de connexion en cours…</translation>
+    </message>
+    <message>
+        <source>Hello, welcome back.</source>
+        <translation>Bonjour, ravi de vous revoir.</translation>
+    </message>
+    <message>
+        <source>Test translation: %1</source>
+        <translation>Traduction du test : %1</translation>
+    </message>
+    <message>
+        <source>Could not encrypt and save the API key.</source>
+        <translation>Impossible de chiffrer et d’enregistrer la clé API.</translation>
+    </message>
+    <message>
+        <source>Fetching models…</source>
+        <translation>Récupération des modèles…</translation>
+    </message>
+</context>
+<context>
+    <name>WhisperModelSettings</name>
+    <message>
+        <source>%1 · memory estimate %2</source>
+        <translation>%1 · mémoire indicative %2</translation>
+    </message>
+    <message>
+        <source>Lightest model, prioritizes speed</source>
+        <translation>Modèle le plus léger, priorité à la vitesse</translation>
+    </message>
+    <message>
+        <source>Recommended starting model for playback</source>
+        <translation>Modèle conseillé pour commencer pendant la lecture</translation>
+    </message>
+    <message>
+        <source>Try when Base is inaccurate</source>
+        <translation>À essayer lorsque Base manque de précision</translation>
+    </message>
+    <message>
+        <source>Prioritizes accuracy and needs more processing time</source>
+        <translation>Privilégie la précision, avec un temps de traitement plus long</translation>
+    </message>
+    <message>
+        <source>Faster transcription than Large v3</source>
+        <translation>Transcription plus rapide qu’avec Large v3</translation>
+    </message>
+    <message>
+        <source>For higher accuracy when slower subtitles are acceptable</source>
+        <translation>Pour une meilleure précision si les sous-titres peuvent arriver plus tard</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <source>Delete local model</source>
+        <translation>Supprimer le modèle local</translation>
+    </message>
+    <message>
+        <source>Permanently delete %1 from this location?
+%2</source>
+        <translation>Supprimer définitivement %1 de cet emplacement ?
+%2</translation>
+    </message>
+    <message>
+        <source>Could not delete the model. Check that the file is available and writable.</source>
+        <translation>Impossible de supprimer le modèle. Vérifiez que le fichier est disponible et accessible en écriture.</translation>
+    </message>
+    <message>
+        <source>Model save location</source>
+        <translation>Emplacement des modèles</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>Ouvrir le dossier</translation>
+    </message>
+    <message>
+        <source>Could not open the model folder.</source>
+        <translation>Impossible d’ouvrir le dossier des modèles.</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Choisir un dossier…</translation>
+    </message>
+    <message>
+        <source>Restore default</source>
+        <translation>Rétablir le dossier par défaut</translation>
+    </message>
+    <message>
+        <source>Current model</source>
+        <translation>Modèle actuel</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>Choisir un fichier…</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Télécharger</translation>
+    </message>
+    <message>
+        <source>Downloading (%1%)</source>
+        <translation>Téléchargement (%1 %)</translation>
+    </message>
+    <message>
+        <source>No model selected</source>
+        <translation>Aucun modèle sélectionné</translation>
+    </message>
+    <message>
+        <source>File unavailable: %1</source>
+        <translation>Fichier indisponible : %1</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Activé</translation>
+    </message>
+    <message>
+        <source>Downloaded</source>
+        <translation>Téléchargé</translation>
+    </message>
+    <message>
+        <source>Not downloaded</source>
+        <translation>Non téléchargé</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Enable</source>
+        <translation>Activer</translation>
+    </message>
+    <message>
+        <source>Speech recognition model</source>
+        <translation>Modèle de reconnaissance vocale</translation>
+    </message>
+    <message>
+        <source>GGML models (*.bin);;All files (*)</source>
+        <translation>Modèles GGML (*.bin);;Tous les fichiers (*)</translation>
+    </message>
+    <message>
+        <source>Choose a readable model file.</source>
+        <translation>Choisissez un fichier de modèle lisible.</translation>
+    </message>
+</context>
+<context>
+    <name>WhisperModelDownload</name>
+    <message>
+        <source>Could not write to the model folder. Choose a writable folder.</source>
+        <translation>Impossible d’écrire dans le dossier des modèles. Choisissez un dossier accessible en écriture.</translation>
+    </message>
+    <message>
+        <source>Another instance is downloading this model.</source>
+        <translation>Une autre instance télécharge ce modèle.</translation>
+    </message>
+    <message>
+        <source>A file with this model name already exists. Choose a different save location.</source>
+        <translation>Un fichier de modèle du même nom existe déjà. Choisissez un autre emplacement.</translation>
+    </message>
+    <message>
+        <source>The model download failed or the file did not pass verification. Please retry.</source>
+        <translation>Le téléchargement ou la vérification du modèle a échoué. Réessayez.</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitlePlaybackSettings</name>
+    <message>
+        <source>Appearance</source>
+        <translation>Apparence</translation>
+    </message>
+    <message>
+        <source>Alignment</source>
+        <translation>Alignement</translation>
+    </message>
+    <message>
+        <source>Placement and window</source>
+        <translation>Placement et fenêtre</translation>
+    </message>
+    <message>
+        <source>Outline</source>
+        <translation>Contour</translation>
+    </message>
+    <message>
+        <source>Shadow</source>
+        <translation>Ombre</translation>
+    </message>
+    <message>
+        <source>Floating background</source>
+        <translation>Fond de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Lock and pass clicks through</source>
+        <translation>Verrouiller et laisser passer les clics</translation>
+    </message>
+    <message>
+        <source>Restore default appearance</source>
+        <translation>Rétablir l’apparence par défaut</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Automatique</translation>
+    </message>
+    <message>
+        <source>ABC · 中文字符</source>
+        <translation>ABC · Caractères chinois</translation>
+    </message>
+    <message>
+        <source>Bold</source>
+        <translation>Gras</translation>
+    </message>
+    <message>
+        <source>Text color</source>
+        <translation>Couleur du texte</translation>
+    </message>
+    <message>
+        <source>Outline color</source>
+        <translation>Couleur du contour</translation>
+    </message>
+    <message>
+        <source>Shadow offset</source>
+        <translation>Décalage de l’ombre</translation>
+    </message>
+    <message>
+        <source>Shadow color</source>
+        <translation>Couleur de l’ombre</translation>
+    </message>
+    <message>
+        <source>Horizontal alignment</source>
+        <translation>Alignement horizontal</translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation>À gauche</translation>
+    </message>
+    <message>
+        <source>Center</source>
+        <translation>Centré</translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation>À droite</translation>
+    </message>
+    <message>
+        <source>Floating background color</source>
+        <translation>Couleur de fond de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Floating background opacity</source>
+        <translation>Opacité du fond de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Preview subtitle appearance</source>
+        <translation>Prévisualiser l’apparence des sous-titres</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>Affichage</translation>
+    </message>
+    <message>
+        <source>History</source>
+        <translation>Historique</translation>
+    </message>
+    <message>
+        <source>Generated subtitles</source>
+        <translation>Sous-titres générés</translation>
+    </message>
+    <message>
+        <source>Inside the video</source>
+        <translation>Dans la vidéo</translation>
+    </message>
+    <message>
+        <source>Floating window</source>
+        <translation>Fenêtre flottante</translation>
+    </message>
+    <message>
+        <source>Display mode</source>
+        <translation>Mode d’affichage</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>Police</translation>
+    </message>
+    <message>
+        <source>Font size</source>
+        <translation>Taille de la police</translation>
+    </message>
+    <message>
+        <source>Outline width</source>
+        <translation>Épaisseur du contour</translation>
+    </message>
+    <message>
+        <source>Video position from top</source>
+        <translation>Position depuis le haut de la vidéo</translation>
+    </message>
+    <message>
+        <source>Keep the floating window on top</source>
+        <translation>Garder la fenêtre flottante au premier plan</translation>
+    </message>
+    <message>
+        <source>Lock the floating window and pass clicks through</source>
+        <translation>Verrouiller la fenêtre flottante et laisser passer les clics</translation>
+    </message>
+    <message>
+        <source>Regenerate on each new playback</source>
+        <translation>Regénérer à chaque nouvelle lecture</translation>
+    </message>
+    <message>
+        <source>Applies to the next playback. Seeking still reuses subtitles generated during that playback.</source>
+        <translation>S’applique à la prochaine lecture. Les déplacements réutilisent les sous-titres générés pendant cette lecture.</translation>
+    </message>
+    <message>
+        <source>Time range</source>
+        <translation>Intervalle</translation>
+    </message>
+    <message>
+        <source>Subtitle configuration</source>
+        <translation>Configuration des sous-titres</translation>
+    </message>
+    <message>
+        <source>Delete from (seconds)</source>
+        <translation>Début de la suppression (secondes)</translation>
+    </message>
+    <message>
+        <source>Delete to (seconds)</source>
+        <translation>Fin de la suppression (secondes)</translation>
+    </message>
+    <message>
+        <source>Regenerate current interval</source>
+        <translation>Regénérer l’intervalle actuel</translation>
+    </message>
+    <message>
+        <source>Delete selected interval</source>
+        <translation>Supprimer l’intervalle sélectionné</translation>
+    </message>
+    <message>
+        <source>Clear this media's history</source>
+        <translation>Effacer l’historique de ce média</translation>
+    </message>
+    <message>
+        <source>No saved subtitle intervals for this media.</source>
+        <translation>Aucun intervalle de sous-titres enregistré pour ce média.</translation>
+    </message>
+    <message>
+        <source>%1 – %2</source>
+        <translation>%1 – %2</translation>
+    </message>
+    <message>
+        <source>Delete generated subtitles</source>
+        <translation>Supprimer les sous-titres générés</translation>
+    </message>
+    <message>
+        <source>Delete the saved subtitles for the selected interval?</source>
+        <translation>Supprimer les sous-titres enregistrés dans l’intervalle sélectionné ?</translation>
+    </message>
+    <message>
+        <source>Delete all saved generated subtitles for this media?</source>
+        <translation>Supprimer tous les sous-titres générés enregistrés pour ce média ?</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>The end of the interval must be after its start.</source>
+        <translation>La fin de l’intervalle doit être postérieure à son début.</translation>
+    </message>
+    <message>
+        <source>Could not complete the subtitle history action.</source>
+        <translation>Impossible de terminer l’action sur l’historique des sous-titres.</translation>
+    </message>
+    <message>
+        <source>Delete selected</source>
+        <translation>Supprimer la sélection</translation>
+    </message>
+    <message>
+        <source>Export subtitles</source>
+        <translation>Exporter les sous-titres</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Effacer l’historique</translation>
+    </message>
+    <message>
+        <source>Click again to confirm deletion</source>
+        <translation>Cliquez à nouveau pour confirmer la suppression</translation>
+    </message>
+    <message>
+        <source>Confirm delete</source>
+        <translation>Confirmer la suppression</translation>
+    </message>
+    <message>
+        <source>Delete the saved subtitles for the %1 selected intervals?</source>
+        <translation>Supprimer les sous-titres enregistrés pour les %1 intervalles sélectionnés ?</translation>
+    </message>
+    <message>
+        <source>No subtitle cues found in the selected intervals.</source>
+        <translation>Aucun sous-titre trouvé dans les intervalles sélectionnés.</translation>
+    </message>
+    <message>
+        <source>Export Offline Subtitles</source>
+        <translation>Exporter les sous-titres hors ligne</translation>
+    </message>
+    <message>
+        <source>SubRip Subtitle (*.srt);;All Files (*)</source>
+        <translation>Sous-titres SubRip (*.srt);;Tous les fichiers (*)</translation>
+    </message>
+    <message>
+        <source>Could not export the subtitle file.</source>
+        <translation>Impossible d’exporter le fichier de sous-titres.</translation>
+    </message>
+    <message>
+        <source>Subtitles exported.</source>
+        <translation>Sous-titres exportés.</translation>
+    </message>
+</context>
+<context>
+    <name>PlayerView</name>
+    <message>
+        <source>AI Subtitle Settings</source>
+        <translation>Paramètres des sous-titres IA</translation>
+    </message>
+    <message>
+        <source>Show Built-in Subtitles</source>
+        <translation>Afficher les sous-titres intégrés</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleFloatingWindow</name>
+    <message>
+        <source>Decrease subtitle size</source>
+        <translation>Réduire la taille des sous-titres</translation>
+    </message>
+    <message>
+        <source>Increase subtitle size</source>
+        <translation>Agrandir les sous-titres</translation>
+    </message>
+    <message>
+        <source>Keep the floating window on top</source>
+        <translation>Garder la fenêtre flottante au premier plan</translation>
+    </message>
+    <message>
+        <source>Floating subtitle settings</source>
+        <translation>Paramètres des sous-titres flottants</translation>
+    </message>
+    <message>
+        <source>Switch to subtitles inside the video</source>
+        <translation>Afficher les sous-titres dans la vidéo</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <translation>Verrouiller</translation>
+    </message>
+    <message>
+        <source>Lock the floating window. Unlock it in AI Subtitle Settings.</source>
+        <translation>Verrouiller la fenêtre flottante. Déverrouillez-la dans les paramètres des sous-titres IA.</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleHistoryLibrary</name>
+    <message>
+        <source>Media</source>
+        <translation>Média</translation>
+    </message>
+    <message>
+        <source>Untitled media (%1)</source>
+        <translation>Média sans titre (%1)</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleColorPicker</name>
+    <message>
+        <source>Choose a color</source>
+        <translation>Choisir une couleur</translation>
+    </message>
+    <message>
+        <source>Hex</source>
+        <translation>Hex</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>Appliquer</translation>
+    </message>
+</context>
+<context>
+    <name>PlaybackPlugin</name>
+    <message>
+        <source>Anime4K</source>
+        <translation>Anime4K</translation>
+    </message>
+    <message>
+        <source>Anime4K Settings</source>
+        <translation>Paramètres Anime4K</translation>
+    </message>
+    <message>
+        <source>Anime4K Preset</source>
+        <translation>Préréglage Anime4K</translation>
+    </message>
+</context>
+<context>
+    <name>Anime4KSession</name>
+    <message>
+        <source>Anime4K is unavailable in mpv compatibility mode.</source>
+        <translation>Anime4K est indisponible en mode de compatibilité mpv.</translation>
+    </message>
+</context>
+<context>
+    <name>Anime4KSettings</name>
+    <message>
+        <source>Clear Shader Chain</source>
+        <translation>Vider la chaîne de shaders</translation>
+    </message>
+    <message>
+        <source>Confirm Clearing Shader Chain</source>
+        <translation>Confirmer le vidage de la chaîne de shaders</translation>
+    </message>
+    <message>
+        <source>Shader Chain</source>
+        <translation>Chaîne de shaders</translation>
+    </message>
+    <message>
+        <source>Restore Preset Defaults</source>
+        <translation>Rétablir le préréglage</translation>
+    </message>
+    <message>
+        <source>This chain is applied as configured. Restore defaults to resume adaptive quality.</source>
+        <translation>Cette chaîne est appliquée telle quelle. Rétablissez le préréglage pour retrouver la qualité adaptative.</translation>
+    </message>
+    <message>
+        <source>Confirm deletion of %1 shaders</source>
+        <translation>Confirmer la suppression de %1 shaders</translation>
+    </message>
+    <message>
+        <source>Confirm removal of %1 shaders</source>
+        <translation>Confirmer le retrait de %1 shaders</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n duplicate shader(s) skipped</source>
+        <translation>
+            <numerusform>%n shader en double ignoré</numerusform>
+            <numerusform>%n shaders en double ignorés</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Drop to add. Drag to reorder.</source>
+        <translation>Déposez pour ajouter, glissez pour réordonner.</translation>
+    </message>
+    <message>
+        <source>Select shaders and drag them into the chain.</source>
+        <translation>Sélectionnez les shaders et glissez-les dans la chaîne.</translation>
+    </message>
+    <message>
+        <source>Confirm deletion</source>
+        <translation>Confirmer la suppression</translation>
+    </message>
+    <message>
+        <source>Drop shaders here</source>
+        <translation>Déposez les shaders ici</translation>
+    </message>
+    <message>
+        <source>Confirm removal</source>
+        <translation>Confirmer le retrait</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Indisponible</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Retirer</translation>
+    </message>
+    <message>
+        <source>Delete Imported</source>
+        <translation>Suppr. importés</translation>
+    </message>
+    <message>
+        <source>Shader Library</source>
+        <translation>Bibliothèque de shaders</translation>
+    </message>
+    <message>
+        <source>Search shaders</source>
+        <translation>Rechercher</translation>
+    </message>
+    <message>
+        <source>Import…</source>
+        <translation>Importer…</translation>
+    </message>
+    <message>
+        <source>Imported</source>
+        <translation>Importés</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>Intégrés</translation>
+    </message>
+    <message>
+        <source>No shaders found</source>
+        <translation>Aucun shader trouvé</translation>
+    </message>
+    <message>
+        <source>Some shaders could not be imported</source>
+        <translation>Certains shaders n’ont pas pu être importés</translation>
+    </message>
+    <message>
+        <source>Some shaders could not be deleted</source>
+        <translation>Certains shaders n’ont pas pu être supprimés</translation>
+    </message>
+    <message>
+        <source>Drag to reorder. Check to enable.</source>
+        <translation>Glissez pour trier, cochez pour activer.</translation>
+    </message>
+    <message>
+        <source>Add shaders from the library.</source>
+        <translation>Ajoutez des shaders de la bibliothèque.</translation>
+    </message>
+    <message>
+        <source>Add to Chain (%1)</source>
+        <translation>Ajouter (%1)</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n imported shader(s) from the library and chain?</source>
+        <translation>
+            <numerusform>Supprimer %n shader importé de la bibliothèque et de la chaîne ?</numerusform>
+            <numerusform>Supprimer %n shaders importés de la bibliothèque et de la chaîne ?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Remove from Chain</source>
+        <translation>Retirer de la chaîne</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>Monter</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>Descendre</translation>
+    </message>
+    <message>
+        <source>Delete Imported Shader</source>
+        <translation>Supprimer le shader importé</translation>
+    </message>
+    <message>
+        <source>Anime4K Preset</source>
+        <translation>Préréglage Anime4K</translation>
+    </message>
+    <message>
+        <source>Only Apply to Animation</source>
+        <translation>Appliquer uniquement à l’animation</translation>
+    </message>
+    <message>
+        <source>Custom Shader Chain</source>
+        <translation>Chaîne de shaders personnalisée</translation>
+    </message>
+    <message>
+        <source>Add to Chain</source>
+        <translation>Ajouter à la chaîne</translation>
+    </message>
+    <message>
+        <source>Import Shader…</source>
+        <translation>Importer un shader…</translation>
+    </message>
+    <message>
+        <source>Import Shader</source>
+        <translation>Importer un shader</translation>
+    </message>
+    <message>
+        <source>GLSL Shaders (*.glsl)</source>
+        <translation>Shaders GLSL (*.glsl)</translation>
+    </message>
+    <message>
+        <source>Could not import shader</source>
+        <translation>Impossible d’importer le shader</translation>
+    </message>
+    <message>
+        <source>Could not delete shader</source>
+        <translation>Impossible de supprimer le shader</translation>
+    </message>
+    <message>
+        <source>Remove this shader from the catalog and chain?</source>
+        <translation>Supprimer ce shader du catalogue et de la chaîne ?</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Automatique</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Rapide</translation>
+    </message>
+    <message>
+        <source>Balanced</source>
+        <translation>Équilibré</translation>
+    </message>
+    <message>
+        <source>Quality</source>
+        <translation>Qualité</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Personnalisé</translation>
+    </message>
+</context>
+<context>
+    <name>HwdecPriorityDialog</name>
+    <message>
+        <source>Decoder Priority</source>
+        <translation>Priorité des décodeurs</translation>
+    </message>
+    <message>
+        <source>Enable hardware decoding</source>
+        <translation>Activer le décodage matériel</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>Monter</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>Descendre</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Retirer</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Ajouter</translation>
+    </message>
+    <message>
+        <source>Check the decoders to try, then drag to set their priority. If none are checked or all fail, software decoding is used.</source>
+        <translation>Cochez les décodeurs à essayer, puis faites-les glisser pour définir leur priorité. Si aucun n’est coché ou si tous échouent, le décodage logiciel est utilisé.</translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation>Rétablir les valeurs par défaut</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+</context>
+<context>
+    <name>MpvInfoDialog</name>
+    <message>
+        <source>mpv Information</source>
+        <translation>Informations mpv</translation>
+    </message>
+</context>
+<context>
+    <name>AssSubtitleOverrideComboBox</name>
+    <message>
+        <source>Scale only (scale)</source>
+        <translation>Échelle uniquement (scale)</translation>
+    </message>
+    <message>
+        <source>Base styles, keep effects (yes)</source>
+        <translation>Styles de base, effets conservés (yes)</translation>
+    </message>
+    <message>
+        <source>Force custom styles (force)</source>
+        <translation>Forcer les styles personnalisés (force)</translation>
+    </message>
+</context>
+<context>
+    <name>WindowSizeSettings</name>
+    <message>
+        <source>Keep main window size</source>
+        <translation>Conserver la taille de la fenêtre principale</translation>
+    </message>
+    <message>
+        <source>Match main window size</source>
+        <translation>Taille de la fenêtre principale</translation>
+    </message>
+    <message>
+        <source>Default size</source>
+        <translation>Taille par défaut</translation>
+    </message>
+    <message>
+        <source>Remember last state</source>
+        <translation>Mémoriser le dernier état</translation>
+    </message>
+    <message>
+        <source>Playback window aspect ratio</source>
+        <translation>Proportions de la fenêtre de lecture</translation>
+    </message>
+    <message>
+        <source>Link width and height when editing the custom size</source>
+        <translation>Lier la largeur et la hauteur lors de la saisie de la taille personnalisée</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>Libre</translation>
+    </message>
+    <message>
+        <source>16:9</source>
+        <translation>16:9</translation>
+    </message>
+    <message>
+        <source>16:10</source>
+        <translation>16:10</translation>
+    </message>
+    <message>
+        <source>4:3</source>
+        <translation>4:3</translation>
+    </message>
+    <message>
+        <source>21:9</source>
+        <translation>21:9</translation>
+    </message>
+    <message>
+        <source>Lock current ratio</source>
+        <translation>Conserver les proportions actuelles</translation>
+    </message>
+    <message>
+        <source>Custom size</source>
+        <translation>Taille personnalisée</translation>
+    </message>
+    <message>
+        <source>Scale to video size</source>
+        <translation>Selon la taille de la vidéo</translation>
+    </message>
+    <message>
+        <source>Window scale</source>
+        <translation>Échelle de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Scale the window to %1%–%2% of the video size. Minimum %3 × %4.</source>
+        <translation>De %1 % à %2 % de la taille de la vidéo, avec un minimum de %3 × %4.</translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Personnalisé</translation>
+    </message>
+    <message>
+        <source>%</source>
+        <translation> %</translation>
+    </message>
+    <message>
+        <source>Enter a percentage from %1% to %2%</source>
+        <translation>Saisir un pourcentage de %1 % à %2 %</translation>
+    </message>
+    <message>
+        <source>Fullscreen picture</source>
+        <translation>Image en plein écran</translation>
+    </message>
+    <message>
+        <source>Choose how the picture fits the screen during fullscreen playback</source>
+        <translation>Ce réglage s'applique uniquement en plein écran.</translation>
+    </message>
+    <message>
+        <source>Use player setting</source>
+        <translation>Réglage du lecteur</translation>
+    </message>
+    <message>
+        <source>Keep aspect ratio</source>
+        <translation>Conserver les proportions</translation>
+    </message>
+    <message>
+        <source>Stretch to fill</source>
+        <translation>Étirer pour remplir</translation>
+    </message>
+    <message>
+        <source>Resize only for the first video</source>
+        <translation>Ajuster uniquement à la première vidéo</translation>
+    </message>
+    <message>
+        <source>Turn off to reapply the window settings when switching videos</source>
+        <translation>Désactiver pour réappliquer les réglages à chaque changement de vidéo</translation>
+    </message>
+    <message>
+        <source>Maximized</source>
+        <translation>Agrandie</translation>
+    </message>
+    <message>
+        <source>Fullscreen</source>
+        <translation>Plein écran</translation>
+    </message>
+    <message>
+        <source>Startup Window State</source>
+        <translation>État de la fenêtre au démarrage</translation>
+    </message>
+    <message>
+        <source>Embedded Playback Window Size</source>
+        <translation>Taille du lecteur intégré</translation>
+    </message>
+    <message>
+        <source>Independent Playback Window Size</source>
+        <translation>Taille du lecteur séparé</translation>
+    </message>
+    <message>
+        <source>Choose how the main window opens after login</source>
+        <translation>Choisir la taille et l’état de la fenêtre après la connexion</translation>
+    </message>
+    <message>
+        <source>The main window returns to its previous size when playback ends</source>
+        <translation>La fenêtre principale retrouve sa taille précédente à la fin de la lecture</translation>
+    </message>
+    <message>
+        <source>Choose the size of the separate player window when it opens</source>
+        <translation>Choisir la taille du lecteur séparé à l’ouverture</translation>
+    </message>
+    <message>
+        <source>Window width</source>
+        <translation>Largeur de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Width in logical pixels</source>
+        <translation>Largeur en pixels logiques</translation>
+    </message>
+    <message>
+        <source>Window height</source>
+        <translation>Hauteur de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Height in logical pixels</source>
+        <translation>Hauteur en pixels logiques</translation>
+    </message>
+    <message>
+        <source>Remember window position</source>
+        <translation>Mémoriser la position de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Restore the last position when the display is available</source>
+        <translation>Restaurer la dernière position si l’écran est disponible</translation>
     </message>
 </context>
 </TS>

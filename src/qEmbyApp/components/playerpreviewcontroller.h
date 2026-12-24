@@ -25,6 +25,7 @@ signals:
     void modeChanged();
     void decodeRequested(MpvPreviewUtils::Request request);
     void sessionResetRequested();
+    void pauseRequested();
     void shutdownRequested();
 
 private:
@@ -33,7 +34,7 @@ private:
     void ensureWorker();
     void onFrameCompleted(MpvPreviewUtils::Result result);
     bool isFailureCoolingDown(int position) const;
-    QTimer m_debounce;
+    QTimer m_frameTimer;
     QThread *m_previewThread = nullptr;
     QCache<int, QImage> m_cache{96};
     QCache<int, qint64> m_failedRequests{32};
@@ -49,6 +50,8 @@ private:
     double m_targetSeconds = 0.0;
     bool m_enabled = false;
     bool m_requestActive = false;
+    bool m_advance = false;
+    bool m_activeAdvance = false;
 };
 
 #endif

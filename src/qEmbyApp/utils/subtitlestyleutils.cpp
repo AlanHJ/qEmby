@@ -4,6 +4,7 @@
 #include "subtitleoptionutils.h"
 
 #include <QDebug>
+#include <QMetaType>
 #include <config/config_keys.h>
 #include <config/configstore.h>
 
@@ -11,27 +12,29 @@ namespace SubtitleStyleUtils {
 
 namespace {
 
-int readConfigInt(const QString &key, int fallback)
+using Kind = SubtitleOptionUtils::SliderKind;
+
+int sliderValue(Kind kind, const char *key)
 {
-    const QVariant value =
-        ConfigStore::instance()->get<QVariant>(key, QVariant(fallback));
-
+    const int fallback = SubtitleOptionUtils::sliderSpec(kind).defaultValue;
+    const QVariant value = ConfigStore::instance()->get<QVariant>(QLatin1String(key), fallback);
     bool ok = false;
-    const int result = value.toInt(&ok);
-    if (ok) {
-        return result;
-    }
-
-    const int parsed = value.toString().trimmed().toInt(&ok);
-    return ok ? parsed : fallback;
+    const int number = value.toInt(&ok);
+    return SubtitleOptionUtils::clampSliderValue(kind, ok ? number : fallback);
 }
 
-QString readSubtitleFontFamily()
+void applyOption(MpvController *controller, const QString &option, const QVariant &value)
 {
-    return SubtitleOptionUtils::normalizeFontFamily(
-        ConfigStore::instance()->get<QString>(
-            ConfigKeys::PlayerSubtitleFont,
-            SubtitleOptionUtils::defaultFontFamily()));
+    if (!controller->supportsOption(option) || controller->isOptionLockedByMpvConf(option)) {
+        return;
+    }
+
+    const QVariant current = controller->getProperty(option);
+    const bool sameFloat = current.typeId() == QMetaType::Double &&
+        value.typeId() == QMetaType::Double && current.toFloat() == value.toFloat();
+    if (current != value && !sameFloat) {
+        controller->setProperty(option, value);
+    }
 }
 
 } 
@@ -44,107 +47,138 @@ bool isSubtitleStyleKey(const QString &key)
            key == QLatin1String(ConfigKeys::PlayerSubtitlePosition) ||
            key == QLatin1String(ConfigKeys::PlayerSubtitleOutlineSize) ||
            key == QLatin1String(ConfigKeys::PlayerSubtitleShadowOffset) ||
-           key == QLatin1String(ConfigKeys::PlayerSubtitleScale);
+           key == QLatin1String(ConfigKeys::PlayerSubtitleScale) ||
+           key == QLatin1String(ConfigKeys::PlayerSubtitleAssOverrideEnabled) ||
+           key == QLatin1String(ConfigKeys::PlayerSubtitleAssOverrideMode);
 }
 
-void applyToController(MpvController *controller,
-                       bool protectPrimarySubtitleForDanmaku)
+bool isAssTrack(const QVariantList &tracks, int trackId)
+{
+    if (trackId <= 0) {
+        return false;
+    }
+    for (const QVariant &entry : tracks) {
+        const QVariantMap track = entry.toMap();
+        if (track.value(QStringLiteral("type")).toString() == QLatin1String("sub") &&
+            track.value(QStringLiteral("id")).toInt() == trackId) {
+            const QString codec = track.value(QStringLiteral("codec")).toString();
+            return codec == QLatin1String("ass") || codec == QLatin1String("ssa");
+        }
+    }
+    return false;
+}
+
+const QVariantMap &danmakuPrimarySubtitleOptions()
+{
+    static const QVariantMap options{
+        {QStringLiteral("sub-ass-override"), QStringLiteral("no")},
+        {QStringLiteral("sub-pos"), 100},
+        {QStringLiteral("sub-delay"), 0.0}
+    };
+    return options;
+}
+
+void applyToController(MpvController *controller, bool danmakuOnPrimary, bool contentIsAss)
 {
     if (!controller) {
         return;
     }
 
-    const int delayMs = SubtitleOptionUtils::clampSliderValue(
-        SubtitleOptionUtils::SliderKind::DelayMs,
-        readConfigInt(
-            QLatin1String(ConfigKeys::PlayerSubtitleDelayMs),
-            SubtitleOptionUtils::sliderSpec(
-                SubtitleOptionUtils::SliderKind::DelayMs)
-                .defaultValue));
-    const int fontSize = SubtitleOptionUtils::clampSliderValue(
-        SubtitleOptionUtils::SliderKind::FontSize,
-        readConfigInt(
-            QLatin1String(ConfigKeys::PlayerSubtitleFontSize),
-            SubtitleOptionUtils::sliderSpec(
-                SubtitleOptionUtils::SliderKind::FontSize)
-                .defaultValue));
-    const int position = SubtitleOptionUtils::clampSliderValue(
-        SubtitleOptionUtils::SliderKind::Position,
-        readConfigInt(
-            QLatin1String(ConfigKeys::PlayerSubtitlePosition),
-            SubtitleOptionUtils::sliderSpec(
-                SubtitleOptionUtils::SliderKind::Position)
-                .defaultValue));
-    const int outlineSize = SubtitleOptionUtils::clampSliderValue(
-        SubtitleOptionUtils::SliderKind::OutlineSize,
-        readConfigInt(
-            QLatin1String(ConfigKeys::PlayerSubtitleOutlineSize),
-            SubtitleOptionUtils::sliderSpec(
-                SubtitleOptionUtils::SliderKind::OutlineSize)
-                .defaultValue));
-    const int shadowOffset = SubtitleOptionUtils::clampSliderValue(
-        SubtitleOptionUtils::SliderKind::ShadowOffset,
-        readConfigInt(
-            QLatin1String(ConfigKeys::PlayerSubtitleShadowOffset),
-            SubtitleOptionUtils::sliderSpec(
-                SubtitleOptionUtils::SliderKind::ShadowOffset)
-                .defaultValue));
-    const int scalePercent = SubtitleOptionUtils::clampSliderValue(
-        SubtitleOptionUtils::SliderKind::ScalePercent,
-        readConfigInt(
-            QLatin1String(ConfigKeys::PlayerSubtitleScale),
-            SubtitleOptionUtils::sliderSpec(
-                SubtitleOptionUtils::SliderKind::ScalePercent)
-                .defaultValue));
+    auto *store = ConfigStore::instance();
+    const QString font = SubtitleOptionUtils::normalizeFontFamily(
+        store->get<QString>(ConfigKeys::PlayerSubtitleFont, SubtitleOptionUtils::defaultFontFamily()));
+    const int size = sliderValue(Kind::FontSize, ConfigKeys::PlayerSubtitleFontSize);
+    const double outline = sliderValue(Kind::OutlineSize, ConfigKeys::PlayerSubtitleOutlineSize) / 10.0;
+    const double shadow = sliderValue(Kind::ShadowOffset, ConfigKeys::PlayerSubtitleShadowOffset) / 10.0;
+    const double scale = sliderValue(Kind::ScalePercent, ConfigKeys::PlayerSubtitleScale) / 100.0;
+    const int position = sliderValue(Kind::Position, ConfigKeys::PlayerSubtitlePosition);
+    const double delay = sliderValue(Kind::DelayMs, ConfigKeys::PlayerSubtitleDelayMs) / 1000.0;
 
-    const QString fontFamily = readSubtitleFontFamily();
-    const double delaySeconds = delayMs / 1000.0;
-    const double outlinePixels = outlineSize / 10.0;
-    const double shadowPixels = shadowOffset / 10.0;
-    const double scaleFactor = scalePercent / 100.0;
+    const QString primaryModeOption = QStringLiteral("sub-ass-override");
+    const QString secondaryModeOption = QStringLiteral("secondary-sub-ass-override");
+    const QString contentModeOption = danmakuOnPrimary ? secondaryModeOption : primaryModeOption;
+    const QString styleOverridesOption =
+        controller->supportsOption(QStringLiteral("sub-ass-style-overrides"))
+            ? QStringLiteral("sub-ass-style-overrides")
+            : QStringLiteral("sub-ass-force-style");
+    const bool confAssStyle = controller->isOptionLockedByMpvConf(styleOverridesOption) ||
+        controller->isOptionLockedByMpvConf(QStringLiteral("sub-ass-styles"));
 
-    controller->setProperty(QStringLiteral("sub-font"), fontFamily);
-    controller->setProperty(QStringLiteral("sub-font-size"), fontSize);
-    controller->setProperty(QStringLiteral("sub-scale"), scaleFactor);
-    controller->setProperty(QStringLiteral("sub-outline-size"), outlinePixels);
-    controller->setProperty(QStringLiteral("sub-shadow-offset"), shadowPixels);
-    controller->setProperty(QStringLiteral("secondary-sub-font"), fontFamily);
-    controller->setProperty(QStringLiteral("secondary-sub-font-size"),
-                            fontSize);
-    controller->setProperty(QStringLiteral("secondary-sub-scale"),
-                            scaleFactor);
-    controller->setProperty(QStringLiteral("secondary-sub-outline-size"),
-                            outlinePixels);
-    controller->setProperty(QStringLiteral("secondary-sub-shadow-offset"),
-                            shadowPixels);
-    controller->setProperty(QStringLiteral("secondary-sub-ass-override"),
-                            QStringLiteral("force"));
-    controller->setProperty(QStringLiteral("secondary-sub-pos"), position);
-    controller->setProperty(QStringLiteral("secondary-sub-delay"),
-                            delaySeconds);
-
-    if (protectPrimarySubtitleForDanmaku) {
-        controller->setProperty(QStringLiteral("sub-ass-override"),
-                                QStringLiteral("no"));
-        controller->setProperty(QStringLiteral("sub-pos"), 100);
-        controller->setProperty(QStringLiteral("sub-delay"), 0.0);
-    } else {
-        controller->setProperty(QStringLiteral("sub-ass-override"),
-                                QStringLiteral("force"));
-        controller->setProperty(QStringLiteral("sub-pos"), position);
-        controller->setProperty(QStringLiteral("sub-delay"), delaySeconds);
+    const QString configuredModeOption =
+        danmakuOnPrimary && controller->isOptionLockedByMpvConf(secondaryModeOption)
+            ? secondaryModeOption : primaryModeOption;
+    const bool confMode = controller->isOptionLockedByMpvConf(configuredModeOption);
+    const QString uiMode = SubtitleOptionUtils::effectiveAssOverrideValue(
+        store->get<bool>(ConfigKeys::PlayerSubtitleAssOverrideEnabled, false),
+        store->get<QString>(ConfigKeys::PlayerSubtitleAssOverrideMode,
+                            SubtitleOptionUtils::defaultAssOverrideMode()));
+    QString contentMode = uiMode;
+    if (confMode) {
+        contentMode = controller->subtitleOptionBeforeDanmaku(configuredModeOption).toString();
+    } else if (confAssStyle) {
+        contentMode = QStringLiteral("yes");
     }
 
-    qDebug().noquote()
-        << "[Subtitle][Player] Apply style"
-        << "| font:" << fontFamily
-        << "| delayMs:" << delayMs
-        << "| fontSize:" << fontSize
-        << "| position:" << position
-        << "| outline:" << outlinePixels
-        << "| shadow:" << shadowPixels
-        << "| scale:" << scaleFactor
-        << "| protectDanmakuPrimary:" << protectPrimarySubtitleForDanmaku;
+    
+    
+    const QString outlineOption = controller->supportsOption(QStringLiteral("sub-outline-size"))
+        ? QStringLiteral("sub-outline-size") : QStringLiteral("sub-border-size");
+    applyOption(controller, QStringLiteral("sub-font"), font);
+    applyOption(controller, QStringLiteral("sub-font-size"), size);
+    applyOption(controller, outlineOption, outline);
+    applyOption(controller, QStringLiteral("sub-shadow-offset"), shadow);
+
+    if (!danmakuOnPrimary) {
+        controller->leaveDanmakuPrimarySubtitleProtection();
+    }
+
+    const auto applyTrackOption = [controller, danmakuOnPrimary](
+        const QString &primary, const QString &secondary, const QVariant &value) {
+        if (danmakuOnPrimary && controller->supportsOption(secondary)) {
+            const QVariant effectiveValue = controller->isOptionLockedByMpvConf(primary)
+                ? controller->subtitleOptionBeforeDanmaku(primary) : value;
+            applyOption(controller, secondary, effectiveValue);
+        } else if (!danmakuOnPrimary || primary == QLatin1String("sub-scale")) {
+            applyOption(controller, primary, value);
+        }
+    };
+
+    QVariantList overrides;
+    if (contentIsAss && contentMode == QLatin1String("yes") && !confMode && !confAssStyle) {
+        
+        
+        const auto addOverride = [&overrides](const QString &name, const QVariant &value) {
+            overrides.append(QStringLiteral("%1=%2").arg(name, value.toString()));
+        };
+        const auto addStyleOverride = [controller, &addOverride](const QString &name, const QString &option,
+                                                                const QVariant &value) {
+            addOverride(name, controller->isOptionLockedByMpvConf(option)
+                ? controller->getProperty(option) : value);
+        };
+        if (font != SubtitleOptionUtils::defaultFontFamily() ||
+            controller->isOptionLockedByMpvConf(QStringLiteral("sub-font"))) {
+            addStyleOverride(QStringLiteral("FontName"), QStringLiteral("sub-font"), font);
+        }
+        addStyleOverride(QStringLiteral("FontSize"), QStringLiteral("sub-font-size"), size);
+        addStyleOverride(QStringLiteral("Outline"), outlineOption, outline);
+        addStyleOverride(QStringLiteral("Shadow"), QStringLiteral("sub-shadow-offset"), shadow);
+    }
+
+    if (danmakuOnPrimary) {
+        controller->enterDanmakuPrimarySubtitleProtection();
+    }
+    applyOption(controller, styleOverridesOption, overrides);
+    applyOption(controller, contentModeOption, contentMode);
+    applyTrackOption(QStringLiteral("sub-scale"), QStringLiteral("secondary-sub-scale"), scale);
+    applyTrackOption(QStringLiteral("sub-pos"), QStringLiteral("secondary-sub-pos"),
+                     contentIsAss && (contentMode == QLatin1String("scale") ||
+                                      contentMode == QLatin1String("yes")) ? 100 : position);
+    applyTrackOption(QStringLiteral("sub-delay"), QStringLiteral("secondary-sub-delay"), delay);
+
+    qDebug() << "[Subtitle][Player] Apply style | ASS:" << contentIsAss
+             << "| mode:" << contentMode << "| modeFromMpvConf:" << (confMode || confAssStyle)
+             << "| danmakuOnPrimary:" << danmakuOnPrimary << "| scale:" << scale
+             << "| delay:" << delay;
 }
 
 } 

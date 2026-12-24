@@ -2,12 +2,14 @@
 #define MPVHTTPSTREAMRELAY_H
 
 #include <QHash>
+#include <QElapsedTimer>
 #include <QMap>
 #include <QSet>
 #include <QNetworkProxy>
 #include <QObject>
 #include <QUrl>
 #include <QNetworkRequest>
+#include <optional>
 #include "httprangecache.h"
 #include "../utils/httprangeutils.h"
 
@@ -23,10 +25,13 @@ public:
     explicit MpvHttpStreamRelay(QObject *parent = nullptr);
     ~MpvHttpStreamRelay() override;
 
+    enum class RangePolicy { Passthrough, Validated, StaticVideo };
     QUrl prepare(const QUrl &targetUrl, const QString &serverId,
                  const QNetworkProxy &proxy, const QMap<QString, QString>& headers = {},
-                 const QUrl& trustedTlsOrigin = {}, bool ignoreSslErrors = false);
+                 const QUrl& trustedTlsOrigin = {}, bool ignoreSslErrors = false,
+                 RangePolicy rangePolicy = RangePolicy::Validated);
     void stop();
+    void setUserAgentOverride(const QByteArray &value) { m_userAgentOverride = value; }
     QUrl previewUrl() const;
 
 Q_SIGNALS:
@@ -49,12 +54,22 @@ private:
         int redirects = 0;
         quint64 requestId = 0;
         QNetworkRequest request;
+        std::optional<QNetworkRequest> seekFallback;
+        QElapsedTimer seekTimer;
+        qint64 bodyRead = 0;
+        qint64 bodyQueued = 0;
+        qint64 sampledReceived = 0;
+        qint64 sampledSent = 0;
+        qint64 sampledAtMs = 0;
         QUrl sourceUrl;
         HttpRangeUtils::Range range;
         qint64 offset = 0;
         qint64 responseEnd = -1;
+        qint64 prefetchOffset = -1;
+        QString prefetchKey;
         qint64 total = -1;
         QByteArray validator;
+        QByteArray versionHint;
         QString blockKey;
         std::shared_ptr<const HttpRangeCache::Block> block;
     };
@@ -68,6 +83,7 @@ private:
     void writeError(QTcpSocket *socket, int statusCode, const QByteArray &message);
     void closeConnection(QTcpSocket *socket);
     void recordRelayedBytes(qint64 bytes);
+    void logSeekTransfer(QTcpSocket *socket, ConnectionState &state, bool finalSample);
     void startPassthrough(QTcpSocket *socket);
     void pumpCachedToSocket(QTcpSocket *socket);
     void disableSharedCache(const QString &reason);
@@ -83,6 +99,7 @@ private:
     QHash<QTcpSocket *, ConnectionState> m_connections;
     QUrl m_targetUrl;
     QString m_serverId;
+    std::optional<QByteArray> m_userAgentOverride;
     QString m_streamToken;
     QHash<QByteArray, QUrl> m_resources;
     QHash<QUrl, QUrl> m_resourceUrls;
@@ -93,6 +110,9 @@ private:
     quint64 m_nextRequestId = 0;
     qint64 m_bytesRelayedSinceLastTick = 0;
     bool m_sharedCacheEnabled = true;
+    bool m_staticVideo = false;
+    bool m_openingSeekPending = false;
+    bool m_continuousReadRejected = false;
 };
 
 #endif 

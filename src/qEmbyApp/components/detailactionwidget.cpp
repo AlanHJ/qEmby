@@ -1,6 +1,7 @@
 #include "detailactionwidget.h"
 #include "../managers/externalplayerdetector.h"
 #include "../managers/thememanager.h"
+#include "../utils/layoututils.h"
 #include "../utils/mediasourcepreferenceutils.h"
 #include "../utils/playerpreferenceutils.h"
 #include "modernmenubutton.h"
@@ -11,28 +12,33 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QVBoxLayout>
 #include <config/config_keys.h>
 #include <config/configstore.h>
+#include <utility>
 
 DetailActionWidget::DetailActionWidget(QWidget *parent) : QWidget(parent) {
+  using Metrics = LayoutUtils::DetailSectionMetrics;
   auto *mainLayout = new QVBoxLayout(this);
   mainLayout->setContentsMargins(0, 0, 0, 0);
-  mainLayout->setSpacing(4);
+  mainLayout->setSpacing(Metrics::InlineSpacing);
 
   
   auto *actionsLayout = new QHBoxLayout();
-  actionsLayout->setSpacing(12);
+  actionsLayout->setSpacing(Metrics::ContentSpacing);
   actionsLayout->setAlignment(Qt::AlignVCenter);
 
-  m_resumeBtn = new QPushButton(tr("▶ Resume"), this);
+  m_resumeBtn = new QPushButton(this);
   m_resumeBtn->setObjectName("detail-resume-btn");
+  m_resumeBtn->setFocusPolicy(Qt::TabFocus);
   m_resumeBtn->setCursor(Qt::PointingHandCursor);
   m_resumeBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-  m_playBtn = new QPushButton(tr("▶ Play"), this);
+  m_playBtn = new QPushButton(this);
   m_playBtn->setObjectName("detail-play-btn");
+  m_playBtn->setFocusPolicy(Qt::TabFocus);
   m_playBtn->setCursor(Qt::PointingHandCursor);
   m_playBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
@@ -61,7 +67,7 @@ DetailActionWidget::DetailActionWidget(QWidget *parent) : QWidget(parent) {
   m_progressWidget->setMaximumWidth(450);
   auto *progressLayout = new QHBoxLayout(m_progressWidget);
   progressLayout->setContentsMargins(0, 0, 0, 0);
-  progressLayout->setSpacing(10);
+  progressLayout->setSpacing(Metrics::ContentSpacing);
 
   m_progressBar = new QProgressBar(m_progressWidget);
   m_progressBar->setObjectName("detail-progress-bar");
@@ -95,7 +101,7 @@ DetailActionWidget::DetailActionWidget(QWidget *parent) : QWidget(parent) {
 
   
   auto *streamSelectorsLayout = new QHBoxLayout();
-  streamSelectorsLayout->setSpacing(6);
+  streamSelectorsLayout->setSpacing(Metrics::InlineSpacing);
   streamSelectorsLayout->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
   m_versionComboBox = new ModernMenuButton(this);
@@ -140,13 +146,13 @@ DetailActionWidget::DetailActionWidget(QWidget *parent) : QWidget(parent) {
 }
 
 void DetailActionWidget::clear() {
-  m_resumeBtn->hide();
-  m_playBtn->setText(tr("▶ Play"));
-  m_progressWidget->hide();
+  updatePlaybackControls(nullptr);
 
   m_versionComboBox->blockSignals(true);
   m_versionComboBox->clear();
   m_sourceIndexes.clear();
+  m_versionOptions.clear();
+  reserveStreamRow(false);
   m_versionComboBox->hide();
   m_versionComboBox->blockSignals(false);
 
@@ -161,66 +167,78 @@ void DetailActionWidget::clear() {
   m_subtitleComboBox->blockSignals(false);
 }
 
-void DetailActionWidget::setupNormalMode(const MediaItem &item) {
-  m_playBtn->setEnabled(true);
-  if (item.userData.playedPercentage > 0 &&
-      item.userData.playedPercentage < 100) {
-    m_resumeBtn->show();
-    m_playBtn->setText(tr("↺ Play from Beginning"));
+void DetailActionWidget::updatePlaybackControls(const MediaItem *resumeItem,
+                                                const QString &episodeTag) {
+  const bool canResume = resumeItem != nullptr;
+  if (canResume)
+    m_resumeBtn->setText(episodeTag.isEmpty() ? tr("Resume")
+                                              : tr("Resume %1").arg(episodeTag));
+  m_resumeBtn->setVisible(canResume);
 
-    m_progressBar->setValue(static_cast<int>(item.userData.playedPercentage));
-    long long remainingTicks =
-        item.runTimeTicks - item.userData.playbackPositionTicks;
-    if (remainingTicks > 0) {
-      m_remainingTimeLabel->setText(
-          tr("%1 remaining").arg(formatRunTime(remainingTicks)));
-    } else {
-      m_remainingTimeLabel->clear();
-    }
-    m_progressWidget->show();
-  } else {
-    m_resumeBtn->hide();
-    m_playBtn->setText(tr("▶ Play"));
-    m_progressWidget->hide();
+  
+  if (m_playBtn->property("restart").toBool() != canResume) {
+    m_playBtn->setProperty("restart", canResume);
+    m_playBtn->style()->unpolish(m_playBtn);
+    m_playBtn->style()->polish(m_playBtn);
   }
+  if (canResume)
+    m_playBtn->setText(episodeTag.isEmpty() ? tr("Play from Beginning")
+                                            : tr("Restart %1").arg(episodeTag));
+  else
+    m_playBtn->setText(episodeTag.isEmpty() ? tr("Play")
+                                            : tr("Play %1").arg(episodeTag));
+
+  if (!resumeItem || resumeItem->userData.playedPercentage <= 0) {
+    m_progressWidget->hide();
+    return;
+  }
+  m_progressBar->setValue(static_cast<int>(resumeItem->userData.playedPercentage));
+  const auto remainingTicks =
+      resumeItem->runTimeTicks - resumeItem->userData.playbackPositionTicks;
+  if (remainingTicks > 0)
+    m_remainingTimeLabel->setText(
+        tr("%1 remaining").arg(formatRunTime(remainingTicks)));
+  else
+    m_remainingTimeLabel->clear();
+  m_progressWidget->show();
+}
+
+void DetailActionWidget::reserveStreamRow(bool reserve) {
+  
+  auto policy = m_versionComboBox->sizePolicy();
+  if (policy.retainSizeWhenHidden() == reserve)
+    return;
+  policy.setRetainSizeWhenHidden(reserve);
+  m_versionComboBox->setSizePolicy(policy);
+}
+
+void DetailActionWidget::setupNormalMode(const MediaItem &item) {
+  reserveStreamRow(item.type == "Movie" || item.type == "Episode" ||
+                   item.mediaType == "Video" || item.mediaType == "Audio");
+  m_playBtn->setEnabled(true);
+  const bool canResume = item.userData.playedPercentage > 0 &&
+                         item.userData.playedPercentage < 100;
+  updatePlaybackControls(canResume ? &item : nullptr);
 }
 
 void DetailActionWidget::setSeriesLoadingMode() {
-  m_resumeBtn->hide();
-  m_playBtn->setText(tr("▶ Play"));
+  reserveStreamRow(true);
+  updatePlaybackControls(nullptr);
   m_playBtn->setEnabled(false);
-  m_progressWidget->hide();
 }
 
 void DetailActionWidget::setupSeriesMode(const MediaItem &nextUpItem,
                                          const QString &epTag) {
+  reserveStreamRow(true);
   m_playBtn->setEnabled(true);
-  if (nextUpItem.userData.playbackPositionTicks > 0) {
-    m_resumeBtn->show();
-    m_resumeBtn->setText(tr("▶ Resume %1").arg(epTag));
-    m_playBtn->setText(tr("↺ Restart %1").arg(epTag));
-
-    if (nextUpItem.userData.playedPercentage > 0) {
-      m_progressBar->setValue(
-          static_cast<int>(nextUpItem.userData.playedPercentage));
-      long long remainingTicks =
-          nextUpItem.runTimeTicks - nextUpItem.userData.playbackPositionTicks;
-      if (remainingTicks > 0) {
-        m_remainingTimeLabel->setText(
-            tr("%1 remaining").arg(formatRunTime(remainingTicks)));
-      } else {
-        m_remainingTimeLabel->clear();
-      }
-      m_progressWidget->show();
-    }
-  } else {
-    m_resumeBtn->hide();
-    m_playBtn->setText(tr("▶ Play %1").arg(epTag));
-    m_progressWidget->hide();
-  }
+  const bool canResume = nextUpItem.userData.playbackPositionTicks > 0;
+  updatePlaybackControls(canResume ? &nextUpItem : nullptr, epTag);
 }
 
 void DetailActionWidget::setFavoriteState(bool isFavorite) {
+  const auto previous = m_favBtn->property("isFavorite");
+  if (previous.isValid() && previous.toBool() == isFavorite)
+    return;
   m_favBtn->setProperty("isFavorite", isFavorite);
   m_favBtn->setIcon(QIcon(isFavorite ? ":/svg/light/heart-fill.svg"
                                      : ":/svg/light/heart-outline.svg"));
@@ -229,9 +247,14 @@ void DetailActionWidget::setFavoriteState(bool isFavorite) {
 }
 
 void DetailActionWidget::setPlayedState(bool played) {
-  m_playedBtn->setProperty("played", played);
   const QString themeDir =
       ThemeManager::instance()->isDarkMode() ? "dark" : "light";
+  const auto previous = m_playedBtn->property("played");
+  if (previous.isValid() && previous.toBool() == played &&
+      m_playedBtn->property("playedIconTheme").toString() == themeDir)
+    return;
+  m_playedBtn->setProperty("played", played);
+  m_playedBtn->setProperty("playedIconTheme", themeDir);
   if (played) {
     m_playedBtn->setIcon(QIcon(":/svg/dark/played-check.svg"));
   } else {
@@ -244,9 +267,8 @@ void DetailActionWidget::setPlayedState(bool played) {
 
 void DetailActionWidget::setSources(const QList<MediaSourceInfo> &sources,
                                     int currentIndex) {
-  m_versionComboBox->blockSignals(true);
-  m_versionComboBox->clear();
-  m_sourceIndexes.clear();
+  const QSignalBlocker blocker(m_versionComboBox);
+  QList<VersionOption> options;
 
   if (!sources.isEmpty()) {
     const QString preferredRules =
@@ -279,8 +301,7 @@ void DetailActionWidget::setSources(const QList<MediaSourceInfo> &sources,
           break;
         }
       }
-      m_versionComboBox->addItem("🎞 " + versionName, videoInfo, QString(),
-                                 src.id);
+      options.append(VersionOption{"🎞 " + versionName, videoInfo, src.id});
     }
 
     const int selectedSourceIndex =
@@ -288,13 +309,25 @@ void DetailActionWidget::setSources(const QList<MediaSourceInfo> &sources,
             ? currentIndex
             : MediaSourcePreferenceUtils::resolvePreferredMediaSourceIndex(
                   sources, preferredRules);
+    
+    if (m_versionOptions != options) {
+      m_versionComboBox->clear();
+      for (const auto &option : options)
+        m_versionComboBox->addItem(option.title, option.videoInfo, QString(),
+                                   option.sourceId);
+      m_versionOptions = std::move(options);
+    }
     const int selectedVisualIndex = m_sourceIndexes.indexOf(selectedSourceIndex);
-    m_versionComboBox->setCurrentIndex(qMax(0, selectedVisualIndex));
+    if (m_versionComboBox->currentIndex() != qMax(0, selectedVisualIndex))
+      m_versionComboBox->setCurrentIndex(qMax(0, selectedVisualIndex));
     m_versionComboBox->show();
   } else {
+    if (!m_versionOptions.isEmpty())
+      m_versionComboBox->clear();
+    m_versionOptions.clear();
+    m_sourceIndexes.clear();
     m_versionComboBox->hide();
   }
-  m_versionComboBox->blockSignals(false);
 }
 
 void DetailActionWidget::setStreams(

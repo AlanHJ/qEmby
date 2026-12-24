@@ -2,11 +2,40 @@
 
 #include <config/config_keys.h>
 #include <config/configstore.h>
+#include <QCoreApplication>
 #include <QDebug>
 #include <QHash>
 #include <QRegularExpression>
 #include <algorithm>
 #include <limits>
+
+bool PlayerPreferenceUtils::usesD3D11Renderer()
+{
+#if defined(QEMBY_MPV_D3D11_RENDER)
+    
+    static const bool useD3D11 = ConfigStore::instance()->get<QString>(ConfigKeys::PlayerRenderer)
+                                 == QLatin1String("d3d11");
+    return useD3D11;
+#else
+    return false;
+#endif
+}
+
+QStringList PlayerPreferenceUtils::defaultHardwareDecoders()
+{
+    if (usesD3D11Renderer()) return {QStringLiteral("d3d11va"), QStringLiteral("auto-copy")};
+    return {QStringLiteral("auto-copy")};
+}
+
+QString PlayerPreferenceUtils::hardwareDecodingOption()
+{
+    const auto *store = ConfigStore::instance();
+    if (!store->get<bool>(ConfigKeys::PlayerHwDecEnabled, true)) return QStringLiteral("no");
+    const auto priority = store->get<QString>(ConfigKeys::PlayerHwDecPriority).trimmed();
+    if (!priority.isEmpty()) return priority;
+    const auto legacy = store->get<QString>(ConfigKeys::PlayerHwDec).trimmed();
+    return legacy.isEmpty() ? defaultHardwareDecoders().join(QLatin1Char(',')) : legacy;
+}
 
 namespace {
 
@@ -317,6 +346,28 @@ bool containsStreamIndex(const MediaSourceInfo &source, const QString &type,
 } 
 
 namespace PlayerPreferenceUtils {
+
+const QList<VideoQuality> &videoQualityOptions() {
+    static const QList<VideoQuality> options{
+        {}, {1080, 8'000'000}, {720, 3'000'000}, {480, 1'500'000}, {360, 800'000}
+    };
+    return options;
+}
+
+VideoQuality defaultVideoQuality() {
+    const int bitrate = ConfigStore::instance()->get<int>(ConfigKeys::PlayerDefaultQuality, 0);
+    for (const auto quality : videoQualityOptions()) {
+        if (quality.maxBitrate == bitrate) return quality;
+    }
+    return {};
+}
+
+QString videoQualityLabel(VideoQuality quality) {
+    if (quality.maxHeight == 0)
+        return QCoreApplication::translate("PlayerPreferenceUtils", "Original");
+    return QCoreApplication::translate("PlayerPreferenceUtils", "Up to %1p · %2 Mbps")
+        .arg(quality.maxHeight).arg(quality.maxBitrate / 1000000.0);
+}
 
 const QList<double> &playbackSpeedOptions() {
     static const QList<double> speeds = {
@@ -673,4 +724,4 @@ QStringList mpvLanguageCodesForRules(const QString &rawRules) {
     return codes;
 }
 
-} 
+} // namespace PlayerPreferenceUtils

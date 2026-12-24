@@ -153,11 +153,13 @@ QLineEdit#sidebar-search:focus {
     border: 1px solid #3B82F6;
 }
 
+QFrame#SearchScopePopup,
 QFrame#SearchHistoryPopup {
     background: transparent;
     border: none;
 }
 
+QFrame#SearchScopePopupCard,
 QFrame#SearchHistoryPopupCard {
     background-color: #FFFFFF;
     border: 1px solid #E4EBF3;
@@ -175,6 +177,9 @@ QFrame#SearchHistoryHeaderDivider {
     border: none;
 }
 
+QScrollArea#SearchScopeScrollArea,
+QWidget#SearchScopeScrollViewport,
+QWidget#SearchScopeChipHost,
 QWidget#SearchHistoryPopupBody,
 QScrollArea#SearchHistoryScrollArea,
 QWidget#SearchHistoryFlowHost,
@@ -183,12 +188,14 @@ QWidget#SearchHistoryScrollViewport {
     border: none;
 }
 
+QScrollArea#SearchScopeScrollArea QScrollBar:vertical,
 QScrollArea#SearchHistoryScrollArea QScrollBar:vertical {
     background: transparent;
     width: 4px;
     margin: 12px 0px 12px 0px;
 }
 
+QScrollArea#SearchScopeScrollArea QScrollBar::handle:vertical,
 QScrollArea#SearchHistoryScrollArea QScrollBar::handle:vertical {
     background-color: #D1DDED;
     border: none;
@@ -196,10 +203,15 @@ QScrollArea#SearchHistoryScrollArea QScrollBar::handle:vertical {
     min-height: 28px;
 }
 
+QScrollArea#SearchScopeScrollArea QScrollBar::handle:vertical:hover,
 QScrollArea#SearchHistoryScrollArea QScrollBar::handle:vertical:hover {
     background-color: #BDD0E8;
 }
 
+QScrollArea#SearchScopeScrollArea QScrollBar::add-line:vertical,
+QScrollArea#SearchScopeScrollArea QScrollBar::sub-line:vertical,
+QScrollArea#SearchScopeScrollArea QScrollBar::add-page:vertical,
+QScrollArea#SearchScopeScrollArea QScrollBar::sub-page:vertical,
 QScrollArea#SearchHistoryScrollArea QScrollBar::add-line:vertical,
 QScrollArea#SearchHistoryScrollArea QScrollBar::sub-line:vertical,
 QScrollArea#SearchHistoryScrollArea QScrollBar::add-page:vertical,
@@ -248,6 +260,55 @@ QAbstractButton#SearchHistoryChip {
     background: transparent;
     border: none;
     padding: 0px;
+}
+
+QLabel#SearchScopeHeading {
+    color: #64748B;
+    font-size: 12px;
+}
+
+QFrame#MediaFindBar {
+    background: transparent;
+    border: none;
+    qproperty-glassTint: rgba(248, 250, 252, 0.76);
+    qproperty-glassBorder: rgba(255, 255, 255, 0.76);
+}
+
+QLineEdit#MediaFindInput {
+    background: transparent;
+    color: #1F2937;
+    border: none;
+    padding: 0px 3px 0px 0px;
+    font-size: 13px;
+}
+
+QLabel#MediaFindStatus {
+    background: rgba(196, 213, 234, 0.44);
+    color: #475569;
+    border: none;
+    border-radius: 8px;
+    padding: 2px 6px;
+    font-size: 11px;
+}
+
+QFrame#MediaFindDivider {
+    background: #DEE7F2;
+    border: none;
+}
+
+QToolButton#MediaFindButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    padding: 0px;
+}
+
+QToolButton#MediaFindButton:hover {
+    background: #E8F0FB;
+}
+
+QToolButton#MediaFindButton:focus {
+    border-color: #3B82F6;
 }
 
 QListView#SearchCompleterPopup,
@@ -750,35 +811,6 @@ QWidget#login-add-page ModernComboBox#login-protocol-combo::down-arrow {
     height: 14px;
 }
 
-QWidget#login-add-page ModernComboBox#login-protocol-combo QAbstractItemView {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    color: #1E293B;
-    font-size: 13px;
-    outline: none;
-    selection-background-color: rgba(59, 130, 246, 0.10);
-    selection-color: #2563EB;
-    padding: 4px;
-}
-
-QWidget#login-add-page ModernComboBox#login-protocol-combo QAbstractItemView::item {
-    padding: 5px 12px;
-    border-radius: 6px;
-    color: #334155;
-}
-
-QWidget#login-add-page ModernComboBox#login-protocol-combo QAbstractItemView::item:hover {
-    background-color: #F1F5F9;
-    color: #0F172A;
-}
-
-QWidget#login-add-page ModernComboBox#login-protocol-combo QAbstractItemView::item:selected,
-QWidget#login-add-page ModernComboBox#login-protocol-combo QAbstractItemView::item:selected:hover {
-    background-color: rgba(59, 130, 246, 0.10);
-    color: #2563EB;
-}
-
 QLabel#url-colon {
     font-size: 18px;
     font-weight: bold;
@@ -972,35 +1004,6 @@ QLabel#ProxyDialogTestStatus[status="pending"] {
     height: 14px;
 }
 
-#ProxySettingsDialog ModernComboBox QAbstractItemView {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    color: #334155;
-    font-size: 13px;
-    outline: none;
-    selection-background-color: rgba(59, 130, 246, 0.10);
-    selection-color: #2563EB;
-    padding: 4px;
-}
-
-#ProxySettingsDialog ModernComboBox QAbstractItemView::item {
-    padding: 5px 12px;
-    border-radius: 6px;
-    color: #334155;
-}
-
-#ProxySettingsDialog ModernComboBox QAbstractItemView::item:hover {
-    background-color: #F1F5F9;
-    color: #0F172A;
-}
-
-#ProxySettingsDialog ModernComboBox QAbstractItemView::item:selected,
-#ProxySettingsDialog ModernComboBox QAbstractItemView::item:selected:hover {
-    background-color: rgba(59, 130, 246, 0.10);
-    color: #2563EB;
-}
-
 /* =========================================
    自定义现代化弹窗 (QWK ModernDialogBase)
    ========================================= */
@@ -1014,9 +1017,9 @@ ModernMessageBox {
 }
 
 QWidget[playerDialogSurface="true"] {
-    background-color: rgba(255, 255, 255, 0.96);
-    border: 1px solid #D1D5DB;
-    border-radius: 18px;
+    background: #1C2027;
+    border: 1px solid #3E454F;
+    border-radius: 14px;
 }
 
 QWidget#dialog-titlebar {
@@ -1062,13 +1065,48 @@ QPushButton#dialog-close-btn:pressed {
     background-color: #F1707A;
 }
 
-/* PlayerOverlayDialog 内置对话框关闭按钮：右上角圆角匹配 surface 圆角 */
-QWidget[playerDialogSurface="true"] QPushButton#dialog-close-btn {
-    border-top-right-radius: 17px;
+QWidget[playerDialogSurface="true"] QWidget#dialog-titlebar {
+    min-height: 44px;
+    border-bottom: 1px solid #3E454F;
 }
-
+QWidget[playerDialogSurface="true"] QLabel#dialog-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #F0F3F7;
+}
+QWidget[playerDialogSurface="true"] QLabel#playerDialogTitleHint {
+    color: #95A1AF;
+    font-size: 12px;
+    padding-left: 12px;
+}
+QWidget[playerDialogSurface="true"] QWK--WindowButton#dialog-close-btn,
+QWidget[playerDialogSurface="true"] QPushButton#dialog-close-btn {
+    qproperty-iconNormal: url(":/svg/dark/close.svg");
+    qproperty-iconSize: 12px 12px;
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    min-width: 28px;
+    min-height: 28px;
+    max-width: 28px;
+    max-height: 28px;
+}
+QWidget[playerDialogSurface="true"] QWK--WindowButton#dialog-close-btn {
+    margin-right: 10px;
+}
+QWidget[playerDialogSurface="true"] QWK--WindowButton#dialog-close-btn:hover,
 QWidget[playerDialogSurface="true"] QPushButton#dialog-close-btn:hover {
-    border-top-right-radius: 17px;
+    qproperty-iconNormal: url(":/svg/dark/close.svg");
+    background: #353C47;
+}
+QWidget[playerDialogSurface="true"] QWK--WindowButton#dialog-close-btn:pressed,
+QWidget[playerDialogSurface="true"] QPushButton#dialog-close-btn:pressed {
+    qproperty-iconNormal: url(":/svg/dark/close.svg");
+    background: #3E4754;
+}
+QScrollArea#playerDialogScroll, QWidget#playerDialogViewport, QWidget#playerDialogBody {
+    background: transparent;
+    border: none;
 }
 
 QLabel#dialog-text {
@@ -1151,6 +1189,96 @@ QPushButton#dialog-btn-primary:hover {
 QPushButton#dialog-btn-primary:disabled {
     background-color: rgba(59, 130, 246, 0.4);
     color: rgba(255, 255, 255, 0.7);
+}
+
+/* AI 供应商表单 */
+#ai-provider-form QLabel {
+    color: #334155;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+#AiProviderDialog QLabel#ai-provider-status {
+    color: #52637A;
+    font-size: 12px;
+    font-weight: normal;
+}
+
+#AiProviderDialog QLineEdit,
+#AiProviderDialog ModernComboBox {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    color: #1E293B;
+    selection-background-color: #3B82F6;
+    selection-color: #FFFFFF;
+    font-size: 13px;
+    min-height: 20px;
+    padding: 7px 11px;
+}
+
+#AiProviderDialog QLineEdit:hover,
+#AiProviderDialog ModernComboBox:hover {
+    border-color: #94A3B8;
+}
+
+#AiProviderDialog QLineEdit:focus,
+#AiProviderDialog ModernComboBox:focus {
+    border-color: #3B82F6;
+}
+
+#AiProviderDialog ModernComboBox {
+    padding-right: 32px;
+}
+
+#AiProviderDialog ModernComboBox QLineEdit {
+    background: transparent;
+    border: none;
+    padding: 0;
+    min-height: 0;
+    placeholder-text-color: #52637A;
+}
+
+#AiProviderDialog ModernComboBox::drop-down {
+    subcontrol-origin: border;
+    subcontrol-position: center right;
+    border: none;
+    width: 32px;
+}
+
+#AiProviderDialog ModernComboBox::down-arrow {
+    image: url(:/svg/light/chevron-down.svg);
+    width: 14px;
+    height: 14px;
+}
+
+#AiProviderDialog QFrame#playerFieldPopup {
+    background: #FFFFFF;
+    border-color: #CBD5E1;
+}
+
+#AiProviderDialog QFrame#playerFieldPopup QListView#playerFieldOptions {
+    color: #1E293B;
+    selection-background-color: #DBEAFE;
+    selection-color: #1E293B;
+}
+
+#AiProviderDialog QListView#playerFieldOptions::item:hover {
+    background: #F1F5F9;
+}
+
+#AiProviderDialog QListView#playerFieldOptions::item:selected {
+    background: #DBEAFE;
+    border-left-color: #3B82F6;
+    color: #1E293B;
+}
+
+#AiProviderDialog QPushButton#SettingsCardButton,
+#AiProviderDialog QPushButton#dialog-btn-cancel,
+#AiProviderDialog QPushButton#dialog-btn-primary {
+    min-height: 22px;
+    padding-top: 6px;
+    padding-bottom: 6px;
 }
 
 QLabel#UpdateDialogHeadline {
@@ -1262,54 +1390,183 @@ QProgressBar#UpdateDownloadProgressBar::chunk {
     border-radius: 4px;
 }
 
-ModernDialogBase#playerDanmakuSettingsDialog,
-QDialog#playerDanmakuSettingsDialog,
-QWidget#playerDanmakuSettingsDialog {
-    background-color: rgba(248, 250, 252, 0.92);
-    border: 1px solid rgba(203, 213, 225, 0.90);
+/* Player dialogs use the same dark controls in both application themes. */
+PlayerView,
+PlayerView *,
+QFileDialog#playerFileDialog,
+QFileDialog#playerFileDialog *,
+QMenu#AppTextContextMenu[darkPlayerContext="true"] {
+    outline: none;
 }
 
-#playerDanmakuSettingsDialog QFrame#playerDanmakuSummaryCard {
-    background: rgba(255, 255, 255, 0.82);
-    border: 1px solid rgba(59, 130, 246, 0.16);
-    border-radius: 14px;
+QWidget[playerDialogSurface="true"] ModernSwitch {
+    qproperty-trackColorActive: #3B82F6;
+    qproperty-trackColorInactive: #334155;
+    qproperty-thumbColor: #F8FAFC;
 }
 
-#playerDanmakuSettingsDialog QLabel#playerDanmakuSummaryText {
-    font-size: 12px;
-    color: #475569;
-    line-height: 1.45;
+QWidget[playerDialogSurface="true"] QScrollBar::handle:vertical,
+QFileDialog#playerFileDialog QScrollBar::handle:vertical {
+    background: rgba(148, 163, 184, 0.30);
+}
+
+QWidget[playerDialogSurface="true"] QScrollBar::handle:vertical:hover,
+QWidget[playerDialogSurface="true"] QScrollBar::handle:vertical:pressed,
+QFileDialog#playerFileDialog QScrollBar::handle:vertical:hover,
+QFileDialog#playerFileDialog QScrollBar::handle:vertical:pressed {
+    background: rgba(148, 163, 184, 0.65);
+}
+
+QWidget[playerDialogSurface="true"] QMenu,
+QMenu#AppTextContextMenu[darkPlayerContext="true"],
+QFileDialog#playerFileDialog QMenu {
+    background: #242A32;
+    border: 1px solid #454D57;
+    color: #ECF0F5;
+}
+
+QWidget[playerDialogSurface="true"] QMenu::item,
+QMenu#AppTextContextMenu[darkPlayerContext="true"]::item,
+QFileDialog#playerFileDialog QMenu::item {
+    color: #ECF0F5;
+}
+
+QWidget[playerDialogSurface="true"] QMenu::item:selected,
+QMenu#AppTextContextMenu[darkPlayerContext="true"]::item:selected,
+QFileDialog#playerFileDialog QMenu::item:selected {
+    background: #304154;
+}
+
+QWidget[playerDialogSurface="true"] QMenu::item:disabled,
+QMenu#AppTextContextMenu[darkPlayerContext="true"]::item:disabled,
+QFileDialog#playerFileDialog QMenu::item:disabled {
+    color: #84909E;
+}
+
+QMenu#AppTextContextMenu[darkPlayerContext="true"]::separator,
+QFileDialog#playerFileDialog QMenu::separator {
+    background: #334155;
+}
+
+QFileDialog#playerFileDialog {
+    background: #1C2027;
+    color: #ECF0F5;
+}
+
+QFileDialog#playerFileDialog QLabel {
+    color: #ECF0F5;
+}
+
+QFileDialog#playerFileDialog QAbstractItemView,
+QFileDialog#playerFileDialog QHeaderView::section,
+QFileDialog#playerFileDialog QLineEdit,
+QFileDialog#playerFileDialog QComboBox,
+QFileDialog#playerFileDialog QPushButton,
+QFileDialog#playerFileDialog QToolButton {
+    background: #292F37;
+    border: 1px solid #454D57;
+    color: #ECF0F5;
+    selection-background-color: #304154;
+    selection-color: #ECF0F5;
+}
+
+QFileDialog#playerFileDialog QAbstractItemView::item:selected,
+QFileDialog#playerFileDialog QPushButton:hover,
+QFileDialog#playerFileDialog QToolButton:hover {
+    background: #304154;
+    color: #ECF0F5;
+}
+
+QFileDialog#playerFileDialog QLineEdit {
+    padding: 8px 12px;
+}
+
+QFileDialog#playerFileDialog QComboBox {
+    padding: 8px 26px 8px 12px;
+}
+
+QFileDialog#playerFileDialog QPushButton:disabled,
+QFileDialog#playerFileDialog QToolButton:disabled {
+    color: #84909E;
+}
+
+QFileDialog#playerFileDialog QComboBox::down-arrow {
+    image: url(":/svg/dark/chevron-down.svg");
+    width: 13px;
+    height: 13px;
+}
+
+#playerDanmakuSettingsDialog QPushButton#TagChipInline {
+    background-color: rgba(59, 130, 246, 0.18);
+    border: 1px solid rgba(59, 130, 246, 0.32);
+    border-radius: 10px;
+    color: #93C5FD;
+    font-size: 11px;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    padding: 0px 8px;
 }
 
-#playerDanmakuSettingsDialog QFrame#playerDanmakuSwitchTile,
+#playerDanmakuSettingsDialog QPushButton#TagChipInline:hover {
+    background-color: rgba(239, 68, 68, 0.22);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #FCA5A5;
+}
+
+#playerDanmakuSettingsDialog QPushButton#TagChipInline:pressed {
+    background-color: rgba(239, 68, 68, 0.35);
+}
+
+#playerDanmakuSettingsDialog QPushButton#TagChipSummary {
+    background-color: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 10px;
+    color: #94A3B8;
+    font-size: 11px;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    padding: 0px 7px;
+}
+
+#playerDanmakuSettingsDialog QPushButton#TagChipSummary:hover {
+    background-color: rgba(148, 163, 184, 0.22);
+    border-color: rgba(148, 163, 184, 0.40);
+    color: #CBD5E1;
+}
+
+#playerDanmakuSettingsDialog QToolButton#TagInputClearBtn {
+    background: transparent;
+    border: none;
+    qproperty-icon: url(:/svg/dark/close.svg);
+    qproperty-iconSize: 10px 10px;
+    border-radius: 5px;
+}
+
+#playerDanmakuSettingsDialog QToolButton#TagInputClearBtn:hover {
+    background-color: rgba(239, 68, 68, 0.20);
+}
+
+#playerDanmakuSettingsDialog QToolButton#TagInputClearBtn:pressed {
+    background-color: rgba(239, 68, 68, 0.35);
+}
+
+#playerDanmakuSettingsDialog QToolButton#TagInputMoreBtn {
+    qproperty-icon: url(":/svg/dark/chevron-down.svg");
+    border-radius: 6px;
+}
+
 #playerDanmakuSettingsDialog QFrame#playerDanmakuToggleTile,
-#playerDanmakuSettingsDialog QFrame#playerDanmakuInputTile {
-    background: rgba(255, 255, 255, 0.76);
-    border: 1px solid rgba(148, 163, 184, 0.24);
-    border-radius: 14px;
-}
-
+#playerDanmakuSettingsDialog QFrame#playerDanmakuInputTile,
 #playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-            stop:0 rgba(255, 255, 255, 0.84),
-            stop:1 rgba(241, 245, 249, 0.78));
-    border: 1px solid rgba(59, 130, 246, 0.18);
-    border-radius: 14px;
+    background: #252B33;
+    border: 1px solid #3E454F;
+    border-radius: 8px;
 }
-
 #playerDanmakuSettingsDialog QLabel#playerDanmakuTileIcon {
-    background: rgba(59, 130, 246, 0.08);
-    border: 1px solid rgba(59, 130, 246, 0.12);
-    border-radius: 14px;
-}
-
-#playerDanmakuSettingsDialog QLabel#playerDanmakuTileIcon[compactIcon="true"] {
-    border-radius: 11px;
+    background: transparent;
+    border: none;
 }
 
 #playerDanmakuSettingsDialog QLabel#playerDanmakuTileTitle {
-    color: #0F172A;
+    color: #F8FAFC;
     font-size: 12px;
     font-weight: 700;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -1336,11 +1593,25 @@ QWidget#playerDanmakuSettingsDialog {
     max-width: 16777215px;
 }
 
+QWidget[playerDialogSurface="true"] QToolButton#playerSettingResetButton {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 0;
+}
+
+QWidget[playerDialogSurface="true"] QToolButton#playerSettingResetButton:hover {
+    background: rgba(148, 163, 184, 0.13);
+}
+
+QWidget[playerDialogSurface="true"] QToolButton#playerSettingResetButton:pressed {
+    background: rgba(148, 163, 184, 0.22);
+}
+
 #playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QLabel#DanmakuOptionSliderValue,
 #playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QLineEdit#DanmakuOptionSliderValue,
-#playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QLineEdit#DanmakuOptionSliderValue:hover,
-#playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QLineEdit#DanmakuOptionSliderValue:focus {
-    color: #2563EB;
+#playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QLineEdit#DanmakuOptionSliderValue:hover {
+    color: #93C5FD;
     font-size: 12px;
     font-weight: 700;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -1350,20 +1621,24 @@ QWidget#playerDanmakuSettingsDialog {
     padding: 0px;
     min-width: 0px;
     max-width: 16777215px;
-    selection-background-color: rgba(59, 130, 246, 0.16);
-    selection-color: #0F172A;
+}
+
+#playerDanmakuSettingsDialog QLineEdit#DanmakuOptionSliderValue,
+#playerSubtitleSettingsDialog QLineEdit#SubtitleOptionSliderValue {
+    selection-background-color: rgba(96, 165, 250, 0.22);
+    selection-color: #F8FAFC;
 }
 
 #playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QLabel#DanmakuOptionSliderHint {
-    color: #94A3B8;
+    color: #64748B;
     font-size: 10px;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 
 #playerDanmakuSettingsDialog QFrame#playerDanmakuSliderTile QWidget#DanmakuOptionSlider ModernSlider {
-    qproperty-themeColor: #3B82F6;
-    qproperty-trackColor: rgba(148, 163, 184, 0.32);
-    qproperty-bufferColor: rgba(59, 130, 246, 0.16);
+    qproperty-themeColor: #60A5FA;
+    qproperty-trackColor: rgba(255, 255, 255, 0.10);
+    qproperty-bufferColor: rgba(96, 165, 250, 0.18);
     qproperty-handleColor: #FFFFFF;
     qproperty-normalTrackHeight: 5;
     qproperty-hoverTrackHeight: 7;
@@ -1371,205 +1646,327 @@ QWidget#playerDanmakuSettingsDialog {
     qproperty-activeHandleRadius: 8;
 }
 
-#playerDanmakuSettingsDialog QFrame#playerDanmakuInputTile QFrame#TagInputContainer {
-    background-color: rgba(255, 255, 255, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.28);
+#playerSubtitleSettingsDialog QLabel#playerInspectorHeading {
+    color: #ADB7C4;
+    font-size: 12px;
+    font-weight: 600;
+}
+#playerSubtitleSettingsDialog QFrame#playerInspectorRule {
+    background: #3E454F;
+    border: none;
+}
+#playerSubtitleSettingsDialog QLabel#playerInspectorLabel {
+    color: #F0F3F7;
+    font-size: 13px;
+}
+#playerSubtitleSettingsDialog QWidget#SubtitleOptionSlider {
+    min-width: 0px;
+}
+#playerSubtitleSettingsDialog QLabel#SubtitleOptionSliderValue,
+#playerSubtitleSettingsDialog QLineEdit#SubtitleOptionSliderValue {
+    background: #292F38;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    color: #F0F3F7;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px;
+}
+#playerSubtitleSettingsDialog QWidget#SubtitleOptionSlider ModernSlider {
+    qproperty-themeColor: #81B5EF;
+    qproperty-trackColor: #434C58;
+    qproperty-bufferColor: #434C58;
+    qproperty-handleColor: #F1F5F9;
+    qproperty-normalTrackHeight: 3;
+    qproperty-hoverTrackHeight: 4;
+    qproperty-normalHandleRadius: 5;
+    qproperty-activeHandleRadius: 7;
+}
+/* Player danmaku search */
+#playerDanmakuIdentifyDialog QFrame#matchResultsPanel {
+    background: #1D2229;
+    border: 1px solid #39424C;
     border-radius: 10px;
 }
-
-#playerDanmakuSettingsDialog QFrame#playerDanmakuInputTile QFrame#TagInputContainer:focus-within {
-    border-color: rgba(59, 130, 246, 0.42);
+#playerDanmakuIdentifyDialog QFrame#matchDetailPanel {
+    background: #242A32;
+    border: 1px solid #39424C;
+    border-radius: 10px;
 }
-
-ModernDialogBase#playerSubtitleSettingsDialog,
-QDialog#playerSubtitleSettingsDialog,
-QWidget#playerSubtitleSettingsDialog {
-    background-color: rgba(248, 250, 252, 0.92);
-    border: 1px solid rgba(203, 213, 225, 0.90);
+#playerDanmakuIdentifyDialog QLineEdit#matchSearch,
+#playerDanmakuIdentifyDialog QLineEdit#matchFilter,
+#playerDanmakuIdentifyDialog ModernComboBox#matchServerFilter {
+    background: #292F37;
+    border: 1px solid #4A5561;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 13px;
+    color: #ECF0F5;
+    placeholder-text-color: #A2ADBA;
+    selection-background-color: #304154;
+    selection-color: #ECF0F5;
 }
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSummaryCard {
-    background: rgba(255, 255, 255, 0.82);
-    border: 1px solid rgba(59, 130, 246, 0.16);
-    border-radius: 14px;
+#playerDanmakuIdentifyDialog QLineEdit#matchSearch {
+    min-height: 22px;
 }
-
-#playerSubtitleSettingsDialog QLabel#playerSubtitleSummaryText {
+#playerDanmakuIdentifyDialog QLineEdit#matchFilter {
+    min-height: 18px;
+    padding: 3px 8px;
     font-size: 12px;
-    color: #475569;
-    line-height: 1.45;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
 }
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleComboTile,
-#playerSubtitleSettingsDialog QFrame#playerSubtitleInlineComboTile,
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-            stop:0 rgba(255, 255, 255, 0.84),
-            stop:1 rgba(241, 245, 249, 0.78));
-    border: 1px solid rgba(59, 130, 246, 0.18);
-    border-radius: 14px;
-}
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleInlineComboTile {
-    min-height: 48px;
-}
-
-#playerSubtitleSettingsDialog QLabel#playerSubtitleTileIcon {
-    background: rgba(59, 130, 246, 0.08);
-    border: 1px solid rgba(59, 130, 246, 0.12);
-    border-radius: 14px;
-}
-
-#playerSubtitleSettingsDialog QLabel#playerSubtitleTileTitle {
-    color: #0F172A;
+#playerDanmakuIdentifyDialog ModernComboBox#matchServerFilter {
+    min-height: 18px;
+    padding: 3px 25px 3px 8px;
     font-size: 12px;
-    font-weight: 700;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
 }
-
-#playerSubtitleSettingsDialog QLabel#playerSubtitleTileDesc {
-    color: #64748B;
-    font-size: 11px;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+#playerDanmakuIdentifyDialog ModernComboBox#matchServerFilter:disabled {
+    color: #A2ADBA;
+    border-color: #39424C;
 }
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QWidget#SubtitleOptionSlider {
-    min-width: 0px;
-    max-width: 16777215px;
-}
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QLabel#SubtitleOptionSliderValue,
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QLineEdit#SubtitleOptionSliderValue,
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QLineEdit#SubtitleOptionSliderValue:hover,
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QLineEdit#SubtitleOptionSliderValue:focus {
-    color: #2563EB;
+#playerDanmakuIdentifyDialog QLabel#matchStatus {
+    color: #B7C2CE;
     font-size: 12px;
-    font-weight: 700;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-weight: 600;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults {
     background: transparent;
     border: none;
-    border-radius: 0px;
-    padding: 0px;
-    min-width: 0px;
-    max-width: 16777215px;
-    selection-background-color: rgba(59, 130, 246, 0.16);
-    selection-color: #0F172A;
-}
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QLabel#SubtitleOptionSliderHint {
-    color: #94A3B8;
-    font-size: 10px;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-}
-
-#playerSubtitleSettingsDialog QFrame#playerSubtitleSliderTile QWidget#SubtitleOptionSlider ModernSlider {
-    qproperty-themeColor: #3B82F6;
-    qproperty-trackColor: rgba(148, 163, 184, 0.32);
-    qproperty-bufferColor: rgba(59, 130, 246, 0.16);
-    qproperty-handleColor: #FFFFFF;
-    qproperty-normalTrackHeight: 5;
-    qproperty-hoverTrackHeight: 7;
-    qproperty-normalHandleRadius: 6;
-    qproperty-activeHandleRadius: 8;
-}
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo {
-    background-color: #FFFFFF;
-    border: 1px solid #CBD5E1;
-    border-radius: 10px;
-    color: #1E293B;
-    font-size: 13px;
-    font-weight: 500;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-    min-width: 248px;
-    padding: 4px 30px 4px 14px;
-    selection-background-color: transparent;
-}
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo:hover {
-    background-color: #F8FAFC;
-    border-color: #94A3B8;
-}
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo:focus {
-    border-color: #3B82F6;
-    background-color: #EFF6FF;
     outline: none;
+    margin: 0px;
+    padding: 0px;
+    font-size: 13px;
+    color: #ECF0F5;
+    placeholder-text-color: #A2ADBA;
+    selection-background-color: #304154;
+    selection-color: #ECF0F5;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults::item {
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    border-radius: 5px;
+    margin-right: 4px;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults::item:hover {
+    background: #2A333D;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults::item:selected {
+    background: #304154;
+    border-left: 3px solid #8CAED1;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults::item:checked {
+    background: #203631;
+    border-left-color: #6BC4A8;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults::item:checked:selected {
+    background: #29463F;
+    border-left-color: #6BC4A8;
+}
+#playerDanmakuIdentifyDialog QScrollArea#matchDetailScroll {
+    background: transparent;
+    border: none;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults QScrollBar::handle:vertical,
+#playerDanmakuIdentifyDialog QScrollArea#matchDetailScroll QScrollBar::handle:vertical,
+#playerDanmakuSettingsDialog QScrollArea#playerDialogScroll QScrollBar::handle:vertical {
+    margin: 0 0 0 6px;
+}
+#playerDanmakuIdentifyDialog QListWidget#matchResults QScrollBar::handle:vertical:hover,
+#playerDanmakuIdentifyDialog QListWidget#matchResults QScrollBar::handle:vertical:pressed,
+#playerDanmakuIdentifyDialog QScrollArea#matchDetailScroll QScrollBar::handle:vertical:hover,
+#playerDanmakuIdentifyDialog QScrollArea#matchDetailScroll QScrollBar::handle:vertical:pressed,
+#playerDanmakuSettingsDialog QScrollArea#playerDialogScroll QScrollBar::handle:vertical:hover,
+#playerDanmakuSettingsDialog QScrollArea#playerDialogScroll QScrollBar::handle:vertical:pressed {
+    margin: 0 0 0 2px;
+}
+#playerDanmakuIdentifyDialog QLabel#matchDetailTitle {
+    color: #ECF0F5;
+    font-size: 13px;
+    font-weight: 600;
+}
+#playerDanmakuIdentifyDialog QLabel#matchDetailSeries,
+#playerDanmakuIdentifyDialog QLabel#matchFieldCaption,
+#playerDanmakuIdentifyDialog QLabel#matchMedia {
+    color: #A2ADBA;
+    font-size: 12px;
+}
+#playerDanmakuIdentifyDialog QLabel#matchFieldValue {
+    color: #ECF0F5;
+    font-size: 13px;
+}
+#playerDanmakuIdentifyDialog QLabel#matchEmpty {
+    color: #B7C2CE;
+    font-size: 13px;
+    padding: 12px;
+}
+#playerDanmakuIdentifyDialog QFrame#matchDivider {
+    border: none;
+    background: #39424C;
+}
+#playerDanmakuIdentifyDialog QFrame#matchFooter {
+    background: transparent;
+    border: none;
+    border-top: 1px solid #39424C;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchSearchButton,
+#playerDanmakuIdentifyDialog QPushButton#matchCancelButton,
+#playerDanmakuIdentifyDialog QPushButton#matchDetailsButton,
+#playerDanmakuIdentifyDialog QPushButton#matchLoadButton {
+    background: #292F37;
+    color: #ECF0F5;
+    border: 1px solid #4A5561;
+    border-radius: 6px;
+    padding: 5px 12px;
+    min-height: 20px;
+    font-size: 13px;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchSearchButton {
+    min-height: 22px;
+    padding: 5px 18px;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchDetailsButton {
+    background: transparent;
+    color: #B7C2CE;
+    border-color: transparent;
+    padding: 5px 7px;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchSearchButton:hover,
+#playerDanmakuIdentifyDialog QPushButton#matchCancelButton:hover,
+#playerDanmakuIdentifyDialog QPushButton#matchDetailsButton:hover {
+    background: #2A333D;
+    border-color: #4A5561;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchLoadButton {
+    background: #94B8DD;
+    color: #162331;
+    border-color: #94B8DD;
+    font-weight: 600;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchLoadButton:hover {
+    background: #A8C9E8;
+    border-color: #A8C9E8;
+}
+#playerDanmakuIdentifyDialog QPushButton#matchSearchButton:disabled,
+#playerDanmakuIdentifyDialog QPushButton#matchLoadButton:disabled {
+    background: #242A32;
+    color: #A2ADBA;
+    border-color: #39424C;
 }
 
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo::drop-down {
+/* Inline controls and dropdowns in the player settings surface. */
+#playerDanmakuSettingsDialog QFrame#TagInputContainer,
+#playerSubtitleSettingsDialog ModernComboBox {
+    background: #292F37;
+    border: 1px solid #454D57;
+    border-radius: 6px;
+    color: #E7EBEF;
+}
+#playerDanmakuSettingsDialog QFrame#TagInputContainer:hover,
+#playerSubtitleSettingsDialog ModernComboBox:hover {
+    border-color: #68727F;
+}
+#playerSubtitleSettingsDialog ModernComboBox {
+    min-width: 80px;
+    font-size: 13px;
+    padding: 4px 28px 4px 10px;
+}
+#playerSubtitleSettingsDialog ModernComboBox::drop-down,
+#playerDanmakuIdentifyDialog ModernComboBox#matchServerFilter::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: center right;
-    width: 32px;
+    width: 30px;
     border: none;
     background: transparent;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo::down-arrow {
-    image: url(":/svg/light/chevron-down.svg");
-    width: 14px;
-    height: 14px;
+#playerSubtitleSettingsDialog ModernComboBox::down-arrow,
+#playerDanmakuIdentifyDialog ModernComboBox#matchServerFilter::down-arrow {
+    image: url(":/svg/dark/chevron-down.svg");
+    width: 13px;
+    height: 13px;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
+#playerDanmakuSettingsDialog QLineEdit#TagInputInlineEdit {
+    padding-left: 4px;
+    color: #E7EBEF;
+    placeholder-text-color: #A2AAB5;
+}
+#playerDanmakuSettingsDialog QToolButton#TagInputMoreBtn {
+    background: transparent;
+    border: none;
+}
+#playerDanmakuSettingsDialog QToolButton#TagInputMoreBtn:hover {
+    background: #30373F;
+}
+QFrame#playerFieldPopup {
+    background: #23282F;
+    border: 1px solid #454D57;
     border-radius: 8px;
-    color: #1E293B;
-    font-size: 13px;
+}
+QFrame#playerFieldPopup QListView#playerFieldOptions {
+    background: transparent;
+    alternate-background-color: #30373F;
+    border: none;
     outline: none;
-    padding: 4px 0px 4px 4px;
-    selection-background-color: rgba(59, 130, 246, 0.10);
-    selection-color: #2563EB;
+    font-size: 13px;
+    color: #E7EBEF;
+    selection-background-color: #354351;
+    selection-color: #E7EBEF;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView QScrollBar:vertical {
-    margin: 0px;
-}
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView QScrollBar::handle:vertical {
-    margin: 0px 0px 0px 6px;
-}
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView QScrollBar::handle:vertical:hover,
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView QScrollBar::handle:vertical:pressed {
-    margin: 0px 0px 0px 2px;
-}
-
-QListWidget#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar:vertical {
-    width: 10px;
-}
-
-QListWidget#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar::handle:vertical {
-    border-radius: 2px;
-    margin: 0px 0px 0px 6px;
-}
-
-QListWidget#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar::handle:vertical:hover,
-QListWidget#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar::handle:vertical:pressed {
+QListView#playerFieldOptions::item {
+    min-height: 28px;
+    padding: 0px 9px;
+    border-left: 2px solid transparent;
     border-radius: 4px;
-    margin: 0px 0px 0px 2px;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView::item {
-    padding: 5px 12px;
-    border-radius: 6px;
+QListView#playerFieldOptions::item:hover,
+QFrame#playerFieldPopup QFrame#TagPresetOptionRow:hover {
+    background: #30373F;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView::item:hover {
-    background-color: #F1F5F9;
-    color: #0F172A;
+QListView#playerFieldOptions::item:selected {
+    background: #354351;
+    border-left: 2px solid #8BAACB;
+    color: #E7EBEF;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView::item:selected {
-    background-color: rgba(59, 130, 246, 0.10);
-    color: #2563EB;
+QFrame#playerFieldPopup QLineEdit#TagPresetSearchEdit {
+    background: #292F37;
+    border: 1px solid #454D57;
+    border-radius: 5px;
+    padding: 4px 8px;
+    color: #E7EBEF;
+    placeholder-text-color: #A2AAB5;
 }
-
-#playerSubtitleSettingsDialog ModernComboBox#playerSubtitleFontCombo QAbstractItemView::item:selected:hover {
-    background-color: rgba(59, 130, 246, 0.10);
-    color: #2563EB;
+QFrame#playerFieldPopup QCheckBox#TagPresetCheckbox {
+    color: #E7EBEF;
+    background: transparent;
+    min-height: 26px;
+    padding: 0px 8px;
+}
+QFrame#playerFieldPopup QCheckBox#TagPresetCheckbox:hover,
+QFrame#playerFieldPopup QFrame#TagPresetOptionRow:hover QCheckBox#TagPresetCheckbox {
+    background: #30373F;
+    color: #E7EBEF;
+}
+QFrame#playerFieldPopup QCheckBox#TagPresetCheckbox::indicator {
+    background: #292F37;
+    border-color: #68727F;
+}
+QFrame#playerFieldPopup QCheckBox#TagPresetCheckbox::indicator:checked {
+    background: #354351;
+    border-color: #68727F;
+    image: url(":/svg/dark/check.svg");
+}
+QFrame#playerFieldPopup QLabel#fieldNoMatches {
+    color: #A2AAB5;
+    padding: 6px 8px;
+}
+QFrame#playerFieldPopup QScrollBar:vertical {
+    background: transparent;
+    width: 6px;
+    margin: 2px 0px;
+}
+QFrame#playerFieldPopup QScrollBar::handle:vertical {
+    background: #68727F;
+    border-radius: 2px;
+    min-height: 18px;
+    margin: 0 0 0 1px;
 }
 
 /* ── ModernComboBox 全屏内嵌 popup（替代被 DWM 独占遮挡的原生 Popup）── */
@@ -1580,65 +1977,62 @@ QWidget#modernComboEmbeddedOverlay {
 }
 
 QFrame#modernComboEmbeddedFrame {
-    background-color: #1E293B;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 10px;
-    padding: 3px;
+    background-color: #FFFFFF;
+    border: 1px solid #D4DFEC;
+    border-radius: 12px;
+    padding: 5px;
 }
 
 QFrame#modernComboEmbeddedFrame[flush-right-scrollbar="true"] {
-    padding: 3px 0px 3px 3px;
+    padding: 5px 0px 5px 5px;
 }
 
-QListWidget#modernComboEmbeddedList {
+ShaderListWidget QScrollBar:vertical,
+QListView#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar:vertical {
+    width: 10px;
+}
+
+ShaderListWidget QScrollBar::handle:vertical,
+QListView#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar::handle:vertical {
+    border-radius: 2px;
+    margin: 0px 0px 0px 6px;
+}
+
+ShaderListWidget QScrollBar::handle:vertical:hover,
+ShaderListWidget QScrollBar::handle:vertical:pressed,
+QListView#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar::handle:vertical:hover,
+QListView#modernComboEmbeddedList[flush-right-scrollbar="true"] QScrollBar::handle:vertical:pressed {
+    border-radius: 4px;
+    margin: 0px 0px 0px 2px;
+}
+
+QListView#modernComboEmbeddedList {
     background-color: transparent;
+    padding: 0px;
     border: none;
     outline: none;
-    color: #E2E8F0;
-    font-size: 13px;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 
-QListWidget#modernComboEmbeddedList::item {
-    padding: 5px 12px;
-    border-radius: 6px;
-}
-
-QListWidget#modernComboEmbeddedList::item:hover {
-    background-color: rgba(255, 255, 255, 0.07);
-    color: #F8FAFC;
-}
-
-QListWidget#modernComboEmbeddedList::item:selected {
-    background-color: rgba(59, 130, 246, 0.20);
-    color: #93C5FD;
-}
-
-QListWidget#modernComboEmbeddedList::item:selected:hover {
-    background-color: rgba(59, 130, 246, 0.25);
-    color: #93C5FD;
-}
-
-QListWidget#modernComboEmbeddedList QScrollBar:vertical {
+QListView#modernComboEmbeddedList QScrollBar:vertical {
     background-color: transparent;
     width: 6px;
     margin: 4px 0px 4px 0px;
 }
 
-QListWidget#modernComboEmbeddedList QScrollBar::handle:vertical {
+QListView#modernComboEmbeddedList QScrollBar::handle:vertical {
     background-color: rgba(255, 255, 255, 0.15);
     border-radius: 3px;
     min-height: 30px;
 }
 
-QListWidget#modernComboEmbeddedList QScrollBar::handle:vertical:hover {
+QListView#modernComboEmbeddedList QScrollBar::handle:vertical:hover {
     background-color: rgba(255, 255, 255, 0.25);
 }
 
-QListWidget#modernComboEmbeddedList QScrollBar::add-line:vertical,
-QListWidget#modernComboEmbeddedList QScrollBar::sub-line:vertical,
-QListWidget#modernComboEmbeddedList QScrollBar::add-page:vertical,
-QListWidget#modernComboEmbeddedList QScrollBar::sub-page:vertical {
+QListView#modernComboEmbeddedList QScrollBar::add-line:vertical,
+QListView#modernComboEmbeddedList QScrollBar::sub-line:vertical,
+QListView#modernComboEmbeddedList QScrollBar::add-page:vertical,
+QListView#modernComboEmbeddedList QScrollBar::sub-page:vertical {
     height: 0px;
     background: transparent;
 }
@@ -1665,29 +2059,102 @@ QWidget#floating-sidebar {
 }
 
 QWidget#floating-sidebar[pinned="true"][sidebarSide="left"] {
-    background-color: #F1F5F9;
-    border-right: 1px solid #E5E7EB;
+    background-color: #F6F8FB;
+    border-right: 1px solid #E0E6EF;
     border-left: none;
     border-radius: 0px;
 }
 
 QWidget#floating-sidebar[pinned="true"][sidebarSide="right"] {
-    background-color: #F1F5F9;
-    border-left: 1px solid #E5E7EB;
+    background-color: #F6F8FB;
+    border-left: 1px solid #E0E6EF;
     border-right: none;
     border-radius: 0px;
 }
 
 QWidget#floating-sidebar[pinned="true"] QLineEdit#sidebar-search {
-    padding: 6px 8px;
+    background-color: #FFFFFF;
+    border: 1px solid #E0E6EF;
+    border-radius: 8px;
+    padding: 5px 4px;
+    font-size: 12px;
+    font-weight: 400;
+    placeholder-text-color: #62748D;
+}
+
+QWidget#floating-sidebar[pinned="true"] QLineEdit#sidebar-search:focus {
+    border-color: #6094DB;
 }
 
 /* 侧边栏专属 QLabel 样式 */
+QFrame#sidebar-server-menu {
+    background: #FFFFFF;
+    border: 1px solid #DBE3EF;
+    border-radius: 12px;
+}
+
+QFrame#sidebar-server-menu QListWidget {
+    background: transparent;
+    border: none;
+    outline: none;
+    margin: 0px;
+    padding: 0px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #243249;
+    placeholder-text-color: #62738B;
+    selection-color: #236BD1;
+    selection-background-color: #ECF3FD;
+}
+
+QFrame#sidebar-server-menu QListWidget::item {
+    margin: 1px 0px;
+    border-radius: 7px;
+}
+
+QFrame#sidebar-server-menu QListWidget::item:selected {
+    background: #ECF3FD;
+}
+
+QFrame#sidebar-server-menu QLabel#sidebar-server-detail {
+    background: transparent;
+    border-top: 1px solid #E4EAF3;
+    margin-top: 4px;
+    color: #62738B;
+    font-size: 11px;
+    font-weight: 400;
+}
+
+QFrame#sidebar-server-menu QScrollBar:vertical {
+    width: 5px;
+    margin: 3px 0px;
+}
+
+QFrame#sidebar-server-menu QScrollBar::handle:vertical {
+    background: rgba(60, 80, 110, 0.22);
+    margin: 0px 0px 0px 2px;
+    border-radius: 1px;
+    min-height: 18px;
+}
+
+QFrame#sidebar-server-menu QScrollBar::handle:vertical:hover,
+QFrame#sidebar-server-menu QScrollBar::handle:vertical:pressed {
+    background: rgba(60, 80, 110, 0.48);
+    margin-left: 1px;
+    border-radius: 2px;
+}
+
 QLabel#sidebar-server-name {
     font-size: 15px;
     font-weight: 700;
     color: #111827;
     /* 更深的颜色，突出层级 */
+}
+
+QWidget#floating-sidebar[pinned="true"] QLabel#sidebar-server-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #19283F;
 }
 
 QLabel#sidebar-server-address {
@@ -1702,7 +2169,21 @@ QLabel#sidebar-user-name {
 }
 
 QWidget#floating-sidebar[pinned="true"] QLabel#sidebar-user-name {
-    font-size: 11px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #19283F;
+}
+
+QPushButton#sidebar-server-button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 0px;
+}
+
+QPushButton#sidebar-server-button:pressed {
+    background: #FFFFFF;
+    border-color: #DBE3EF;
 }
 
 QPushButton#sidebar-icon-btn {
@@ -1712,6 +2193,7 @@ QPushButton#sidebar-icon-btn {
     padding: 0px;
 }
 
+QPushButton#sidebar-server-button:hover:!pressed,
 QPushButton#sidebar-icon-btn:hover {
     background-color: rgba(15, 23, 42, 0.06);
 }
@@ -1731,6 +2213,29 @@ QLabel#sidebar-title {
 }
 
 /* 沉浸式水痕隐形分割线 - 【加深并增加留白】 */
+QWidget#floating-sidebar[pinned="true"] QLabel#sidebar-title {
+    color: #586B85;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0px;
+    padding: 0px 0px 0px 6px;
+}
+
+QLabel#sidebar-library-count {
+    color: #586C87;
+    background-color: #E7EDF5;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 1px 6px;
+    min-height: 14px;
+}
+
+QWidget#floating-sidebar[pinned="true"] QFrame#sidebar-sep {
+    background-color: #E0E6EF;
+    margin: 3px 6px;
+}
+
 QFrame#sidebar-sep {
     background-color: #E5E7EB;
     /* 从 #F3F4F6 加深到 Gray-200 */
@@ -1763,12 +2268,31 @@ QPushButton#sidebar-btn-danger::icon {
 
 QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn,
 QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn-danger {
-    padding: 8px 10px;
+    padding: 7px 6px;
+    font-size: 12px;
+    font-weight: 400;
+    border-radius: 7px;
+    min-height: 18px;
+}
+
+QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn:hover {
+    background-color: #EAF0F7;
+    color: #19283F;
+}
+
+QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn:pressed {
+    background-color: #DEEBFF;
+}
+
+QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn[activePage="true"] {
+    background-color: #DEEBFF;
+    color: #174A9D;
+    font-weight: 500;
 }
 
 QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn::icon,
 QWidget#floating-sidebar[pinned="true"] QPushButton#sidebar-btn-danger::icon {
-    margin-right: 8px;
+    margin-right: 6px;
 }
 
 /* 普通按钮悬停 - 【加深背景】 */
@@ -1816,7 +2340,26 @@ QListWidget#sidebar-list::item {
 }
 
 QWidget#floating-sidebar[pinned="true"] QListWidget#sidebar-list::item {
-    padding: 0px 10px;
+    padding: 0px;
+    margin: 1px 0px;
+    border-radius: 7px;
+}
+
+QWidget#floating-sidebar[pinned="true"] QListWidget#sidebar-list::item:hover {
+    background-color: #EAF0F7;
+}
+
+QWidget#floating-sidebar[pinned="true"] QListWidget#sidebar-list::item:selected {
+    background-color: #DEEBFF;
+}
+
+QWidget#floating-sidebar[pinned="true"] QListWidget#sidebar-list QScrollBar:vertical {
+    width: 5px;
+}
+
+QWidget#floating-sidebar[pinned="true"] QListWidget#sidebar-list QScrollBar::handle:vertical {
+    margin: 0px 0px 0px 2px;
+    border-radius: 1px;
 }
 
 /* 列表悬停 - 【同步加深】 */
@@ -2017,6 +2560,15 @@ QStackedWidget#main-view-stack {
     background-color: #F9FAFB;
 }
 
+MediaGridListView {
+    background: transparent;
+    border: none;
+}
+
+QWidget#library-view MediaGridListView {
+    qproperty-viewportBackground: #F9FAFB;
+}
+
 /* =========================================
    主页与收藏页 ScrollArea 透明化 (防闪烁补丁)
    ========================================= */
@@ -2102,6 +2654,15 @@ QLabel#detail-meta {
     color: #374151;
 }
 
+QPushButton#detail-number-chip,
+QPushButton#detail-genre-tag,
+QPushButton#detail-play-btn,
+QPushButton#detail-resume-btn,
+QWidget#detail-view QPushButton#immersive-stream-btn,
+QWidget#MusicTrackListWidget QPushButton {
+    font-weight: normal;
+}
+
 QPushButton#detail-number-chip {
     padding: 2px 8px;
     border-radius: 10px;
@@ -2109,7 +2670,6 @@ QPushButton#detail-number-chip {
     background-color: transparent;
     color: #111827;
     font-size: 12px;
-    font-weight: 600;
 }
 
 QPushButton#detail-number-chip:hover {
@@ -2152,21 +2712,51 @@ QWidget#detail-view QLabel#detail-section-title {
 /* 2. 交互按钮 (纯正方形的心形收藏按钮) */
 QPushButton#detail-play-btn,
 QPushButton#detail-resume-btn {
+    qproperty-icon: url(":/svg/dark/detail-play.svg");
+    qproperty-iconSize: 14px 14px;
     background-color: #3B82F6;
-    color: white;
+    color: #FFFFFF;
     font-size: 14px;
-    font-weight: 700;
-    padding: 8px 24px;
+    min-height: 18px;
+    padding: 7px 19px;
+    border: 1px solid transparent;
     border-radius: 8px;
-    border: none;
 }
 
 QPushButton#detail-play-btn:hover,
-QPushButton#detail-resume-btn:hover {
+QPushButton#detail-play-btn:focus,
+QPushButton#detail-resume-btn:hover,
+QPushButton#detail-resume-btn:focus {
     background-color: #2563EB;
 }
 
-/* 彻底重塑收藏按钮：固定大小且清除 Padding，实现完美的图标居中正圆或平滑圆角 */
+QPushButton#detail-play-btn:pressed,
+QPushButton#detail-resume-btn:pressed {
+    background-color: #1D4ED8;
+}
+
+QPushButton#detail-play-btn[restart="true"] {
+    qproperty-icon: url(":/svg/light/detail-restart.svg");
+    color: #374151;
+    background-color: #F3F4F6;
+    border-color: #E5E7EB;
+}
+
+QPushButton#detail-play-btn[restart="true"]:hover,
+QPushButton#detail-play-btn[restart="true"]:focus {
+    background-color: #E5E7EB;
+}
+
+QPushButton#detail-play-btn[restart="true"]:pressed {
+    background-color: #D1D5DB;
+}
+
+QPushButton#detail-play-btn:disabled {
+    background-color: #E5E7EB;
+    color: #6B7280;
+    border-color: transparent;
+}
+
 QPushButton#detail-fav-btn {
     background-color: transparent;
     border: 1px solid transparent;
@@ -2214,7 +2804,6 @@ QPushButton#detail-genre-tag {
     color: #374151;
     font-size: 12px;
     /* 从 14px 降级到更精致的 12px */
-    font-weight: 600;
     min-height: 28px;
     max-height: 28px;
     padding: 0px 12px;
@@ -2233,45 +2822,45 @@ QLabel#detail-filepath {
     background-color: transparent;
     color: #4B5563;
     font-size: 13px;
-    font-weight: 600;
-    padding-left: 2px;
+    font-weight: 400;
 }
 
 QLabel#detail-filemeta {
     color: #6B7280;
     font-size: 13px;
-    font-weight: 600;
-    padding-top: 4px;
-    padding-left: 2px;
+    font-weight: 400;
 }
 
 /* 5. 画廊卡片 */
 QWidget#stream-card {
     background-color: #FFFFFF;
     border: 1px solid #E5E7EB;
-    border-radius: 10px;
+    border-radius: 8px;
 }
 
 QWidget#stream-card QLabel#stream-type {
     color: #1F2937;
     font-size: 14px;
-    font-weight: 800;
+    font-weight: 600;
     background: transparent;
     border: none;
+    qproperty-indent: 0;
     padding-bottom: 6px;
     border-bottom: 1px solid #F3F4F6;
 }
 
+QWidget#stream-card QLabel#stream-info-key,
+QWidget#stream-card QLabel#stream-info-value {
+    font-size: 13px;
+    font-weight: normal;
+}
+
 QWidget#stream-card QLabel#stream-info-key {
     color: #6B7280;
-    font-size: 12px;
-    font-weight: 600;
 }
 
 QWidget#stream-card QLabel#stream-info-value {
     color: #111827;
-    font-size: 13px;
-    font-weight: 500;
 }
 
 QComboBox#detail-version-combo {
@@ -2342,8 +2931,17 @@ DetailContentWidget {
     qproperty-gradientColor: #F9FAFB;
 }
 
+MediaCardThemeHelper#media-card-theme,
+CollectionCard,
+LibraryCard {
+    qproperty-hoverCometColor: #28A9EB;
+}
+
 /* Media Card Delegate 映射变量 (Light) */
 MediaCardThemeHelper#media-card-theme {
+    qproperty-findMatchBorder: #E58B05;
+    qproperty-findCurrentBorder: #A84B08;
+    qproperty-findSweepBorder: #FFDC6A;
     qproperty-hoverBg: #E5E7EB;
     /* Tailwind Gray-200 悬浮底色 */
     qproperty-selectedBg: #DBEAFE;
@@ -2561,27 +3159,27 @@ SplitPlayerButton#detail-ext-player-btn {
    ========================================================= */
 
 QWidget#playerTopHUD {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(0, 0, 0, 210), stop:1 rgba(0, 0, 0, 0));
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(12, 15, 20, 225), stop:0.5 rgba(12, 15, 20, 172),
+        stop:0.8 rgba(12, 15, 20, 72), stop:1 rgba(12, 15, 20, 0));
 }
 
 QWidget#playerBottomHUD {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(0, 0, 0, 0), stop:1 rgba(0, 0, 0, 230));
 }
 
-QLabel#playerTitleLabel,
 QLabel#playerTimeLabel,
 QLabel#playerNetworkSpeed {
     font-family: "Microsoft YaHei", "Segoe UI", "PingFang SC", sans-serif;
 }
 
-/* 标题完美对齐系统按钮的中线 (按钮高度 32px，减去自身高度补上 padding) */
 QLabel#playerTitleLabel {
-    color: #FFFFFF;
-    font-size: 14px;
-    /* 字号微调更加精致 */
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    padding-top: 3px;
+    color: #F3F5FA;
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+    font-size: 15px;
+    font-weight: 400;
+    letter-spacing: 0px;
+    padding: 0 10px;
 }
 
 /* 缩小时间字体使得空间感更加优越，字体稍微变细防拥挤 */
@@ -2649,6 +3247,43 @@ QPushButton#playerSpeedBtn:pressed {
     border: none;
 }
 
+PlayerEffectTextButton#playerEffectToggle {
+    min-width: 68px;
+    background: transparent;
+    border: none;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    color: #AEBAC3;
+    qproperty-highlightColor: #ECFAFF;
+    qproperty-engravingShadow: rgba(3, 9, 15, 135);
+    qproperty-engravingHighlight: rgba(221, 239, 250, 48);
+    qproperty-unavailableColor: #747D85;
+}
+
+QPushButton#playerEffectToggle:hover,
+QPushButton#playerEffectToggle:pressed {
+    background: transparent;
+}
+
+QPushButton#playerEffectToggle:focus {
+    border: 1px solid #9BEBFF;
+}
+
+PlayerEffectTextButton#playerEffectToggle:hover,
+PlayerEffectTextButton#playerEffectToggle:focus {
+    border: none;
+    color: #C5D1D9;
+}
+
+PlayerEffectTransition {
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 52px;
+    font-weight: 700;
+    qproperty-veilColor: #161616;
+    qproperty-titleColor: #F5F5F5;
+}
+
 /* =========================================================
    PlayerView 左上角统计信息层
    ========================================================= */
@@ -2666,15 +3301,25 @@ QLabel#playerNetworkSpeed {
     font-weight: 500;
 }
 
-QLabel#playerToastLabel {
+QLabel#playerToastLabel,
+QLabel#playerRecognitionStatus {
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+    font-weight: 400;
     color: #FFFFFF;
-    font-size: 13px;
-    font-weight: 700;
     background: transparent;
 }
 
-/* Keep the current rate legible, with the same surface as the HUD icons. */
-QPushButton#playerSpeedBtn {
+QLabel#playerToastLabel {
+    font-size: 13px;
+}
+
+QLabel#playerRecognitionStatus {
+    font-size: 10px;
+}
+
+/* Text controls share the light foreground of the player HUD icons. */
+QPushButton#playerSpeedBtn,
+QPushButton#playerQualityBtn {
     color: #F1F5F9;
     font-weight: 500;
     font-size: 14px;
@@ -2811,52 +3456,72 @@ QListWidget#playerResumeList QScrollBar::sub-page:vertical {
 }
 
 QFrame#playerMediaSwitcherPanel {
-    background-color: rgba(248, 249, 252, 240);
-    border: 1px solid rgba(15, 23, 42, 18);
+    background: #1C2027;
+    border: 1px solid #3E454F;
     border-radius: 14px;
 }
 
+QFrame#playerMediaSwitcherPanel MediaCardThemeHelper#media-card-theme {
+    qproperty-forceDarkTheme: true;
+    qproperty-findMatchBorder: #FBBF24;
+    qproperty-findCurrentBorder: #FACC15;
+    qproperty-findSweepBorder: #FFF7C4;
+    qproperty-hoverBg: #334155;
+    qproperty-selectedBg: #1E3A8A;
+    qproperty-titleColor: #F8FAFC;
+    qproperty-subTitleColor: #94A3B8;
+    qproperty-placeholderBg: #1E293B;
+    qproperty-placeholderTextColor: #64748B;
+    qproperty-progressTrackColor: #334155;
+    qproperty-progressFillColor: #22C55E;
+}
+
 QLabel#playerMediaSwitcherTitle {
-    color: #0F172A;
-    font-size: 13px;
-    font-weight: 700;
+    color: #F0F3F7;
+    font-size: 16px;
+    font-weight: 600;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-    margin: 0px;
+    padding: 0px 5px 4px;
+    border: none;
+    border-bottom: 1px solid #3E454F;
 }
 
 QLabel#playerMediaSwitcherSectionTitle {
-    color: rgba(15, 23, 42, 150);
-    font-size: 10px;
-    font-weight: 700;
+    color: #ADB7C4;
+    font-size: 12px;
+    font-weight: 600;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-    margin: 0px;
+    padding: 0px 5px;
 }
 
 QLabel#playerMediaSwitcherStatus {
-    color: rgba(15, 23, 42, 150);
-    font-size: 11px;
+    color: #B7C2CE;
+    font-size: 12px;
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-    margin: 0px 0px 2px 0px;
+    padding: 3px 5px;
 }
 
-QWidget#playerMediaSwitcherLoading {
+QWidget#playerMediaSwitcherStatusRow {
     background: transparent;
 }
 
 QPushButton#playerMediaSwitcherRetry {
-    color: #2563EB;
-    background: rgba(59, 130, 246, 16);
-    border: 1px solid rgba(37, 99, 235, 100);
+    color: #ECF0F5;
+    background: #292F37;
+    border: 1px solid #4A5561;
     border-radius: 6px;
     padding: 4px 14px;
     min-height: 20px;
     font-size: 12px;
 }
 
-QPushButton#playerMediaSwitcherRetry:hover,
-QPushButton#playerMediaSwitcherRetry:focus {
-    background: rgba(59, 130, 246, 36);
-    border-color: #2563EB;
+QPushButton#playerMediaSwitcherRetry:hover {
+    background: #353C47;
+    border-color: #68727F;
+}
+
+QPushButton#playerMediaSwitcherRetry:pressed {
+    background: #303741;
 }
 
 QWidget#playerMediaSwitcherMovieGallery,
@@ -2890,6 +3555,7 @@ QWidget#playerMediaSwitcherEpisodeGallery {
 DanmakuProgressSlider#playerSlider {
     min-height: 40px;
     max-height: 40px;
+    qproperty-recognitionColor: #58D9A5;
     qproperty-heatmapColor: rgba(255, 255, 255, 48);
 }
 
@@ -3166,61 +3832,58 @@ QLabel#playerMouseEdgeIndicatorText {
     letter-spacing: 0.3px;
 }
 
-/* =========================================
-   ModernScrollPanel 终极精致紧凑版样式
-   ========================================= */
-
-/* 1. 强制外层 QMenu 彻底隐形，斩断双层边框的根源！ */
-#modernScrollMenuOuter {
-    background: transparent;
-    border: none;
-    padding: 0px;
-    /* 剥夺系统级默认的 Menu Padding */
+/* Player HUD menus keep a dark surface over video in both themes. */
+QFrame#playerMenuSurface {
+    background-color: rgba(27, 31, 38, 248);
+    border: 1px solid #444B55;
+    border-radius: 12px;
 }
-
-/* 2. 边框与圆角由 QScrollArea 承担，background 留给 viewport 直接画 */
-QScrollArea#modernMenuScrollArea {
+QLabel#playerMenuTitle {
     background: transparent;
-    /* 让 QScrollArea 自身不画背景；viewport 自己负责玻璃色。
-       原因：light 主题下 palette Base = #FFFFFF，且 Qt 把 QScrollArea
-       的 background QSS 转发到 viewport 这条路径在 Win11 native style
-       下不稳定，导致 light 主题菜单看起来变白底。直接让 viewport
-       自己承担 background 才是最稳妥的方案。 */
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 6px;
+    color: #B6C0CC;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 11px 7px 11px;
 }
-
-/* viewport 保持透明，让外层 ModernScrollPanel::paintEvent 自绘的
-   玻璃 + 圆角 + 描边透出来。
-   light 主题下尤其依赖此方案 —— Qt 把 QSS background 转发到 viewport
-   或直接对 viewport 应用 QSS background-color 在 Win11 native style 路径下
-   都不稳定，唯一靠谱的方式就是 cpp 自绘。 */
-QWidget#modernMenuViewport {
-    background: transparent;
-}
-
+QScrollArea#modernMenuScrollArea,
+QWidget#modernMenuViewport,
 QWidget#modernMenuContainer {
-    background-color: transparent;
-}
-
-/* 完美对齐的按钮设计 */
-QPushButton#modernMenuItemBtn {
-    background-color: transparent;
-    color: #E0E0E0;
+    background: transparent;
     border: none;
-    border-radius: 4px;
-    /* 与 modernscrollpanel.cpp 中 kMenuItemMinHeight 同步，
-       避免 QSS 与 C++ 在跨平台下出现项高失配的"挤压"观感。 */
-    min-height: 42px;
-
-    text-align: left;
-    padding: 0px 0px 0px 6px;
+}
+QPushButton#playerMenuRow {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    min-width: 0px;
+    padding: 0px;
+}
+QPushButton#playerMenuRow:hover {
+    background-color: #30363F;
+}
+QPushButton#playerMenuRow[currentChoice="true"] {
+    background-color: #2B4059;
+}
+QPushButton#playerMenuRow:pressed {
+    background-color: #34475D;
+}
+QLabel#playerMenuText {
+    background: transparent;
+    color: #E2E7EE;
     font-size: 13px;
 }
-
-QPushButton#modernMenuItemBtn:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #FFFFFF;
+QPushButton#playerMenuRow[currentChoice="true"] QLabel#playerMenuText {
+    color: #F0F6FF;
+    font-weight: 600;
+}
+QFrame#playerMenuDivider {
+    background: #3A4049;
+    border: none;
+}
+ModernSwitch#playerMenuToggle {
+    qproperty-trackColorActive: #4E89CA;
+    qproperty-trackColorInactive: #515A66;
+    qproperty-thumbColor: #F8FAFC;
 }
 
 /* 4. 微型隐藏式滚动条
@@ -3234,7 +3897,7 @@ QPushButton#modernMenuItemBtn:hover {
 QScrollBar#modernMenuScrollBar:vertical {
     background: transparent;
     width: 10px;
-    margin: 3px 3px 3px 0;
+    margin: 3px 0;
     border: none;
 }
 
@@ -3618,6 +4281,28 @@ QLabel#SettingsPageTitle {
    ======================================================= */
 
 /* 1. 设置项卡片容器 */
+QToolButton#PluginSettingsHeader {
+    background: transparent;
+    border: 1px solid transparent;
+    border-bottom-color: #D7E0EB;
+    border-radius: 8px;
+    min-height: 54px;
+    padding: 0;
+}
+
+QToolButton#PluginSettingsHeader:hover {
+    background-color: #E9EFF7;
+}
+
+QToolButton#PluginSettingsHeader[sticky="true"] {
+    background-color: #F8FAFC;
+    border-color: #D7E0EB;
+}
+
+QToolButton#PluginSettingsHeader[sticky="true"]:hover {
+    background-color: #E9EFF7;
+}
+
 #SettingsCard {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
@@ -3751,6 +4436,10 @@ QLabel#SubtitleOptionSliderHint {
 /* ModernComboBox 使用列表式弹出层，避免平台菜单模式的留白和滚动箭头。 */
 ModernComboBox {
     combobox-popup: 0;
+    qproperty-popupTextColor: #1E293B;
+    qproperty-popupHoverColor: #F1F5F9;
+    qproperty-popupSelectedColor: #E7F0FF;
+    qproperty-popupSelectedTextColor: #1D4ED8;
 }
 
 QFrame#modernComboPopupContainer {
@@ -3760,12 +4449,9 @@ QFrame#modernComboPopupContainer {
     margin: 0px;
 }
 
-ModernComboBox QAbstractItemView QScrollBar:vertical {
-    margin: 0px;
-}
-
 /* 7. Settings 内的下拉选择框 */
-#SettingsCard ModernComboBox {
+#SettingsCard ModernComboBox,
+#SettingsSubPanel ModernComboBox {
     background-color: #FFFFFF;
     border: 1px solid #CBD5E1;
     border-radius: 8px;
@@ -3779,18 +4465,21 @@ ModernComboBox QAbstractItemView QScrollBar:vertical {
     selection-background-color: transparent;
 }
 
-#SettingsCard ModernComboBox:hover {
+#SettingsCard ModernComboBox:hover,
+#SettingsSubPanel ModernComboBox:hover {
     background-color: #F8FAFC;
     border-color: #94A3B8;
 }
 
-#SettingsCard ModernComboBox:focus {
+#SettingsCard ModernComboBox:focus,
+#SettingsSubPanel ModernComboBox:focus {
     border-color: #3B82F6;
     background-color: #EFF6FF;
     outline: none;
 }
 
-#SettingsCard ModernComboBox::drop-down {
+#SettingsCard ModernComboBox::drop-down,
+#SettingsSubPanel ModernComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: center right;
     width: 32px;
@@ -3798,14 +4487,29 @@ ModernComboBox QAbstractItemView QScrollBar:vertical {
     background: transparent;
 }
 
-#SettingsCard ModernComboBox::down-arrow {
+#SettingsCard ModernComboBox::down-arrow,
+#SettingsSubPanel ModernComboBox::down-arrow {
     image: url(":/svg/light/chevron-down.svg");
     width: 14px;
     height: 14px;
 }
 
+#SettingsCard ModernComboBox:on,
+#SettingsSubPanel ModernComboBox:on {
+    border-color: #3B82F6;
+    background-color: #EFF6FF;
+}
+
+#SettingsCard ModernComboBox::down-arrow:on,
+#SettingsSubPanel ModernComboBox::down-arrow:on {
+    image: url(":/svg/light/spinbox-up.svg");
+    width: 10px;
+    height: 6px;
+}
+
 /* Settings 内的数字输入框 */
-#SettingsCard QSpinBox#ModernNumberInput {
+#SettingsCard QSpinBox#ModernNumberInput,
+#SettingsSubPanel QSpinBox#ModernNumberInput {
     background-color: #FFFFFF;
     border: 1px solid #CBD5E1;
     border-radius: 8px;
@@ -3819,89 +4523,81 @@ ModernComboBox QAbstractItemView QScrollBar:vertical {
     selection-color: #1E3A8A;
 }
 
-#SettingsCard QSpinBox#ModernNumberInput:hover {
+#SettingsCard QSpinBox#ModernNumberInput:hover,
+#SettingsSubPanel QSpinBox#ModernNumberInput:hover {
     background-color: #F8FAFC;
     border-color: #94A3B8;
 }
 
-#SettingsCard QSpinBox#ModernNumberInput:focus {
+#SettingsCard QSpinBox#ModernNumberInput:focus,
+#SettingsSubPanel QSpinBox#ModernNumberInput:focus {
     border-color: #3B82F6;
     background-color: #EFF6FF;
     outline: none;
 }
 
 #SettingsCard QSpinBox#ModernNumberInput::up-button,
-#SettingsCard QSpinBox#ModernNumberInput::down-button {
+#SettingsSubPanel QSpinBox#ModernNumberInput::up-button,
+#SettingsCard QSpinBox#ModernNumberInput::down-button,
+#SettingsSubPanel QSpinBox#ModernNumberInput::down-button {
     width: 0px;
     border: none;
     background: transparent;
 }
 
 #SettingsCard QSpinBox#ModernNumberInput::up-arrow,
-#SettingsCard QSpinBox#ModernNumberInput::down-arrow {
+#SettingsSubPanel QSpinBox#ModernNumberInput::up-arrow,
+#SettingsCard QSpinBox#ModernNumberInput::down-arrow,
+#SettingsSubPanel QSpinBox#ModernNumberInput::down-arrow {
     width: 0px;
     height: 0px;
 }
 
 /* 弹出列表容器 */
-#SettingsCard ModernComboBox QAbstractItemView {
+ModernComboBox QAbstractItemView {
     background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
+    border: 1px solid #D4DFEC;
+    border-radius: 12px;
+    outline: none;
+    padding: 5px;
+}
+
+/* 列表和使用原生绘制的特殊选项共用主题配色。 */
+ModernComboBox QAbstractItemView,
+QListView#modernComboEmbeddedList {
     color: #1E293B;
     font-size: 13px;
-    outline: none;
-    selection-background-color: rgba(59, 130, 246, 0.10);
-    selection-color: #2563EB;
-    padding: 4px;
-}
-
-#SettingsCard ModernComboBox QAbstractItemView::item {
-    padding: 5px 12px;
-    border-radius: 6px;
-}
-
-#SettingsCard ModernComboBox QAbstractItemView::item:hover {
-    background-color: #F1F5F9;
-    color: #0F172A;
-}
-
-#SettingsCard ModernComboBox QAbstractItemView::item:selected {
-    background-color: rgba(59, 130, 246, 0.10);
-    color: #2563EB;
-}
-
-#SettingsCard ModernComboBox QAbstractItemView::item:selected:hover {
-    background-color: rgba(59, 130, 246, 0.10);
-    color: #2563EB;
+    alternate-background-color: #F1F5F9;
+    selection-background-color: #E7F0FF;
+    selection-color: #1D4ED8;
 }
 
 /* 下拉列表滚动条 */
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar:vertical {
+ModernComboBox QAbstractItemView QScrollBar:vertical {
     border: none;
     background: transparent;
     width: 10px;
     margin: 0px;
 }
 
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::handle:vertical {
+ModernComboBox QAbstractItemView QScrollBar::handle:vertical {
     background: rgba(15, 23, 42, 0.15);
     min-height: 20px;
     margin: 0px 3px;
     border-radius: 2px;
 }
 
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::handle:vertical:hover,
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::handle:vertical:pressed {
+ModernComboBox QAbstractItemView QScrollBar::handle:vertical:hover,
+ModernComboBox QAbstractItemView QScrollBar::handle:vertical:pressed {
     background: rgba(15, 23, 42, 0.35);
     margin: 0px 1px;
     border-radius: 4px;
 }
 
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::add-line:vertical,
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::sub-line:vertical,
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::add-page:vertical,
-#SettingsCard ModernComboBox QAbstractItemView QScrollBar::sub-page:vertical {
+ModernComboBox QAbstractItemView QScrollBar::add-line:vertical,
+ModernComboBox QAbstractItemView QScrollBar::sub-line:vertical,
+ModernComboBox QAbstractItemView QScrollBar::add-page:vertical,
+ModernComboBox QAbstractItemView QScrollBar::sub-page:vertical {
     border: none;
     background: none;
     height: 0px;
@@ -4145,7 +4841,7 @@ QMenu#TagPresetMenu::indicator {
 
 #SettingsScrollArea {
     background-color: transparent;
-    margin: 16px 0px 16px 16px;
+    margin: 0;
 }
 
 #SettingsScrollArea>QWidget>QWidget {
@@ -6608,6 +7304,26 @@ QLabel#sidebar-library-name {
     font-size: 14px;
     font-weight: 500;
 }
+QLabel#sidebar-library-icon {
+    background: transparent;
+    color: #586B85;
+}
+
+QWidget#floating-sidebar[pinned="true"] QLabel#sidebar-library-name {
+    color: #394A61;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+SidebarLibraryRow[activeLibrary="true"] QLabel#sidebar-library-icon {
+    color: #2563CE;
+}
+
+QWidget#floating-sidebar[pinned="true"] SidebarLibraryRow[activeLibrary="true"] QLabel#sidebar-library-name {
+    color: #174A9D;
+    font-weight: 500;
+}
+
 QPushButton#sidebar-library-visibility {
     background: transparent;
     border: none;
@@ -6751,3 +7467,524 @@ QWidget#MiniMusicPlayer ModernSlider { qproperty-themeColor: #3B82F6; qproperty-
 QWidget#MusicTrackListWidget QHeaderView::section { background: #F3F6FA; color: #263244; border: none; border-bottom: 1px solid #DDE3EB; padding: 8px 6px; font-weight: 600; }
 QWidget#MusicTrackListWidget QTreeWidget::item:hover:!selected { background: #F3F6FA; }
 QWidget#MusicTrackListWidget QTreeWidget::item:selected { background: #3B82F6; color: #FFFFFF; }
+
+#playerPluginSettings QStackedWidget#playerPluginPages { background: transparent; border: none; }
+#playerPluginSettings QPushButton#playerPluginTab,
+#playerPluginTabs QPushButton#playerPluginTab,
+#playerPluginSettings QPushButton#playerPluginStyleToggle,
+#playerPluginSettings QPushButton#SettingsCardButton {
+    background: #292F38;
+    color: #F0F3F7;
+    border: 1px solid #434C58;
+    border-radius: 6px;
+    padding: 4px 8px;
+    min-height: 22px;
+}
+#playerPluginSettings QPushButton#playerPluginTab,
+#playerPluginTabs QPushButton#playerPluginTab {
+    font-size: 12px;
+    border-radius: 5px;
+    padding: 2px 9px;
+    min-height: 20px;
+}
+#playerPluginSettings QPushButton#playerPluginTab:hover,
+#playerPluginTabs QPushButton#playerPluginTab:hover,
+#playerPluginSettings QPushButton#playerPluginStyleToggle:hover,
+#playerPluginSettings QPushButton#SettingsCardButton:hover,
+#playerPluginSettings QPushButton#playerPluginTab:checked,
+#playerPluginTabs QPushButton#playerPluginTab:checked {
+    background: #354961;
+    border-color: #81B5EF;
+}
+#playerPluginSettings QPushButton#playerPluginStyleToggle:checked {
+    background: #354961;
+    color: #C4E0FF;
+    border-color: #81B5EF;
+}
+#playerPluginSettings QPushButton#SettingsCardButton:disabled {
+    background: #262B33;
+    color: #778292;
+    border-color: #39424C;
+}
+#playerPluginSettings QLineEdit#playerPluginInput,
+#playerPluginSettings QDoubleSpinBox#playerPluginInput {
+    color: #F0F3F7;
+    background: #292F38;
+    border: 1px solid #434C58;
+    border-radius: 5px;
+    padding: 4px;
+    selection-background-color: #354961;
+}
+#playerPluginSettings QLineEdit#playerPluginInput:focus,
+#playerPluginSettings QDoubleSpinBox#playerPluginInput:focus {
+    border-color: #81B5EF;
+}
+#playerPluginSettings QDoubleSpinBox#playerPluginInput:disabled {
+    color: #778292;
+}
+#playerPluginSettings QTreeWidget#playerPluginHistory {
+    background: #1D2229;
+    color: #F0F3F7;
+    border: 1px solid #39424C;
+    border-radius: 6px;
+}
+#playerPluginSettings QTreeWidget#playerPluginHistory QHeaderView::section {
+    background: #292F38;
+    color: #ADB7C4;
+    border: none;
+    padding: 5px;
+}
+#playerPluginSettings QTreeWidget#playerPluginHistory::item {
+    min-height: 28px;
+}
+#playerPluginSettings QTreeWidget#playerPluginHistory::item:selected {
+    background: #354961;
+    color: #F0F3F7;
+}
+#playerPluginSettings QToolButton#playerPluginHistoryDelete {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 3px;
+}
+#playerPluginSettings QToolButton#playerPluginHistoryDelete:hover {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(239, 68, 68, 0.45);
+}
+#playerPluginSettings QToolButton#playerPluginHistoryDelete[confirming="true"] {
+    background: rgba(239, 68, 68, 0.28);
+    border-color: #EF4444;
+}
+#playerPluginSettings QToolButton#playerPluginHistoryDelete[confirming="true"]:hover {
+    background: rgba(239, 68, 68, 0.42);
+}
+
+QWidget#aiSubtitleFloatingToolbar { background: #181C24; border: 1px solid #434C58; border-radius: 7px; }
+QWidget#aiSubtitleFloatingToolbar QPushButton#aiSubtitleFloatingButton { background: transparent; color: #F0F3F7; border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; }
+QWidget#aiSubtitleFloatingToolbar QPushButton#aiSubtitleFloatingButton:hover,
+QWidget#aiSubtitleFloatingToolbar QPushButton#aiSubtitleFloatingButton:checked { background: #354961; border-color: #81B5EF; }
+
+#playerPluginSettings QPushButton#playerPluginColorControl {
+    background: #292F38;
+    color: #F0F3F7;
+    border: 1px solid #434C58;
+    border-radius: 6px;
+    padding: 4px 9px;
+    min-height: 22px;
+    text-align: left;
+}
+#playerPluginSettings QPushButton#playerPluginColorControl:hover,
+#playerPluginSettings QPushButton#playerPluginColorControl:focus {
+    border-color: #81B5EF;
+}
+QMenu#playerPluginColorMenu {
+    background: #242A32;
+    border: 1px solid #434C58;
+    border-radius: 8px;
+    padding: 0;
+}
+QMenu#playerPluginColorMenu QLabel { color: #ADB7C4; }
+QMenu#playerPluginColorMenu QPushButton#playerPluginPaletteSwatch {
+    background: #292F38;
+    border: 1px solid #434C58;
+    border-radius: 6px;
+    padding: 2px;
+}
+QMenu#playerPluginColorMenu QPushButton#playerPluginPaletteSwatch:hover,
+QMenu#playerPluginColorMenu QPushButton#playerPluginPaletteSwatch:focus,
+QMenu#playerPluginColorMenu QPushButton#playerPluginPaletteSwatch:checked {
+    background: #354961;
+    border-color: #81B5EF;
+}
+QMenu#playerPluginColorMenu QLineEdit,
+QMenu#playerPluginColorMenu QPushButton#SettingsCardButton {
+    color: #F0F3F7;
+    background: #292F38;
+    border: 1px solid #434C58;
+    border-radius: 5px;
+    padding: 4px 7px;
+}
+QMenu#playerPluginColorMenu QLineEdit:focus,
+QMenu#playerPluginColorMenu QPushButton#SettingsCardButton:hover {
+    border-color: #81B5EF;
+}
+QMenu#playerPluginColorMenu QPushButton#SettingsCardButton:disabled { color: #778292; }
+
+#SettingsSubPanel[activeModel="true"] {
+    background-color: rgba(22, 163, 74, 0.06);
+    border: 1px solid rgba(22, 163, 74, 0.32);
+    border-left: 3px solid #16A34A;
+}
+QLabel#WhisperModelStatus {
+    color: #6B7280;
+    font-size: 12px;
+    padding: 2px 6px;
+}
+QLabel#WhisperModelStatus[statusState="enabled"] {
+    background-color: rgba(22, 163, 74, 0.12);
+    color: #15803D;
+    border: 1px solid rgba(22, 163, 74, 0.38);
+    border-radius: 10px;
+    padding: 2px 10px;
+    font-weight: 600;
+}
+QLabel#WhisperModelStatus[statusState="downloading"] {
+    color: #2563EB;
+    font-weight: 600;
+}
+
+
+/* Settings editors */
+/* Anime4K shares its editor with the settings page. Player overlays stay dark. */
+QWidget[playerDialogSurface="true"] Anime4KSettings #SettingsCard,
+QWidget[playerDialogSurface="true"] Anime4KSettings QFrame#settingsEditorPanel {
+    background: #252B33;
+    border: 1px solid #3E454F;
+    border-radius: 8px;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QLabel#SettingsCardTitle {
+    color: #F8FAFC;
+    font-size: 12px;
+    font-weight: 700;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QLabel#settingsEditorHint {
+    color: #ADB7C4;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings DiscreteSlider {
+    qproperty-trackColor: #1D2229;
+    qproperty-borderColor: #434C58;
+    qproperty-focusColor: #81B5EF;
+    qproperty-handleColor: #354961;
+    qproperty-labelColor: #ADB7C4;
+    qproperty-selectedLabelColor: #F0F3F7;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QLineEdit#shaderLibrarySearch,
+QWidget[playerDialogSurface="true"] Anime4KSettings QToolButton#shaderImportButton {
+    background: #292F38;
+    color: #F0F3F7;
+    border: 1px solid #434C58;
+    border-radius: 5px;
+    selection-background-color: #354961;
+    selection-color: #F0F3F7;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QFrame#settingsEditorPanel QToolButton#playerSettingResetButton:hover {
+    background-color: #354961;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QFrame#settingsEditorPanel QToolButton#playerSettingResetButton[confirmingClear="true"]:hover {
+    background-color: #197A54;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QToolButton#shaderImportButton:hover {
+    background: #354961;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings QLineEdit#shaderLibrarySearch:focus,
+QWidget[playerDialogSurface="true"] Anime4KSettings QToolButton#shaderImportButton:focus,
+QWidget[playerDialogSurface="true"] Anime4KSettings ShaderListWidget:focus {
+    border-color: #81B5EF;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings ShaderListWidget {
+    background: #1D2229;
+    color: #F0F3F7;
+    border: 1px solid #39424C;
+    border-radius: 6px;
+    qproperty-badgeBackground: #303944;
+    qproperty-badgeText: #CBD5E1;
+    qproperty-importedBadgeBackground: #173D3C;
+    qproperty-importedBadgeText: #A1DDCB;
+    qproperty-actionHover: #434C58;
+    qproperty-confirmBackground: #22564A;
+    qproperty-dropLine: #81B5EF;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings ShaderListWidget::item:hover:!selected {
+    background: #292F38;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings ShaderListWidget::item:selected {
+    background: #354961;
+    color: #F0F3F7;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings ShaderListWidget::indicator {
+    background: #1D2229;
+    border-color: #ADB7C4;
+}
+QWidget[playerDialogSurface="true"] Anime4KSettings ShaderListWidget::indicator:checked {
+    background: #3B82F6;
+    border-color: #3B82F6;
+    image: url(:/svg/dark/check.svg);
+}
+
+DiscreteSlider {
+    font-size: 12px;
+    qproperty-trackColor: #EDF2F8;
+    qproperty-borderColor: #CAD5E3;
+    qproperty-focusColor: #5481B8;
+    qproperty-handleColor: #CDDFF6;
+    qproperty-labelColor: #46566D;
+    qproperty-selectedLabelColor: #143761;
+}
+
+QFrame#settingsEditorPanel {
+    background-color: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 12px;
+}
+
+QLabel#settingsEditorHint {
+    color: #475569;
+    font-size: 12px;
+}
+
+QLineEdit#shaderLibrarySearch {
+    min-height: 20px;
+    padding: 4px 8px;
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 9px;
+}
+
+QToolButton#shaderImportButton {
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0;
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 9px;
+}
+
+QFrame#settingsEditorPanel QToolButton#playerSettingResetButton {
+    padding: 0;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+}
+
+QToolButton#shaderImportButton:hover,
+QFrame#settingsEditorPanel QToolButton#playerSettingResetButton:hover {
+    background-color: #E2E8F0;
+}
+
+QToolButton#shaderImportButton:focus,
+QFrame#settingsEditorPanel QToolButton#playerSettingResetButton:focus {
+    border-color: #2563EB;
+}
+
+QFrame#settingsEditorPanel QToolButton#playerSettingResetButton[confirmingClear="true"] {
+    background-color: #15744A;
+    border-color: #0D5D39;
+}
+
+QFrame#settingsEditorPanel QToolButton#playerSettingResetButton[confirmingClear="true"]:hover {
+    background-color: #177A4F;
+}
+
+ShaderListWidget,
+QListWidget#settingsEditorList {
+    background-color: #FFFFFF;
+    color: #1E293B;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
+}
+
+ShaderListWidget {
+    padding-right: 0;
+    font-size: 13px;
+    qproperty-badgeBackground: #E9EFF7;
+    qproperty-badgeText: #425570;
+    qproperty-importedBadgeBackground: #DDF4EB;
+    qproperty-importedBadgeText: #16634F;
+    qproperty-actionHover: #D6E4F5;
+    qproperty-confirmBackground: #B6E3D3;
+    qproperty-dropLine: #2563EB;
+}
+
+ShaderListWidget::item {
+    min-height: 25px;
+    padding: 3px 7px;
+    border-radius: 5px;
+}
+
+QListWidget#settingsEditorList::item {
+    min-height: 22px;
+    padding: 3px 6px;
+    border-radius: 5px;
+}
+
+QLineEdit#shaderLibrarySearch:focus,
+ShaderListWidget:focus,
+QListWidget#settingsEditorList:focus {
+    border-color: #2563EB;
+}
+
+ShaderListWidget::item:hover:!selected,
+QListWidget#settingsEditorList::item:hover:!selected {
+    background-color: #F1F5F9;
+}
+
+ShaderListWidget::item:selected,
+QListWidget#settingsEditorList::item:selected {
+    background-color: #DBEAFE;
+    color: #1E293B;
+}
+
+ShaderListWidget::indicator,
+QListWidget#settingsEditorList::indicator {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #475569;
+    border-radius: 4px;
+    background-color: #FFFFFF;
+}
+
+ShaderListWidget::indicator:checked,
+QListWidget#settingsEditorList::indicator:checked {
+    background-color: #2563EB;
+    border-color: #2563EB;
+    image: url(:/svg/dark/check.svg);
+}
+
+QPushButton#settingsEditorButton,
+QPushButton#settingsEditorPrimaryButton {
+    min-height: 20px;
+    padding: 5px 12px;
+    color: #1E293B;
+    background-color: #F1F5F9;
+    border: 1px solid #CBD5E1;
+    border-radius: 7px;
+}
+
+QPushButton#settingsEditorButton:hover {
+    background-color: #E2E8F0;
+}
+
+QPushButton#settingsEditorButton:pressed {
+    background-color: #DBEAFE;
+}
+
+QPushButton#settingsEditorPrimaryButton {
+    color: #FFFFFF;
+    background-color: #2563EB;
+    border-color: #2563EB;
+}
+
+QPushButton#settingsEditorPrimaryButton:hover {
+    background-color: #1D4ED8;
+}
+
+QPushButton#settingsEditorPrimaryButton:pressed {
+    background-color: #1E40AF;
+}
+
+QPushButton#settingsEditorButton:disabled,
+QPushButton#settingsEditorPrimaryButton:disabled {
+    color: #64748B;
+    background-color: #F8FAFC;
+    border-color: #CBD5E1;
+}
+
+
+/* Hardware decoder priority dialog */
+#decoderPriorityDialog QLabel#dialog-title,
+#decoderPriorityDialog QLabel#SettingsCardTitle,
+#decoderPriorityDialog QLabel#settingsEditorHint,
+#decoderPriorityListPanel QListWidget#settingsEditorList,
+#decoderPriorityFooter QPushButton {
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+#decoderPriorityDialog QLabel#dialog-title {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+#decoderPriorityDialog QLabel#SettingsCardTitle {
+    font-weight: 600;
+}
+
+QFrame#decoderPriorityListPanel {
+    background-color: #F8FAFC;
+    border: 1px solid #D5DEEA;
+    border-radius: 10px;
+}
+
+#decoderPriorityListPanel QListWidget#settingsEditorList {
+    background: transparent;
+    border: none;
+    padding: 0px;
+}
+
+#decoderPriorityListPanel QListWidget#settingsEditorList::item {
+    min-height: 22px;
+    padding: 3px 8px;
+    border-radius: 6px;
+}
+
+#decoderPriorityListPanel QListWidget#settingsEditorList::item:hover:!selected {
+    background-color: #EBF1F8;
+}
+
+#decoderPriorityListPanel QListWidget#settingsEditorList::item:selected {
+    background-color: #DBEAFE;
+    color: #1E293B;
+}
+
+QFrame#decoderPriorityFooter {
+    border: none;
+    border-top: 1px solid #D5DEEA;
+}
+
+#decoderPriorityFooter QPushButton {
+    min-height: 30px;
+    padding: 0px 14px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityReset {
+    color: #475569;
+    background: transparent;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityReset:hover {
+    color: #1E293B;
+    background-color: #EBF1F8;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityCancel {
+    min-width: 46px;
+    color: #1E293B;
+    background-color: #EEF3FA;
+    border-color: #D5DEEA;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityCancel:hover {
+    background-color: #EBF1F8;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityApply {
+    min-width: 54px;
+    color: #FFFFFF;
+    background-color: #2563EB;
+    border-color: #2563EB;
+    font-weight: 600;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityApply:hover {
+    background-color: #1D4ED8;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityApply:pressed {
+    background-color: #1E40AF;
+}
+
+#decoderPriorityFooter QPushButton#decoderPriorityReset:pressed,
+#decoderPriorityFooter QPushButton#decoderPriorityCancel:pressed {
+    background-color: #DBEAFE;
+}
+
+#decoderPriorityFooter QPushButton:focus {
+    border-color: #2563EB;
+}

@@ -1,10 +1,20 @@
 #include "playerview.h"
 #include "../../managers/playbackmanager.h"
+#include "../../utils/playbackpluginutils.h"
+#include "../../components/mpvinfodialog.h"
+#include "../../../plugins/pluginplaybackhudapi.h"
+#include "../../managers/pluginhost.h"
+#include "../../../plugins/aisubtitlesplugin.h"
+#include "../../components/elidedlabel.h"
+#include "../../components/recognitionstatuslabel.h"
+#include <QDynamicPropertyChangeEvent>
 #include "../../components/danmakuprogressslider.h"
 #include "../../components/modernscrollpanel.h"
 #include "../../components/nativedanmakuoverlay.h"
 #include "../../components/playerdanmakuidentifydialog.h"
 #include "../../components/playerdanmakusettingsdialog.h"
+#include "../../components/playereffecttextbutton.h"
+#include "../../components/playereffecttransition.h"
 #include "../../components/playerlongpresshandler.h"
 #include "../../components/playermediaswitcherpanel.h"
 #include "../../components/playerosdlayer.h"
@@ -17,7 +27,10 @@
 #include "../../utils/mediasourcepreferenceutils.h"
 #include "../../utils/playerpreferenceutils.h"
 #include "../../utils/powerinhibitutils.h"
-#include "../../utils/subtitlestyleutils.h"
+#include "../../utils/windowutils.h"
+#include "../../mainwindow.h"
+#include <QScreen>
+#include <QScrollArea>
 #include "qembycore.h"
 #include <QAbstractAnimation>
 #include <QApplication>
@@ -57,8 +70,11 @@
 #include <cmath>
 #include <config/config_keys.h>
 #include <config/configstore.h>
+#include <QCoreApplication>
 #include <initializer_list>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 #include <models/media/playbackinfo.h>
 #include <models/media/playerlaunchcontext.h>
 #include <models/profile/serverprofile.h>
@@ -71,6 +87,7 @@ namespace
 {
 constexpr int kHudAutoHideDelayMs = 1800;
 constexpr int kMediaSwitcherTimeoutMs = 30000;
+constexpr qsizetype kSeasonRequestBatchSize = 4;
 
 bool isDanmakuEnabledConfigKey(const QString &key)
 {
@@ -373,6 +390,13 @@ void detachFadeGroupTargets(QParallelAnimationGroup *group)
 PlayerView::PlayerView(QEmbyCore *core, QWidget *parent)
     : BaseView(core, parent), m_isPlaying(false), m_currentPosition(0.0), m_totalDuration(0.0), m_activePopup(nullptr)
 {
+    if (WindowUtils::useNativeEmbeddedPlayer() && qobject_cast<QMainWindow *>(window()))
+    {
+        
+        
+        setAttribute(Qt::WA_DontCreateNativeAncestors);
+        setAttribute(Qt::WA_NativeWindow);
+    }
 
     PlaybackManager::instance()->registerVideoOwner(this);
     setProperty("isImmersive", true);
@@ -398,19 +422,7 @@ PlayerView::PlayerView(QEmbyCore *core, QWidget *parent)
     
     m_bufferTimer = new QTimer(this);
     m_bufferTimer->setInterval(500);
-    connect(m_bufferTimer, &QTimer::timeout, this,
-            [this]()
-            {
-                if (m_totalDuration > 0 && m_mpvWidget && m_mpvWidget->controller())
-                {
-                    m_mpvWidget->controller()->requestProperty(QStringLiteral("demuxer-cache-state"));
-                }
-
-                if (m_showStatisticsOverlay && m_statisticsOverlay)
-                {
-                    updateStatisticsDisplay();
-                }
-            });
+    connect(m_bufferTimer, &QTimer::timeout, this, &PlayerView::requestPlaybackMetrics);
 
     
     m_mousePollTimer = new QTimer(this);
@@ -450,7 +462,10 @@ PlayerView::PlayerView(QEmbyCore *core, QWidget *parent)
 
     m_toastTimer = new QTimer(this);
     m_toastTimer->setSingleShot(true);
-    connect(m_toastTimer, &QTimer::timeout, this, [this]() { m_toastLabel->hide(); });
+    connect(m_toastTimer, &QTimer::timeout, this, [this]() {
+        m_toastLabel->hide();
+        if (m_compactHud) updateOverlayLayout();
+    });
 
     
     m_singleClickTimer = new QTimer(this);
@@ -459,10 +474,12 @@ PlayerView::PlayerView(QEmbyCore *core, QWidget *parent)
     connect(m_singleClickTimer, &QTimer::timeout, this, &PlayerView::togglePlayPause);
 
     setupUi();
+    m_videoResize.setEnabled(ConfigStore::instance()->get<bool>(ConfigKeys::PlayerKeepVideoAspectOnResize, false));
     connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
             [this](const QString &key, const QVariant &value)
             {
-                Q_UNUSED(value);
+                if (key == ConfigKeys::PlayerKeepVideoAspectOnResize)
+                    m_videoResize.setEnabled(value.toBool());
                 if (isDanmakuEnabledConfigKey(key))
                 {
                     updateDanmakuButtonState();
@@ -471,17 +488,12 @@ PlayerView::PlayerView(QEmbyCore *core, QWidget *parent)
                 {
                     applyMediaSwitcherMode();
                 }
-                if (SubtitleStyleUtils::isSubtitleStyleKey(key))
-                {
-                    applySubtitleStyleSettings();
-                }
                 if (key == QLatin1String(ConfigKeys::PlayerDanmakuOffsetMs))
                 {
                     m_progressSlider->setDanmakuOffset(value.toInt());
                 }
             });
     applyMediaSwitcherMode();
-    applySubtitleStyleSettings();
     this->installEventFilter(this);
     syncWindowControlIcons();
 }
@@ -505,6 +517,10 @@ void PlayerView::prepareForStackLeave()
              << "| mediaId=" << m_currentMediaId << "| isTearingDown=" << m_isViewTearingDown
              << "| hasReportedStop=" << m_hasReportedStop;
 
+    if (!m_windowPrefs.mode.isEmpty()) {
+        if (auto *host = qobject_cast<MainWindow *>(window()))
+            host->endEmbeddedPlayback();
+    }
     beginViewTeardown();
     stopAndReport();
 }
@@ -514,6 +530,8 @@ void PlayerView::clearMediaSwitcherCache()
     ++m_switcherLoadGeneration;
     m_switcherCacheMediaId.clear();
     m_switcherCacheReady = false;
+    if (m_switcherHudPrepared && m_mediaSwitchDrawer) m_mediaSwitchDrawer->clearArtworkCache();
+    m_switcherHudPrepared = false;
     m_switcherLoadError.clear();
     const auto promise = m_switcherLoadPromise;
     m_switcherLoadPromise.reset();
@@ -633,33 +651,22 @@ void PlayerView::showHudMediaSwitcher()
         return;
     }
 
-    if (m_activePopup)
-    {
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
     closeActivePlayerDialog();
-
-    if (m_switcherCacheReady && m_switcherCacheMediaId == m_currentMediaId)
+    const bool cached = m_switcherCacheReady && m_switcherCacheMediaId == m_currentMediaId;
+    if (cached)
     {
-        m_mediaSwitchDrawer->show();
         syncHudMediaSwitcherContent();
-        updateMediaSwitcherButton();
-        updateOverlayLayout();
-        showControls();
-        return;
-    }
-
-    if (!m_switcherLoadError.isEmpty()) {
+    } else if (!m_switcherLoadError.isEmpty()) {
         m_mediaSwitchDrawer->setErrorState(m_switcherLoadError);
     } else {
         m_mediaSwitchDrawer->setLoadingState(tr("Media Switcher"), tr("Loading..."), m_isSeriesMode);
     }
     m_mediaSwitchDrawer->show();
-    updateMediaSwitcherButton();
     updateOverlayLayout();
+    updateMediaSwitcherButton();
     showControls();
-    ensureMediaSwitcherDataLoaded();
+    if (!cached) ensureMediaSwitcherDataLoaded();
 }
 
 void PlayerView::hideHudMediaSwitcher()
@@ -673,7 +680,7 @@ void PlayerView::hideHudMediaSwitcher()
         return;
     }
 
-    if (!m_mediaSwitchDrawer || !m_mediaSwitchDrawer->isVisible())
+    if (!m_mediaSwitchDrawer || m_mediaSwitchDrawer->isHidden())
     {
         return;
     }
@@ -685,7 +692,7 @@ void PlayerView::hideHudMediaSwitcher()
 
 void PlayerView::syncHudMediaSwitcherContent()
 {
-    if (!m_mediaSwitchDrawer)
+    if (!m_mediaSwitchDrawer || m_switcherHudPrepared)
     {
         return;
     }
@@ -700,6 +707,7 @@ void PlayerView::syncHudMediaSwitcherContent()
         m_mediaSwitchDrawer->setMovieItems(m_switcherResumeItems, m_currentMediaId);
     }
     m_mediaSwitchDrawer->setVideoParts(m_playbackParts, m_currentMediaId);
+    m_switcherHudPrepared = true;
 
     updateMediaSwitcherButton();
     updateOverlayLayout();
@@ -1157,20 +1165,24 @@ void PlayerView::restoreAfterWindowShow(bool shouldResumePlaying)
 {
     if (!m_mpvWidget || m_currentMediaId.isEmpty() || m_isViewTearingDown || m_hasReportedStop)
         return;
+    if (m_waitingForInitialStream) {
+        if (shouldResumePlaying) m_mpvWidget->play();
+        else m_mpvWidget->pause();
+        return;
+    }
+    if (!m_reloadPending) capturePlaybackTracks();
+    reloadCurrentStream(shouldResumePlaying);
+}
 
-    const double restorePosition = qMax(0.0, m_currentPosition);
-    QString streamUrl = m_originalStreamUrl;
-    if (m_currentSourceInfoVar.isValid())
-    {
-        MediaSourceInfo sourceInfo;
-        if (m_currentSourceInfoVar.canConvert<PlayerLaunchContext>())
-            sourceInfo = m_currentSourceInfoVar.value<PlayerLaunchContext>().selectedSource;
-        else if (m_currentSourceInfoVar.canConvert<MediaSourceInfo>())
-            sourceInfo = m_currentSourceInfoVar.value<MediaSourceInfo>();
-
-        const QString refreshedUrl = m_core->mediaService()->getStreamUrl(m_currentMediaId, sourceInfo);
-        if (!refreshedUrl.isEmpty())
-            streamUrl = refreshedUrl;
+void PlayerView::reloadCurrentStream(bool shouldPlay)
+{
+    const auto profile = m_core->serverManager()->activeProfile();
+    if (profile.id != m_playbackProfileId || profile.userId != m_playbackUserId) return;
+    const double restorePosition = m_reloadPending ? m_pendingSeekSeconds : qMax(0.0, m_currentPosition);
+    QString streamUrl = m_transcodeSource.transcodingUrl;
+    if (streamUrl.isEmpty()) {
+        streamUrl = m_core->mediaService()->getStreamUrl(m_currentMediaId, m_currentMediaSourceInfo);
+        if (streamUrl.isEmpty()) streamUrl = m_originalStreamUrl;
     }
 
     if (streamUrl.isEmpty())
@@ -1180,15 +1192,17 @@ void PlayerView::restoreAfterWindowShow(bool shouldResumePlaying)
         return;
     }
 
-    qInfo().noquote() << "[PlayerView] Restore playback after window show"
+    qInfo().noquote() << "[PlayerView] Reload playback stream"
                       << "| mediaId:" << m_currentMediaId
                       << "| position:" << restorePosition
-                      << "| shouldPlay:" << shouldResumePlaying;
+                      << "| shouldPlay:" << shouldPlay;
 
     m_pendingSeekSeconds = restorePosition;
-    m_windowRestorePending = true;
-    m_windowRestoreShouldPlay = shouldResumePlaying;
-    m_isBuffering = true;
+    m_reloadPending = true;
+    m_reloadShouldPlay = shouldPlay;
+    m_openingStream = true;
+    m_isBuffering = false;
+    m_isSeeking = false;
     updateLoadingState();
     updateOverlayLayout();
     showControls();
@@ -1197,8 +1211,7 @@ void PlayerView::restoreAfterWindowShow(bool shouldResumePlaying)
         m_danmakuController->prepareForMediaReload();
     }
 
-    const QString activeServerId = m_core->serverManager()->activeProfile().id;
-    m_mpvWidget->loadMedia(streamUrl, activeServerId);
+    m_mpvWidget->loadMedia(streamUrl, profile.id, playbackSourceKind());
 }
 
 
@@ -1211,17 +1224,73 @@ QPushButton *PlayerView::createHudButton(const QString &iconPath, const QSize &s
     btn->setCursor(Qt::PointingHandCursor);
     btn->setFocusPolicy(Qt::NoFocus); 
     btn->setFixedSize(size.width() + 16, size.height() + 16);
+    m_hudIconButtons.append(btn);
     return btn;
 }
 
 void PlayerView::setupUi()
 {
     m_mpvWidget = new MpvWidget(this);
+    connect(m_mpvWidget, &MpvWidget::videoOutputSizeChanged, this, &PlayerView::adjustWindowToVideo);
+    connect(m_mpvWidget, &MpvWidget::errorOccurred, this, [this](const QString &message) {
+        if (m_isViewTearingDown || m_hasReportedStop) return;
+        showControls();
+        showToast(message);
+    }, Qt::QueuedConnection);
     m_mpvWidget->setAutoFillBackground(true);
     m_mpvWidget->installEventFilter(this); 
     m_mpvWidget->setMouseTracking(true);
     m_nativeDanmakuOverlay = new NativeDanmakuOverlay(m_mpvWidget, this);
     m_danmakuController = new PlayerDanmakuController(m_core, m_mpvWidget, m_nativeDanmakuOverlay, this);
+    const QPointer<PlayerView> view(this);
+    const auto pluginIds = PluginHost::installedPluginIds();
+    for (const auto &id : pluginIds) {
+        const auto pluginId = id.toUtf8();
+        const auto *hud = PluginHost::playbackHud(pluginId.constData());
+        const auto scope = hud ? PluginHost::InterfaceScope::Installed : PluginHost::InterfaceScope::Enabled;
+        const auto *provider = static_cast<const QEmbyPluginPlayback::Provider *>(
+            PluginHost::findInterface(QEmbyPluginPlayback::InterfaceId, QEmbyPluginPlayback::InterfaceVersion,
+                                      pluginId.constData(), scope));
+        if (!provider) continue;
+        auto *session = PlaybackPluginUtils::create(*provider, pluginId.constData(), m_mpvWidget->controller(),
+            m_danmakuController, this, [view, hasHud = hud != nullptr](const QString &message) {
+                if (!view || view->m_isViewTearingDown) return;
+                if (hasHud) view->showControls();
+                view->showToast(message);
+            });
+        if (!session) continue;
+        m_playbackPlugins.append(session);
+        if (hud) {
+            const auto *presentation = static_cast<const QEmbyPluginPlaybackHud::Presentation *>(
+                PluginHost::findInterface(QEmbyPluginPlaybackHud::PresentationInterfaceId,
+                                          QEmbyPluginPlaybackHud::PresentationInterfaceVersion, pluginId.constData(), scope));
+            if (presentation && presentation->framePresented) {
+                connect(m_mpvWidget, &MpvWidget::surfaceFrameSwapped, session,
+                        [session, presentation, widget = m_mpvWidget] {
+                    if (!session->enabled()) return;
+                    presentation->framePresented(session, widget->effectTransitionActive()
+                        ? QEmbyPluginPlaybackHud::TransitionActiveHz : widget->continuousRefreshHz());
+                });
+            }
+            const auto *options = static_cast<const QEmbyPluginPlaybackHud::Options *>(
+                PluginHost::findInterface(QEmbyPluginPlaybackHud::OptionsInterfaceId,
+                                          QEmbyPluginPlaybackHud::OptionsInterfaceVersion, pluginId.constData(), scope));
+            const auto *quickToggle = static_cast<const QEmbyPluginPlaybackHud::QuickToggle *>(
+                PluginHost::findInterface(QEmbyPluginPlaybackHud::QuickToggleInterfaceId,
+                                          QEmbyPluginPlaybackHud::QuickToggleInterfaceVersion, pluginId.constData(), scope));
+            const auto *reveal = static_cast<const QEmbyPluginPlaybackHud::Reveal *>(
+                PluginHost::findInterface(QEmbyPluginPlaybackHud::RevealInterfaceId,
+                                          QEmbyPluginPlaybackHud::RevealInterfaceVersion, pluginId.constData(), scope));
+            m_playbackHudToggles.insert(id, {session, hud, options, quickToggle, reveal, false, {}, {}});
+            session->setEnabled(!quickToggle && PluginHost::isEnabled(id));
+            if (!quickToggle)
+                PluginHost::observeEnabled(id, session, [session](bool enabled) { session->setEnabled(enabled); });
+        }
+        if (pluginId == QEmbyAiSubtitles::PluginId) {
+            m_aiSubtitles = session;
+            session->installEventFilter(this);
+        }
+    }
     connect(m_danmakuController, &PlayerDanmakuController::toastRequested, this,
             [this](const QString &message) { showToast(message); });
     connect(m_danmakuController, &PlayerDanmakuController::stateChanged, this, &PlayerView::updateDanmakuButtonState);
@@ -1238,25 +1307,30 @@ void PlayerView::setupUi()
     connect(m_mpvWidget->controller(), &MpvController::fileLoaded, this,
             [this]()
             {
-                if (m_windowRestorePending)
+                if (m_isViewTearingDown || m_hasReportedStop || m_waitingForInitialStream) return;
+                if (m_reloadPending)
                 {
                     const double restorePosition = m_pendingSeekSeconds;
-                    m_windowRestorePending = false;
+                    m_reloadPending = false;
                     m_pendingSeekSeconds = 0.0;
                     if (!m_isLiveTv && restorePosition > 0.0)
                         m_mpvWidget->seek(restorePosition);
-                    if (m_windowRestoreShouldPlay)
+                    if (m_reloadShouldPlay)
                         m_mpvWidget->play();
                     else
                         m_mpvWidget->pause();
+                    if (m_isPlaying != m_reloadShouldPlay)
+                        onPlaybackStateChanged(!m_reloadShouldPlay);
 
-                    qInfo().noquote() << "[PlayerView] Window restore state applied"
+                    qInfo().noquote() << "[PlayerView] Stream reload state applied"
                                       << "| position:" << restorePosition
-                                      << "| playing:" << m_windowRestoreShouldPlay;
+                                      << "| playing:" << m_reloadShouldPlay;
                 }
-                m_isBuffering = false;
-                updateLoadingState();
-                applySubtitleStyleSettings();
+            });
+    connect(m_mpvWidget->controller(), &MpvController::fileTracksReady, this,
+            [this](const QVariantList &tracks) {
+                if (m_isViewTearingDown || m_hasReportedStop || m_waitingForInitialStream) return;
+                applyPlaybackTracks(tracks);
             });
     
 
@@ -1265,7 +1339,20 @@ void PlayerView::setupUi()
     m_seekHoverIndicator = new PlayerSeekIndicator(this);
     m_previewController = new PlayerPreviewController(this);
     connect(m_mpvWidget, &MpvWidget::previewSourceChanged,
-            m_previewController, &PlayerPreviewController::setSource);
+            this, [this](const QString &url, const QVariantMap &options) {
+                
+                const bool transcode = playbackSourceKind() == MpvWidget::SourceKind::Transcode;
+                m_previewController->setSource(m_isLiveTv || transcode ? QString() : url, options);
+                const QEmbyPluginPlayback::Source source{
+                    url, options, m_isLiveTv || transcode, m_isLiveTv,
+                    m_playbackProfileId, m_playbackUserId, m_currentMediaId, m_currentMediaSourceId,
+                    m_fullTitle, m_playbackGeneration,
+                    m_videoQuality.maxHeight > 0 ? m_targetAudioStreamIndex : -1
+                };
+                for (const auto &session : std::as_const(m_playbackPlugins)) {
+                    if (session) session->setSource(source);
+                }
+            });
     connect(m_previewController, &PlayerPreviewController::frameChanged, this,
             [this](const QImage &image) {
                 if (image.isNull() || (!m_isViewTearingDown && m_playerChromeVisible &&
@@ -1323,8 +1410,10 @@ void PlayerView::setupUi()
 
     m_titleLabel = new QLabel(m_topHUD);
     m_titleLabel->setObjectName("playerTitleLabel");
+    m_titleLabel->setTextFormat(Qt::PlainText);
     m_titleLabel->setMinimumWidth(0);
-    m_titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_titleLabel->setFixedHeight(m_backBtn->height());
     m_titleLabel->setAlignment(Qt::AlignCenter);
     m_titleLabel->installEventFilter(this);
 
@@ -1417,6 +1506,9 @@ void PlayerView::setupUi()
     topLayout->addWidget(macRightTitlebarArea, 0, Qt::AlignTop);
 #else
     topLayout->addWidget(m_backBtn, 0, Qt::AlignTop);
+    
+    const int windowButtonsWidth = m_minBtn->width() + m_maxBtn->width() + m_closeBtn->width();
+    topLayout->addSpacing(windowButtonsWidth - m_backBtn->width());
     topLayout->addWidget(m_titleLabel, 1, Qt::AlignTop);
     topLayout->addLayout(sysLayout, 0);
 #endif
@@ -1433,7 +1525,16 @@ void PlayerView::setupUi()
     bottomLayout->setContentsMargins(32, 10, 32, 16);
     bottomLayout->setSpacing(8);
 
-    m_mediaSwitchDrawer = new PlayerMediaSwitcherPanel(m_core, m_bottomHUD);
+    m_mediaSwitchScroll = new QScrollArea(m_bottomHUD);
+    m_mediaSwitchScroll->setFrameShape(QFrame::NoFrame);
+    m_mediaSwitchScroll->setWidgetResizable(true);
+    m_mediaSwitchScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_mediaSwitchScroll->setFocusPolicy(Qt::NoFocus);
+    m_mediaSwitchScroll->viewport()->setAutoFillBackground(false);
+    m_mediaSwitchScroll->hide();
+    m_mediaSwitchDrawer = new PlayerMediaSwitcherPanel(m_core, m_mediaSwitchScroll);
+    m_mediaSwitchScroll->setWidget(m_mediaSwitchDrawer);
+    m_mediaSwitchDrawer->setAutoFillBackground(false);
     m_mediaSwitchDrawer->hide();
     connect(m_mediaSwitchDrawer, &PlayerMediaSwitcherPanel::retryRequested,
             this, &PlayerView::retryMediaSwitcherLoad);
@@ -1442,7 +1543,7 @@ void PlayerView::setupUi()
     connect(m_mediaSwitchDrawer, &PlayerMediaSwitcherPanel::playRequested, this,
             [this](QString mediaId, QString title, long long startPositionTicks) -> QCoro::Task<void>
             { co_await switchFromMediaSwitcher(mediaId, title, startPositionTicks); });
-    bottomLayout->addWidget(m_mediaSwitchDrawer);
+    bottomLayout->addWidget(m_mediaSwitchScroll);
 
     
     auto *progressLayout = new QHBoxLayout();
@@ -1498,6 +1599,8 @@ void PlayerView::setupUi()
     progressLayout->addWidget(m_totalTimeLabel, 0, Qt::AlignBottom);
 
     
+    auto *transportLayout = new QHBoxLayout();
+    transportLayout->setSpacing(8);
     auto *controlLayout = new QHBoxLayout();
     controlLayout->setSpacing(8);
 
@@ -1534,6 +1637,14 @@ void PlayerView::setupUi()
     m_speedBtn->setFixedSize(48, 40);
     m_speedBtn->setToolTip(tr("Playback Speed"));
 
+    m_qualityBtn = new QPushButton(m_bottomHUD);
+    m_qualityBtn->setObjectName("playerQualityBtn");
+    m_qualityBtn->setProperty("class", "player-hud-btn");
+    m_qualityBtn->setFocusPolicy(Qt::NoFocus);
+    m_qualityBtn->setCursor(Qt::PointingHandCursor);
+    m_qualityBtn->setFixedHeight(40);
+    updateQualityButton();
+
     m_mediaSwitchBtn = createHudButton(":/svg/player/media-switcher.svg");
     m_mediaSwitchBtn->setObjectName("playerMediaSwitchBtn");
     m_mediaSwitchBtn->setToolTip(tr("Media Switcher"));
@@ -1559,27 +1670,34 @@ void PlayerView::setupUi()
     m_toastLabel->hide();
 
     
-    controlLayout->addWidget(m_prevMediaBtn);
-    controlLayout->addWidget(m_rewindBtn);
-    controlLayout->addWidget(m_playPauseBtn);
-    controlLayout->addWidget(m_forwardBtn);
-    controlLayout->addWidget(m_nextMediaBtn);
+    transportLayout->addWidget(m_prevMediaBtn);
+    transportLayout->addWidget(m_rewindBtn);
+    transportLayout->addWidget(m_playPauseBtn);
+    transportLayout->addWidget(m_forwardBtn);
+    transportLayout->addWidget(m_nextMediaBtn);
 
     
-    controlLayout->addSpacing(20);
+    transportLayout->addSpacing(8);
 
-    controlLayout->addWidget(m_volumeBtn);
-    controlLayout->addWidget(m_volumeSlider);
+    transportLayout->addWidget(m_volumeBtn);
+    transportLayout->addWidget(m_volumeSlider);
 
-    controlLayout->addStretch();
-    controlLayout->addWidget(m_toastLabel);
+    m_recognitionStatus = new RecognitionStatusLabel(m_bottomHUD);
+    m_recognitionStatus->setObjectName("playerRecognitionStatus");
+    m_recognitionStatus->setTextFormat(Qt::PlainText);
+    m_recognitionStatus->hide();
+    m_recognitionStatus->setAlignment(Qt::AlignCenter);
+    m_toastLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    transportLayout->addWidget(m_toastLabel, 1);
     controlLayout->addStretch();
 
     controlLayout->addWidget(m_mediaSwitchBtn);
     controlLayout->addWidget(m_speedBtn);
+    controlLayout->addWidget(m_qualityBtn);
     controlLayout->addWidget(m_audioBtn);
     controlLayout->addWidget(m_subtitleBtn);
     controlLayout->addWidget(m_danmakuBtn);
+    addPlaybackQuickToggles(controlLayout);
     controlLayout->addWidget(m_settingsBtn);
     controlLayout->addWidget(m_scaleBtn);
     controlLayout->addWidget(m_fullscreenBtn);
@@ -1587,9 +1705,16 @@ void PlayerView::setupUi()
     
     m_bottomControlsLayout = new QVBoxLayout();
     m_bottomControlsLayout->setContentsMargins(0, 0, 0, 0);
-    m_bottomControlsLayout->setSpacing(8);
+    m_bottomControlsLayout->setSpacing(0);
     m_bottomControlsLayout->addLayout(progressLayout);
-    m_bottomControlsLayout->addLayout(controlLayout);
+    m_bottomControlsLayout->addWidget(m_recognitionStatus);
+    m_transportLayout = transportLayout;
+    m_actionLayout = controlLayout;
+    m_controlGroups = new QHBoxLayout;
+    m_controlGroups->setSpacing(4);
+    m_controlGroups->addLayout(transportLayout, 1);
+    m_controlGroups->addLayout(controlLayout);
+    m_bottomControlsLayout->addLayout(m_controlGroups);
     bottomLayout->addLayout(m_bottomControlsLayout);
 
     
@@ -1687,6 +1812,7 @@ void PlayerView::setupUi()
     connect(m_volumeBtn, &QPushButton::clicked, this, &PlayerView::toggleMute);
     connect(m_volumeSlider, &QSlider::valueChanged, this, &PlayerView::onVolumeSliderMoved);
 
+    connect(m_qualityBtn, &QPushButton::clicked, this, &PlayerView::showQualityMenu);
     connect(m_speedBtn, &QPushButton::clicked, this, &PlayerView::showSpeedMenu);
     connect(m_mediaSwitchBtn, &QPushButton::clicked, this,
             [this]()
@@ -1730,34 +1856,89 @@ void PlayerView::setupUi()
             });
     
     connect(m_mpvWidget->controller(), &MpvController::propertyChanged, this, &PlayerView::onMpvPropertyChanged);
-    
-    
-    connect(m_mpvWidget->controller(), &MpvController::propertyRead, this,
-            [this](const QString &property, const QVariant &value) {
-        if (m_isViewTearingDown || m_hasReportedStop || m_totalDuration <= 0.0) return;
-        double bufferedPos = m_currentPosition;
-        if (property == QLatin1String("demuxer-cache-state")) {
-            if (!value.isValid() || value.metaType().id() != QMetaType::QVariantMap) {
-                m_mpvWidget->controller()->requestProperty(QStringLiteral("demuxer-cache-duration"));
-                return;
+    auto resetFileMetrics = [this]() {
+        m_fileLoaded = false;
+        m_pendingVideoSize = {};
+        m_videoResize.setVideoSize({});
+        discardPlaybackMetrics();
+        m_progressSlider->setBufferValue(0);
+        m_statisticsOverlay->setLines({});
+        if (m_mpvInfoDialog) m_mpvInfoDialog->setLines({});
+    };
+    connect(m_mpvWidget, &MpvWidget::previewSourceChanged, this,
+            [resetFileMetrics](const QString &url, const QVariantMap &) {
+                if (url.isEmpty()) resetFileMetrics();
+            });
+    auto *controller = m_mpvWidget->controller();
+    connect(controller, &MpvController::playbackStarting, this, resetFileMetrics);
+    connect(controller, &MpvController::playbackStopped, this, resetFileMetrics);
+    connect(controller, &MpvController::fileLoaded, this, [this]() {
+        m_fileLoaded = true;
+        requestPlaybackMetrics();
+    });
+    connect(controller, &MpvController::playbackRestarted, this, [this]() {
+        if (m_openingStream && m_fileLoaded && !m_waitingForInitialStream && !m_reloadPending) {
+            if (m_cardIntent) {
+                qDebug() << "[QuickPlay] playbackRestarted intent=" << m_cardIntent
+                         << "ms=" << m_cardElapsed.elapsed();
+                m_cardIntent = 0;
             }
-            const QVariantList ranges = value.toMap().value(QStringLiteral("seekable-ranges")).toList();
-            if (!ranges.isEmpty()) bufferedPos = ranges.last().toMap().value(QStringLiteral("end")).toDouble();
-        } else if (property == QLatin1String("demuxer-cache-duration")) {
-            const double duration = value.toDouble();
-            if (duration > 0.0) bufferedPos += duration;
-        } else {
+            m_openingStream = false;
+            updateLoadingState();
+        }
+    });
+    connect(controller, &MpvController::playbackSeeked, this, &PlayerView::discardPlaybackMetrics);
+    connect(controller, &MpvController::scopedPropertyRead, this,
+            [this](quint64 scope, const QString &property, const QVariant &value) {
+        if (scope != m_metricsScope || m_isViewTearingDown || m_hasReportedStop) return;
+        m_playbackMetrics.insert(property, value);
+        --m_metricsPending;
+        if (property == QLatin1String("demuxer-cache-state") && !value.isValid()) {
+            
+            ++m_metricsPending;
+            m_mpvWidget->controller()->requestProperty(QStringLiteral("demuxer-cache-duration"), scope);
             return;
         }
-        m_progressSlider->setBufferValue(static_cast<int>(std::clamp(bufferedPos, 0.0, m_totalDuration)));
+        if (m_metricsPending != 0) return;
+        m_metricsScope = 0;
+        const QVariantMap cache = m_playbackMetrics.value(QStringLiteral("demuxer-cache-state")).toMap();
+        if (m_totalDuration > 0.0) {
+            bool hasEnd = false;
+            double end = cache.value(QStringLiteral("cache-end")).toDouble(&hasEnd);
+            if (!hasEnd || !std::isfinite(end)) {
+                const double duration = cache.value(QStringLiteral("cache-duration"),
+                    m_playbackMetrics.value(QStringLiteral("demuxer-cache-duration"))).toDouble();
+                end = m_currentPosition + (std::isfinite(duration) ? qMax(0.0, duration) : 0.0);
+                
+                const auto ranges = cache.value(QStringLiteral("seekable-ranges")).toList();
+                for (const QVariant &range : ranges) {
+                    const auto bounds = range.toMap();
+                    bool hasStart = false;
+                    const double start = bounds.value(QStringLiteral("start")).toDouble(&hasStart);
+                    const double finish = bounds.value(QStringLiteral("end")).toDouble();
+                    if (hasStart && start <= m_currentPosition && std::isfinite(finish))
+                        end = qMax(end, finish);
+                }
+            }
+            m_progressSlider->setBufferValue(static_cast<int>(std::clamp(
+                qMax(m_currentPosition, end), 0.0, m_totalDuration)));
+        }
+        if (m_showStatisticsOverlay || (m_mpvInfoDialog && m_mpvInfoDialog->isVisible()))
+            updateStatisticsDisplay(m_playbackMetrics);
     });
-    connect(m_mpvWidget->controller(), &MpvController::endOfFile, this,
+    connect(m_mpvWidget, &MpvWidget::endOfFile, this,
             [this](const QString &reason)
             {
+                if (m_waitingForInitialStream) return;
                 qDebug() << "[PlayerView] MPV end of file"
                          << "| reason=" << reason;
+                if (reason == QLatin1String("error") && m_videoQuality.maxHeight > 0 &&
+                    !m_hasReportedStop && !m_isViewTearingDown) {
+                    showToast(tr("The transcoded stream could not be played. Choose another quality or Original."));
+                }
                 m_isPlaybackFinished = (reason == QLatin1String("eof"));
                 m_isPlaying = false;
+                m_openingStream = false;
                 m_isBuffering = false;
                 m_isSeeking = false;
                 updatePowerInhibition();
@@ -1779,9 +1960,19 @@ void PlayerView::setupUi()
 }
 
 
+void PlayerView::showPlaybackPreparation(quint64 intent, const QString &title, QElapsedTimer elapsed)
+{
+    m_cardIntent = intent;
+    m_cardElapsed = elapsed;
+    m_fullTitle = title;
+    updateTitleElision();
+    m_waitingForInitialStream = true;
+    updateLoadingState();
+}
+
 void PlayerView::updateLoadingState()
 {
-    if (m_isViewTearingDown)
+    if (m_isViewTearingDown || m_hasReportedStop || (m_currentMediaId.isEmpty() && !m_waitingForInitialStream))
     {
         if (m_loadingOverlay)
         {
@@ -1790,9 +1981,11 @@ void PlayerView::updateLoadingState()
         return;
     }
 
-    if (m_isBuffering || m_isSeeking)
+    const bool opening = m_openingStream || m_waitingForInitialStream;
+    if (opening || m_isBuffering || m_isSeeking)
     {
-        m_loadingOverlay->start();
+        constexpr int kPlaybackWaitRevealMs = 1000;
+        m_loadingOverlay->start(opening ? 0 : kPlaybackWaitRevealMs);
 
         
         
@@ -1997,63 +2190,34 @@ void PlayerView::updateDanmakuButtonState()
     }
 }
 
-
-void PlayerView::showCenteredPopup(QWidget *popup, QPushButton *btn)
+void PlayerView::closePlayerMenu()
 {
-    if (m_isViewTearingDown)
-    {
-        if (popup)
-        {
-            popup->deleteLater();
-        }
+    if (!m_activePopup) return;
+    const bool restoreFocus = m_activePopup->isAncestorOf(QApplication::focusWidget());
+    m_activePopup->hide();
+    m_activePopup->deleteLater();
+    m_activePopup = nullptr;
+    m_menuAnchor = nullptr;
+    if (restoreFocus && !m_isViewTearingDown && isVisible()) setFocus(Qt::PopupFocusReason);
+}
+
+void PlayerView::showPlayerMenu(ModernScrollPanel *panel, QPushButton *anchor)
+{
+    const bool alreadyOpen = m_activePopup && m_menuAnchor == anchor;
+    closePlayerMenu();
+    if (alreadyOpen || m_isViewTearingDown) {
+        panel->deleteLater();
         return;
     }
-
     hideHudMediaSwitcher();
-
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
-
-    m_activePopup = popup;
-    connect(popup, &QObject::destroyed, this,
-            [this, popup]()
-            {
-                if (m_activePopup == popup)
-                {
-                    m_activePopup = nullptr;
-                }
-            });
-    popup->adjustSize();
-
-    QPoint btnPos = btn->mapTo(this, QPoint(btn->width() / 2, 0));
-    int mx = btnPos.x() - popup->sizeHint().width() / 2;
-    int my = btnPos.y() - popup->sizeHint().height() - 10;
-
-    
-    if (mx < 10)
-    {
-        mx = 10;
-    }
-    const int maxX = width() - popup->sizeHint().width() - 10;
-    if (mx > maxX)
-    {
-        mx = qMax(10, maxX);
-    }
-    if (my < 10)
-    {
-        my = 10;
-    }
-
-    popup->move(mx, my);
-    popup->show();
-    popup->raise();
-
-    showControls(); 
+    m_activePopup = panel;
+    m_menuAnchor = anchor;
+    connect(panel, &ModernScrollPanel::dismissRequested, this, &PlayerView::closePlayerMenu);
+    m_bottomHUD->layout()->activate();
+    panel->placeAbove(anchor);
+    panel->show();
+    panel->raise();
+    showControls();
 }
 
 void PlayerView::populateRightSidebarFromCache()
@@ -2229,6 +2393,8 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
             });
     connect(timeoutTimer.data(), &QTimer::timeout, timeoutTimer.data(), &QObject::deleteLater);
     timeoutTimer->start(kMediaSwitcherTimeoutMs);
+    QElapsedTimer loadTimer;
+    loadTimer.start();
     const auto finishLoading = qScopeGuard([promise, timeoutTimer]() {
         if (timeoutTimer) {
             timeoutTimer->stop();
@@ -2243,13 +2409,30 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
     QString loadStage = QStringLiteral("detail");
     try {
         MediaItem currentItem = m_currentMediaItem;
+        const bool missingCategories = !m_playbackHudToggles.isEmpty() &&
+                                       currentItem.genres.isEmpty() && currentItem.tags.isEmpty();
         if (currentItem.id != currentMediaId || currentItem.type.isEmpty()) {
             currentItem = co_await service->getItemDetail(currentMediaId);
             if (!isCurrent()) co_return;
+        } else if (missingCategories) {
+            try {
+                const QStringList itemIds{currentMediaId};
+                const auto items = co_await service->getItemsByIds(itemIds, QStringLiteral("Genres,Tags"));
+                if (!isCurrent()) co_return;
+                if (!items.isEmpty() && items.first().id == currentMediaId) {
+                    currentItem.genres = items.first().genres;
+                    currentItem.tags = items.first().tags;
+                }
+            } catch (const std::exception &) {
+                if (!isCurrent()) co_return;
+                qDebug() << "[Plugins] Playback categories unavailable";
+            }
         }
         if (currentItem.id != currentMediaId)
             throw std::runtime_error("Invalid current media detail");
         guard->m_currentMediaItem = currentItem;
+        if (!guard->m_playbackHudToggles.isEmpty() && currentItem.hasAnimationMetadata())
+            guard->setPlaybackPluginAnimation(true);
 
         QList<MediaItem> parts = guard->m_playbackParts;
         MediaItem primary = currentItem;
@@ -2286,6 +2469,14 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
         }
         if (!isCurrent()) co_return;
 
+        if (!guard->m_playbackHudToggles.isEmpty() && !guard->m_playbackPluginAnimation) {
+            if (primary.hasAnimationMetadata()) {
+                guard->setPlaybackPluginAnimation(true);
+            } else if (primary.type == QLatin1String("Episode") && !primary.seriesId.isEmpty()) {
+                QCoro::connect(guard->resolvePlaybackPluginSeriesAnimation(primary.seriesId), guard.data(), []() {});
+            }
+        }
+
         guard->m_playbackParts = parts;
         guard->m_partsOwnerId = parts.isEmpty() ? QString() : primary.id;
         guard->m_partsServerId = profile.id;
@@ -2301,6 +2492,8 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
         guard->updateMediaSwitcherButton();
         if (guard->m_isSeriesMode) guard->requestIntroDBSegments();
 
+        loadStage = QStringLiteral("resume");
+        auto resumeTask = service->getResumeItems(30);
         QList<MediaItem> seasons;
         QHash<QString, QList<MediaItem>> episodesBySeason;
         if (guard->m_isSeriesMode) {
@@ -2309,10 +2502,19 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
                 const QString seriesId = guard->m_seriesId;
                 seasons = co_await service->getSeasons(seriesId);
                 if (!isCurrent()) co_return;
-                for (MediaItem season : seasons) {
-                    const QList<MediaItem> episodes = co_await service->getEpisodes(seriesId, season.id);
-                    if (!isCurrent()) co_return;
-                    episodesBySeason.insert(season.id, episodes);
+                for (qsizetype first = 0; first < seasons.size(); first += kSeasonRequestBatchSize) {
+                    const qsizetype end = qMin(seasons.size(), first + kSeasonRequestBatchSize);
+                    std::vector<QCoro::Task<QList<MediaItem>>> requests;
+                    requests.reserve(end - first);
+                    
+                    for (qsizetype i = first; i < end; ++i) {
+                        requests.push_back(service->getEpisodes(seriesId, seasons.at(i).id));
+                    }
+                    for (qsizetype i = first; i < end; ++i) {
+                        auto episodes = co_await requests.at(i - first);
+                        if (!isCurrent()) co_return;
+                        episodesBySeason.insert(seasons.at(i).id, std::move(episodes));
+                    }
                 }
             } catch (const std::exception &) {
                 if (!isCurrent()) co_return;
@@ -2325,7 +2527,7 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
         QList<MediaItem> resumeItems;
         try {
             loadStage = QStringLiteral("resume");
-            resumeItems = co_await service->getResumeItems(30);
+            resumeItems = co_await resumeTask;
             if (!isCurrent()) co_return;
         } catch (const std::exception &) {
             if (!isCurrent()) co_return;
@@ -2342,9 +2544,12 @@ QCoro::Task<void> PlayerView::loadMediaSwitcherData(
         qInfo() << "[PlayerView] Media switcher data ready"
                 << "| mediaId=" << currentMediaId << "| parts=" << parts.size()
                 << "| currentPart=" << MediaPartUtils::indexOf(parts, currentMediaId) + 1
-                << "| seasons=" << seasons.size() << "| resumeItems=" << resumeItems.size();
-        if (guard->m_mediaSwitchDrawer && !guard->m_mediaSwitchDrawer->isHidden())
+                << "| seasons=" << seasons.size() << "| resumeItems=" << resumeItems.size()
+                << "| elapsedMs=" << loadTimer.elapsed();
+        if (guard->m_mediaSwitchDrawer && guard->useHudMediaSwitcher()) {
             guard->syncHudMediaSwitcherContent();
+            guard->m_mediaSwitchDrawer->prefetchInitialArtwork(currentMediaId);
+        }
         if (guard->m_isRightSidebarVisible) guard->populateRightSidebarFromCache();
     } catch (const std::exception &) {
         if (!isCurrent()) co_return;
@@ -2383,11 +2588,7 @@ QCoro::Task<void> PlayerView::switchFromMediaSwitcher(QString mediaId, QString t
         m_switcherPendingItemId.clear();
         hideRightSidebar();
         hideHudMediaSwitcher();
-        if (m_activePopup)
-        {
-            m_activePopup->deleteLater();
-            m_activePopup = nullptr;
-        }
+        closePlayerMenu();
         co_return;
     }
 
@@ -2463,11 +2664,7 @@ QCoro::Task<void> PlayerView::switchFromMediaSwitcher(QString mediaId, QString t
 
         hideRightSidebar();
         hideHudMediaSwitcher();
-        if (m_activePopup)
-        {
-            m_activePopup->deleteLater();
-            m_activePopup = nullptr;
-        }
+        closePlayerMenu();
 
         stopAndReport();
         m_toastLabel->hide();
@@ -2703,6 +2900,10 @@ void PlayerView::stopAndReport()
         data.played = m_isPlaybackFinished;
     }
     m_hasReportedStop = true;
+    m_videoResize.setVideoSize({});
+    m_openingStream = false;
+    m_isBuffering = false;
+    m_isSeeking = false;
     updatePowerInhibition();
     m_longPressHandler->setTeardown(true);
     stopTransientUiAnimations(m_isViewTearingDown);
@@ -2722,16 +2923,14 @@ void PlayerView::stopAndReport()
         m_osdLayer->forceHide();
     if (m_toastTimer)
         m_toastTimer->stop();
+    if (m_toastLabel)
+        m_toastLabel->hide();
     if (m_singleClickTimer)
         m_singleClickTimer->stop();
 
     hideRightSidebar(true);
     hideHudMediaSwitcher();
-    if (m_activePopup)
-    {
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
     closeActivePlayerDialog();
 
     if (!m_currentMediaId.isEmpty() && m_core && m_core->mediaService())
@@ -2794,6 +2993,13 @@ void PlayerView::beginViewTeardown()
     }
 
     m_isViewTearingDown = true;
+    m_videoResize.setVideoSize({});
+    if (m_cardIntent) PlaybackManager::instance()->abandonEmbeddedCard(m_cardIntent);
+    cancelPlaybackEffect();
+    if (m_mpvInfoDialog) m_mpvInfoDialog->close();
+    for (const auto &session : std::as_const(m_playbackPlugins)) {
+        if (session) session->setSource({});
+    }
     updatePowerInhibition();
     setPlayerChromeVisible(false);
     qDebug() << "[PlayerView] Begin teardown: stop timers, disconnect late signals, detach animations";
@@ -2873,11 +3079,7 @@ void PlayerView::beginViewTeardown()
     {
         m_toastLabel->hide();
     }
-    if (m_activePopup)
-    {
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
     closeActivePlayerDialog();
 
     setCursorHidden(false);
@@ -2895,6 +3097,11 @@ void PlayerView::keyPressEvent(QKeyEvent *event)
 
     if (event->key() == Qt::Key_Escape)
     {
+        if (m_activePopup) {
+            closePlayerMenu();
+            event->accept();
+            return;
+        }
         if (window()->isFullScreen())
         {
             window()->showNormal();
@@ -2911,7 +3118,7 @@ void PlayerView::keyPressEvent(QKeyEvent *event)
         showControls();
         event->accept();
     }
-    else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+    else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_F11)
     {
         if (!event->isAutoRepeat())
         {
@@ -3021,7 +3228,7 @@ void PlayerView::stopTransientUiAnimations(bool immediate)
 
     if (m_loadingOverlay)
     {
-        if (immediate)
+        if (immediate || m_hasReportedStop)
         {
             m_loadingOverlay->forceStop();
         }
@@ -3044,6 +3251,53 @@ void PlayerView::stopTransientUiAnimations(bool immediate)
     }
 }
 
+void PlayerView::updateHudDensity()
+{
+    const bool compact = width() < 1040;
+    if (m_compactHud != compact) {
+        m_compactHud = compact;
+        qDebug() << "[PlayerView] Compact controls" << compact << "viewport" << size();
+        m_bottomHUD->layout()->setContentsMargins(compact ? QMargins(12, 4, 12, 8) : QMargins(32, 10, 32, 16));
+        m_speedBtn->setFixedHeight(compact ? 32 : 40);
+        m_qualityBtn->setFixedHeight(compact ? 32 : 40);
+        m_volumeSlider->setFixedWidth(compact ? 56 : 80);
+        
+        
+        if (compact) {
+            m_transportLayout->removeWidget(m_toastLabel);
+            m_bottomControlsLayout->insertWidget(0, m_toastLabel);
+        } else {
+            m_bottomControlsLayout->removeWidget(m_toastLabel);
+            m_transportLayout->addWidget(m_toastLabel, 1);
+        }
+    }
+    const bool narrow = width() < 780;
+    const int spacing = narrow ? 1 : compact ? 2 : 8;
+    if (m_transportLayout->spacing() != spacing) {
+        m_transportLayout->setSpacing(spacing);
+        m_actionLayout->setSpacing(spacing);
+    }
+    m_volumeSlider->setVisible(!narrow);
+    for (auto *button : m_hudIconButtons) {
+        const int icon = (compact ? 20 : 24) + (button == m_playPauseBtn ? 4 : 0);
+        const int side = icon + (narrow ? 8 : compact ? 12 : 16);
+        if (button->width() == side) continue;
+        button->setIconSize(QSize(icon, icon));
+        button->setFixedSize(side, side);
+    }
+}
+
+void PlayerView::updateDanmakuInsets()
+{
+    if (!m_nativeDanmakuOverlay || !m_topHUD || !m_bottomHUD || !m_mediaSwitchScroll) return;
+    const bool drawer = !m_mediaSwitchScroll->isHidden();
+    const bool reserve = m_playerChromeVisible && (m_compactHud || drawer);
+    int top = m_topHUD->height();
+    if (!m_logoLabel->isHidden()) top = qMax(top, m_logoLabel->geometry().bottom() + 1);
+    if (!m_networkSpeedLabel->isHidden()) top = qMax(top, m_networkSpeedLabel->geometry().bottom() + 1);
+    m_nativeDanmakuOverlay->setHudInsets(reserve ? top : 0, reserve ? m_bottomHUD->height() : 0);
+}
+
 void PlayerView::updateOverlayLayout()
 {
     if (m_isViewTearingDown)
@@ -3051,7 +3305,7 @@ void PlayerView::updateOverlayLayout()
         return;
     }
 
-    if (!m_mpvWidget || !m_topHUD || !m_bottomHUD)
+    if (!m_mpvWidget || !m_topHUD || !m_bottomHUD || !m_mediaSwitchScroll || !m_controlGroups)
     {
         return;
     }
@@ -3060,41 +3314,69 @@ void PlayerView::updateOverlayLayout()
     
     
     m_bottomHUD->ensurePolished();
+    updateHudDensity();
     QLayout *bottomLayout = m_bottomHUD->layout();
-    const QMargins margins = bottomLayout->contentsMargins();
-    const int drawerHeight = (m_mediaSwitchDrawer && !m_mediaSwitchDrawer->isHidden() && useHudMediaSwitcher())
-                                 ? m_mediaSwitchDrawer->preferredDrawerHeight(width() - margins.left() - margins.right())
-                                 : 0;
-    if (drawerHeight > 0) m_mediaSwitchDrawer->setFixedHeight(drawerHeight);
+    const QMargins margins = bottomLayout->contentsMargins() + m_bottomHUD->contentsMargins();
+    const bool drawerVisible = m_mediaSwitchDrawer && !m_mediaSwitchDrawer->isHidden() && useHudMediaSwitcher();
+    const int drawerWidth = qMax(1, width() - margins.left() - margins.right());
+    
+    const int required = m_transportLayout->minimumSize().width() + m_actionLayout->minimumSize().width()
+                         + m_controlGroups->spacing();
+    const auto direction = drawerWidth < required ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+    if (m_controlGroups->direction() != direction) m_controlGroups->setDirection(direction);
+    const int drawerHeight = drawerVisible ? m_mediaSwitchDrawer->preferredDrawerHeight(drawerWidth) : 0;
+    const bool drawerHeightChanged = drawerVisible && m_mediaSwitchDrawer->minimumHeight() != drawerHeight;
+    if (drawerHeightChanged) m_mediaSwitchDrawer->setFixedHeight(drawerHeight);
+    if (m_mediaSwitchDrawer && !drawerVisible) m_mediaSwitchDrawer->hide();
     const int controlsHeight = m_bottomControlsLayout
                                    ? qMax(m_bottomControlsLayout->minimumSize().height(),
                                           m_bottomControlsLayout->sizeHint().height())
                                    : 0;
-    const int baseHeight = qMax(m_bottomHudBaseHeight, controlsHeight + margins.top() + margins.bottom());
+    const int baseHeight = qMax(m_compactHud ? 88 : m_bottomHudBaseHeight,
+                                controlsHeight + margins.top() + margins.bottom());
+    
+    const int drawerSpace = qMax(0, height() - m_topHUD->height() - baseHeight - bottomLayout->spacing());
+    const int visibleHeight = qMin(drawerHeight, qMin(drawerSpace, height() / 2));
+    if (drawerVisible && m_mediaSwitchScroll->minimumHeight() != visibleHeight)
+        m_mediaSwitchScroll->setFixedHeight(visibleHeight);
+    m_mediaSwitchScroll->setVisible(drawerVisible);
     const int targetBottomHudHeight = baseHeight +
-                                     (drawerHeight > 0 ? drawerHeight + bottomLayout->spacing() : 0);
+                                     (visibleHeight > 0 ? visibleHeight + bottomLayout->spacing() : 0);
 
     m_mpvWidget->setGeometry(0, 0, width(), height());
+    if (m_playbackEffectTransition) m_playbackEffectTransition->setGeometry(m_mpvWidget->geometry());
     m_loadingOverlay->setGeometry(0, 0, width(), height());
     m_topHUD->setGeometry(0, 0, width(), m_topHUD->height());
     m_bottomHUD->setFixedHeight(targetBottomHudHeight);
     m_bottomHUD->setGeometry(0, height() - m_bottomHUD->height(), width(), m_bottomHUD->height());
     bottomLayout->activate();
 
-    if (m_mediaSwitchDrawer)
+    if (drawerVisible)
     {
-        m_mediaSwitchDrawer->setVisible(drawerHeight > 0 && useHudMediaSwitcher());
+        m_mediaSwitchDrawer->layout()->activate();
+        if (drawerHeightChanged)
+        {
+            qDebug() << "[PlayerView] Media switcher layout"
+                     << "| viewport=" << size() << "| compact=" << m_compactHud
+                     << "| wrapped=" << (direction == QBoxLayout::TopToBottom)
+                     << "| drawerSize=" << m_mediaSwitchDrawer->size()
+                     << "| visibleHeight=" << visibleHeight << "| hudHeight=" << m_bottomHUD->height();
+        }
     }
 
+    const bool showDetails = !drawerVisible || (!m_compactHud && m_bottomHUD->y() >= m_topHUD->height() + 80);
     if (m_logoLabel)
     {
+        m_logoLabel->setVisible(showDetails && !m_logoLabel->pixmap().isNull());
         m_logoLabel->move(24, m_topHUD->height());
     }
 
     if (m_networkSpeedLabel)
     {
+        m_networkSpeedLabel->setVisible(showDetails && m_showNetworkSpeed);
         m_networkSpeedLabel->setGeometry(width() - 210, m_topHUD->height(), 200, 30);
     }
+    updateDanmakuInsets();
 
     if (m_statisticsOverlay)
     {
@@ -3111,7 +3393,7 @@ void PlayerView::updateOverlayLayout()
     }
 
     const int sidebarY = m_topHUD->height();
-    const int sidebarH = height() - m_topHUD->height() - m_bottomHUD->height();
+    const int sidebarH = qMax(0, height() - m_topHUD->height() - m_bottomHUD->height());
 
     m_rightTrigger->setGeometry(width() - 15, sidebarY, 15, sidebarH);
 
@@ -3139,8 +3421,9 @@ void PlayerView::updateOverlayLayout()
         m_progressSlider->refreshHoverPosition();
     }
 
-    if (m_activePopup)
-    {
+    if (m_activePopup && m_menuAnchor) {
+        m_bottomHUD->layout()->activate();
+        m_activePopup->placeAbove(m_menuAnchor);
         m_activePopup->raise();
     }
 
@@ -3189,6 +3472,17 @@ void PlayerView::syncWindowControlIcons()
         return;
     }
 
+    if (!m_windowPrefs.mode.isEmpty() && !m_hasReportedStop && hostWindow->isVisible() && !hostWindow->isMinimized()) {
+        if (m_pendingPlacement.geometry.isValid()) {
+            const auto placement = m_pendingPlacement;
+            m_pendingPlacement = {};
+            WindowUtils::applyPlacement(hostWindow, placement);
+        }
+        syncFullscreenScale();
+        if (!m_pendingVideoSize.isEmpty())
+            adjustWindowToVideo(m_pendingVideoSize);
+    }
+    m_videoResize.syncWindow();
     const bool isMaximized = hostWindow->isMaximized();
     const bool isFullscreen = hostWindow->isFullScreen();
     if (m_maxBtn && (!m_maxBtn->property("isMax").isValid() ||
@@ -3243,11 +3537,40 @@ bool PlayerView::eventFilter(QObject *watched, QEvent *event)
         return BaseView::eventFilter(watched, event);
     }
 
+    if (watched == m_aiSubtitles && m_recognitionStatus && event->type() == QEvent::DynamicPropertyChange) {
+        const auto name = static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
+        if (name == QEmbyAiSubtitles::RecognitionStatus || name == QEmbyAiSubtitles::RecognitionSpectrum) {
+            if (name == QEmbyAiSubtitles::RecognitionStatus) {
+                const QString status = watched->property(QEmbyAiSubtitles::RecognitionStatus).toString();
+                m_recognitionStatus->setText(status);
+                m_recognitionStatus->setToolTip(status);
+                m_recognitionStatus->setAccessibleName(status);
+                m_recognitionStatus->setVisible(!status.isEmpty());
+            } else {
+                m_recognitionStatus->setSpectrum(watched->property(QEmbyAiSubtitles::RecognitionSpectrum).toString());
+            }
+        }
+    }
+    if (watched == m_aiSubtitles && m_progressSlider && event->type() == QEvent::DynamicPropertyChange &&
+        static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == QEmbyAiSubtitles::RecognitionRanges) {
+        m_progressSlider->setRecognitionRanges(watched->property(QEmbyAiSubtitles::RecognitionRanges).value<QList<QPointF>>());
+    }
+
     
     
+    if (watched == this && event->type() == QEvent::Hide)
+        m_videoResize.syncWindow();
     if ((watched == m_observedPlayerWindow && event->type() == QEvent::WindowStateChange) ||
         (watched == this && (event->type() == QEvent::Show || event->type() == QEvent::ParentChange)))
     {
+        if (watched == this && event->type() == QEvent::Show && testAttribute(Qt::WA_NativeWindow))
+        {
+            const auto *host = window()->windowHandle();
+            const auto *child = windowHandle();
+            qInfo() << "[PlayerView] Native player shown | hostSurface:"
+                    << (host ? static_cast<int>(host->surfaceType()) : -1)
+                    << "| playerSurface:" << (child ? static_cast<int>(child->surfaceType()) : -1);
+        }
         QTimer::singleShot(0, this, &PlayerView::syncWindowControlIcons);
     }
 
@@ -3284,13 +3607,13 @@ bool PlayerView::eventFilter(QObject *watched, QEvent *event)
             
             if (m_activePopup)
             {
-                QPoint localPos = this->mapFromGlobal(me->globalPosition().toPoint());
-                if (!m_activePopup->geometry().contains(localPos))
+                if (!m_activePopup->geometry().contains(clickPos))
                 {
-                    m_activePopup->hide();
-                    m_activePopup->close();
-                    m_activePopup->deleteLater();
-                    m_activePopup = nullptr;
+                    if (me->button() == Qt::LeftButton) {
+                        m_didDrag = true; 
+                        m_singleClickTimer->stop();
+                    }
+                    closePlayerMenu();
                     return true;
                 }
             }
@@ -3332,7 +3655,7 @@ bool PlayerView::eventFilter(QObject *watched, QEvent *event)
                 if (!window()->isFullScreen())
                 {
                     
-                    if (movedEnough)
+                    if (movedEnough && !m_didDrag)
                     {
                         m_didDrag = true; 
                         if (window() && window()->windowHandle())
@@ -3478,6 +3801,8 @@ void PlayerView::setPlayerChromeVisible(bool visible)
     }
 
     m_playerChromeVisible = visible;
+    updateDanmakuInsets();
+    if (visible) requestPlaybackMetrics();
     Q_EMIT playerChromeVisibilityChanged(visible);
 }
 
@@ -3555,19 +3880,21 @@ void PlayerView::hideControls()
     QPoint localPos = this->mapFromGlobal(QCursor::pos());
     bool isAppActive = this->window()->isActiveWindow();
     bool isMouseInside = this->rect().contains(localPos);
-    
-    bool isMouseInsidePopup = m_activePopup && m_activePopup->geometry().contains(localPos);
     const bool hasActivePlayerDialog = m_activePlayerDialog && m_activePlayerDialog->isVisible();
 
-    
-    if (hasActivePlayerDialog)
+    if (m_pendingEffectButton.widget || (m_playbackEffectTransition && m_playbackEffectTransition->isRunning())) {
+        m_hideTimer->start(kHudAutoHideDelayMs);
+        return;
+    }
+
+    if (hasActivePlayerDialog || (isAppActive && m_activePopup))
     {
         m_hideTimer->start(1000);
         return;
     }
 
     if (isAppActive && isMouseInside &&
-        (m_topHUD->geometry().contains(localPos) || m_bottomHUD->geometry().contains(localPos) || isMouseInsidePopup ||
+        (m_topHUD->geometry().contains(localPos) || m_bottomHUD->geometry().contains(localPos) ||
          (m_isRightSidebarVisible && m_rightSidebar->geometry().contains(localPos))))
     {
         m_hideTimer->start(1000);
@@ -3578,13 +3905,7 @@ void PlayerView::hideControls()
     hideHudMediaSwitcher();
     setPlayerChromeVisible(false);
 
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
 
     if (m_topOpacity->opacity() <= 0.0)
     {
@@ -3690,6 +4011,7 @@ void PlayerView::onMpvPropertyChanged(const QString &property, const QVariant &v
     }
     else if (property == "eof-reached")
     {
+        if (m_waitingForInitialStream) return;
         m_isPlaybackFinished = value.toBool();
         if (m_isPlaybackFinished)
         {
@@ -3697,6 +4019,7 @@ void PlayerView::onMpvPropertyChanged(const QString &property, const QVariant &v
                      << "| position=" << m_currentPosition
                      << "| duration=" << m_totalDuration;
             m_isPlaying = false;
+            m_openingStream = false;
             m_isBuffering = false;
             m_isSeeking = false;
             updatePowerInhibition();
@@ -3709,11 +4032,6 @@ void PlayerView::onMpvPropertyChanged(const QString &property, const QVariant &v
         }
     }
 
-    if (m_showStatisticsOverlay && (property == QLatin1String("cache-speed") ||
-                                    property == QLatin1String("track-list") || property == QLatin1String("pause")))
-    {
-        updateStatisticsDisplay();
-    }
 }
 
 void PlayerView::toggleMute()
@@ -3782,35 +4100,40 @@ void PlayerView::onVolumeSliderMoved(int value)
     ConfigStore::instance()->set(ConfigKeys::PlayerVolumeMuted, m_isMuted);
 }
 
-
-
-
-
 void PlayerView::showSettingsMenu()
 {
-    auto *panel = new ModernScrollPanel(this);
+    auto *panel = new ModernScrollPanel(tr("Settings"), this);
     const bool showDanmakuControls = shouldShowDanmakuHudControls();
 
-    
-    panel->addItem(tr("Network Speed"), "network_speed", m_showNetworkSpeed);
-    panel->addItem(tr("Statistics"), "statistics", m_showStatisticsOverlay);
-    panel->addItem(tr("Subtitle Settings"), "subtitle_settings", false);
-    if (showDanmakuControls)
-    {
-        panel->addItem(tr("Danmaku Settings"), "danmaku_settings", false);
+    panel->addToggle(tr("Network Speed"), "network_speed", m_showNetworkSpeed);
+    panel->addToggle(tr("Statistics"), "statistics", m_showStatisticsOverlay);
+    panel->addAction(tr("mpv Information"), QStringLiteral("mpv_info"), QStringLiteral(":/svg/player/settings.svg"));
+    auto pluginIds = m_playbackHudToggles.keys();
+    pluginIds.sort();
+    for (const auto &id : pluginIds) {
+        const auto &toggle = m_playbackHudToggles.constFind(id).value();
+        if (toggle.session) {
+            panel->addToggle(QCoreApplication::translate("PlaybackPlugin", toggle.provider->toggleLabel),
+                             QStringLiteral("plugin/") + id, PluginHost::isEnabled(id));
+            if (toggle.options && toggle.options->choicesLabel && toggle.options->choices && toggle.options->select)
+                panel->addItem(QCoreApplication::translate("PlaybackPlugin", toggle.options->choicesLabel),
+                               QStringLiteral("plugin-preset/") + id, false);
+            if (toggle.options && toggle.options->settingsLabel)
+                panel->addAction(QCoreApplication::translate("PlaybackPlugin", toggle.options->settingsLabel),
+                                 QStringLiteral("plugin-settings/") + id, QStringLiteral(":/svg/player/settings.svg"));
+        }
     }
-
     
     ServerProfile profile = m_core->serverManager()->activeProfile();
     bool defaultStrmDirect = (profile.type == ServerProfile::Jellyfin);
     QSettings settings("qEmby", "Player");
     bool strmDirect = settings.value("EnableStrmDirectPlay", defaultStrmDirect).toBool();
 
-    panel->addItem(tr("STRM Direct Play"), "strm_direct", strmDirect);
-
-    int maxHeight = this->height() - m_bottomHUD->height() - 40;
-    
-    panel->finalizeLayout(maxHeight < 150 ? 150 : maxHeight, 300);
+    if (m_videoQuality.maxHeight == 0) panel->addToggle(tr("STRM Direct Play"), "strm_direct", strmDirect);
+    panel->addSeparator();
+    panel->addAction(tr("Subtitle Settings"), "subtitle_settings", ":/svg/player/subtitle.svg");
+    if (showDanmakuControls)
+        panel->addAction(tr("Danmaku Settings"), "danmaku_settings", ":/svg/player/danmaku.svg");
 
     
     connect(panel, &ModernScrollPanel::itemTriggered, this,
@@ -3818,29 +4141,39 @@ void PlayerView::showSettingsMenu()
             {
                 Q_UNUSED(text);
                 QString action = data.toString();
-                auto dismissPopup = [this]()
-                {
-                    if (m_activePopup)
-                    {
-                        m_activePopup->hide();
-                        m_activePopup->close();
-                        m_activePopup->deleteLater();
-                        m_activePopup = nullptr;
-                    }
-                };
+
+                const auto pluginPrefix = QStringLiteral("plugin/");
+                const auto pluginSettingsPrefix = QStringLiteral("plugin-settings/");
+                const auto pluginPresetPrefix = QStringLiteral("plugin-preset/");
+                if (action.startsWith(pluginSettingsPrefix)) {
+                    showPlaybackPluginOptions(action.mid(pluginSettingsPrefix.size()), true);
+                    return;
+                }
+                if (action.startsWith(pluginPresetPrefix)) {
+                    showPlaybackPluginOptions(action.mid(pluginPresetPrefix.size()), false);
+                    return;
+                }
+                if (action.startsWith(pluginPrefix)) {
+                    const auto id = action.mid(pluginPrefix.size());
+                    const auto toggle = m_playbackHudToggles.constFind(id);
+                    if (toggle != m_playbackHudToggles.cend() && toggle->session)
+                        PluginHost::setEnabled(id, !PluginHost::isEnabled(id));
+                    return;
+                }
 
                 if (action == "network_speed")
                 {
                     m_showNetworkSpeed = !m_showNetworkSpeed;
-                    m_networkSpeedLabel->setVisible(m_showNetworkSpeed);
+                    updateOverlayLayout();
                     showToast(m_showNetworkSpeed ? tr("Network Speed Enabled") : tr("Network Speed Disabled"));
                 }
                 else if (action == "statistics")
                 {
                     m_showStatisticsOverlay = !m_showStatisticsOverlay;
+                    discardPlaybackMetrics();
                     if (m_showStatisticsOverlay)
                     {
-                        updateStatisticsDisplay();
+                        requestPlaybackMetrics();
                         m_statisticsOverlay->show();
                         updateOverlayLayout();
                     }
@@ -3848,6 +4181,15 @@ void PlayerView::showSettingsMenu()
                     {
                         m_statisticsOverlay->hide();
                     }
+                }
+                else if (action == QLatin1String("mpv_info"))
+                {
+                    if (!m_mpvInfoDialog) m_mpvInfoDialog = new MpvInfoDialog(this);
+                    m_mpvInfoDialog->show();
+                    m_mpvInfoDialog->raise();
+                    m_mpvInfoDialog->activateWindow();
+                    discardPlaybackMetrics();
+                    requestPlaybackMetrics();
                 }
                 else if (action == "strm_direct")
                 {
@@ -3858,8 +4200,6 @@ void PlayerView::showSettingsMenu()
                     bool newStrm = !currentStrm;
 
                     settings.setValue("EnableStrmDirectPlay", newStrm);
-                    showToast(newStrm ? tr("STRM Direct Play: ON (Reloading...)")
-                                      : tr("STRM Direct Play: OFF (Reloading...)"));
 
                     
                     QString mediaId = m_currentMediaId;
@@ -3870,6 +4210,8 @@ void PlayerView::showSettingsMenu()
 
                     
                     stopAndReport();
+                    showToast(newStrm ? tr("STRM Direct Play: ON (Reloading...)")
+                                      : tr("STRM Direct Play: OFF (Reloading...)"));
 
                     
                     QTimer::singleShot(150, this, [this, mediaId, title, origUrl, currentTicks, sourceInfo]()
@@ -3877,40 +4219,244 @@ void PlayerView::showSettingsMenu()
                 }
                 else if (action == "subtitle_settings")
                 {
-                    dismissPopup();
                     openSubtitleSettingsDialog();
                     return;
                 }
                 else if (action == "danmaku_settings")
                 {
-                    dismissPopup();
                     openDanmakuSettingsDialog();
                     return;
                 }
 
-                
-                dismissPopup();
             });
 
-    showCenteredPopup(panel, m_settingsBtn);
+    showPlayerMenu(panel, m_settingsBtn);
 }
 
+void PlayerView::showPlaybackPluginOptions(const QString &id, bool settings)
+{
+    const auto toggle = m_playbackHudToggles.constFind(id);
+    if (toggle == m_playbackHudToggles.cend() || !toggle->session || !toggle->options) return;
+    const auto *options = toggle->options;
+    closePlayerMenu();
+    if (settings) {
+        auto *dialog = new PlayerOverlayDialog(this, true);
+        dialog->setTitle(QCoreApplication::translate("PlaybackPlugin", options->settingsLabel));
+        dialog->setSurfacePreferredSize(QSize(620, -1));
+        dialog->showAutoSaveHint();
+        const auto view = toggle->session->createSettings(dialog->surfaceWidget());
+        if (!view.content) {
+            dialog->deleteLater();
+            return;
+        }
+        if (view.titleActions) dialog->addTitleBarWidget(view.titleActions);
+        dialog->contentLayout()->addWidget(view.content);
+        trackPlayerDialog(dialog);
+        return;
+    }
+    auto *panel = new ModernScrollPanel(QCoreApplication::translate("PlaybackPlugin", options->choicesLabel), this);
+    const auto choices = options->choices(toggle->session);
+    for (const auto &choice : choices) panel->addItem(choice.label, choice.value, choice.selected);
+    connect(panel, &ModernScrollPanel::itemTriggered, this, [session = toggle->session, options](const QVariant &value) {
+        if (session) options->select(session, value);
+    });
+    showPlayerMenu(panel, m_settingsBtn);
+}
 
+bool PlayerView::supportsVideoQuality() const
+{
+    return !m_isLiveTv && m_currentMediaSourceInfo.playbackKind == PlaybackKind::VideoOnDemand &&
+           m_currentMediaItem.mediaType != QLatin1String("Audio") && m_currentMediaItem.type != QLatin1String("Audio");
+}
 
+MpvWidget::SourceKind PlayerView::playbackSourceKind() const
+{
+    if (m_isLiveTv) return MpvWidget::SourceKind::Live;
+    if (m_videoQuality.maxHeight > 0 ||
+        (m_currentMediaSourceInfo.directStreamUrl.isEmpty() && !m_currentMediaSourceInfo.transcodingUrl.isEmpty()))
+        return MpvWidget::SourceKind::Transcode;
+    if (supportsVideoQuality() &&
+        (!m_currentMediaSourceInfo.id.isEmpty() || m_currentMediaItem.mediaType == QLatin1String("Video")))
+        return MpvWidget::SourceKind::VideoOnDemand;
+    return MpvWidget::SourceKind::Unknown;
+}
 
+bool PlayerView::isCurrentPlayback(quint64 generation) const
+{
+    if (m_isViewTearingDown || m_hasReportedStop || m_playbackGeneration != generation) return false;
+    const auto profile = m_core->serverManager()->activeProfile();
+    return profile.id == m_playbackProfileId && profile.userId == m_playbackUserId;
+}
+
+void PlayerView::updateQualityButton()
+{
+    const QString label = PlayerPreferenceUtils::videoQualityLabel(m_videoQuality);
+    m_qualityBtn->setToolTip(tr("Video Quality: %1").arg(label));
+    m_qualityBtn->setText(m_videoQuality.maxHeight > 0 ? tr("%1p").arg(m_videoQuality.maxHeight) : label);
+    m_qualityBtn->setFixedWidth(qMax(48, m_qualityBtn->fontMetrics().horizontalAdvance(m_qualityBtn->text()) + 16));
+    m_qualityBtn->setAccessibleName(m_qualityBtn->toolTip());
+    m_qualityBtn->setVisible(supportsVideoQuality());
+    m_qualityBtn->setEnabled(!m_currentPlaySessionId.isEmpty() && !m_qualityChanging && !m_hasReportedStop);
+}
+
+void PlayerView::showQualityMenu()
+{
+    auto *panel = new ModernScrollPanel(tr("Video Quality"), this);
+    const auto &options = PlayerPreferenceUtils::videoQualityOptions();
+    for (int i = 0; i < options.size(); ++i) {
+        const auto quality = options.at(i);
+        panel->addItem(PlayerPreferenceUtils::videoQualityLabel(quality), i, quality.maxBitrate == m_videoQuality.maxBitrate);
+    }
+    connect(panel, &ModernScrollPanel::itemTriggered, this, [this](const QVariant &data) {
+        const auto quality = PlayerPreferenceUtils::videoQualityOptions().at(data.toInt());
+        if (quality.maxBitrate != m_videoQuality.maxBitrate)
+            QCoro::connect(switchVideoQuality(quality), this, []() {});
+    });
+    showPlayerMenu(panel, m_qualityBtn);
+}
+
+QCoro::Task<MediaSourceInfo> PlayerView::negotiateVideoQuality(VideoQuality quality, int audioIndex)
+{
+    const VideoTranscodeRequest request{quality, m_currentMediaSourceId, audioIndex};
+    try {
+        const auto info = co_await m_core->mediaService()->getPlaybackInfo(m_currentMediaId, false, this, request);
+        for (const auto &source : info.mediaSources) {
+            if (source.id.compare(request.mediaSourceId, Qt::CaseInsensitive) == 0 && source.supportsTranscoding &&
+                !source.transcodingUrl.isEmpty() && !source.playSessionId.isEmpty()) co_return source;
+        }
+    } catch (const std::exception &) {
+        qWarning() << "[PlayerView] Video quality negotiation failed | maxHeight=" << quality.maxHeight;
+    }
+    co_return MediaSourceInfo{};
+}
+
+void PlayerView::applyVideoQuality(VideoQuality quality, const MediaSourceInfo &source, int audioIndex)
+{
+    m_videoQuality = quality;
+    m_transcodeSource = source;
+    m_targetAudioStreamIndex = audioIndex == -2 && source.defaultAudioStreamIndex >= 0
+        ? source.defaultAudioStreamIndex : audioIndex;
+    m_mpvWidget->setHttpHeaders(quality.maxHeight ? source.requiredHttpHeaders : m_currentMediaSourceInfo.requiredHttpHeaders);
+    updateQualityButton();
+}
+
+QCoro::Task<void> PlayerView::openInitialStream(QString url, QString session, long long startTicks)
+{
+    const VideoQuality quality = supportsVideoQuality() ? PlayerPreferenceUtils::defaultVideoQuality() : VideoQuality{};
+    if (quality.maxBitrate > 0) {
+        QPointer<PlayerView> view(this);
+        QPointer<QEmbyCore> core(m_core);
+        const auto generation = m_playbackGeneration;
+        m_waitingForInitialStream = true;
+        const auto source = co_await negotiateVideoQuality(quality, m_targetAudioStreamIndex);
+        if (!view || view->m_playbackGeneration != generation) co_return;
+        m_waitingForInitialStream = false;
+        if (!core || !view->isCurrentPlayback(generation)) co_return;
+        if (source.id.isEmpty()) {
+            showToast(tr("Default quality unavailable. Playing original quality."));
+        } else {
+            applyVideoQuality(quality, source, m_targetAudioStreamIndex);
+            url = source.transcodingUrl;
+            session = source.playSessionId;
+        }
+        qInfo() << "[PlayerView] Initial video quality | requestedBitrate=" << quality.maxBitrate
+                << "| selectedBitrate=" << m_videoQuality.maxBitrate;
+        
+        m_pendingSeekSeconds = startTicks / 10000000.0;
+        m_reloadPending = true;
+        m_reloadShouldPlay = !m_mpvWidget->controller()->getProperty("pause").toBool();
+    }
+    
+    m_mpvWidget->loadMedia(url, m_playbackProfileId, playbackSourceKind(),
+                           m_reloadPending ? 0.0 : m_pendingSeekSeconds);
+    co_await startPlaybackSession(session, startTicks);
+}
+
+QCoro::Task<void> PlayerView::switchVideoQuality(VideoQuality quality, int audioIndex)
+{
+    if (m_qualityChanging || m_isLiveTv || m_isViewTearingDown || m_hasReportedStop ||
+        m_currentPlaySessionId.isEmpty()) co_return;
+    QPointer<PlayerView> view(this);
+    QPointer<MediaService> service(m_core->mediaService());
+    const auto generation = m_playbackGeneration;
+    const auto isCurrent = [view, service, generation]() {
+        return view && service && view->isCurrentPlayback(generation);
+    };
+    if (!isCurrent()) co_return;
+    m_qualityChanging = true;
+    updateQualityButton();
+    const auto finish = qScopeGuard([view, generation]() {
+        if (view && view->m_playbackGeneration == generation) {
+            view->m_qualityChanging = false;
+            view->updateQualityButton();
+        }
+    });
+
+    if (!m_reloadPending) capturePlaybackTracks();
+    const int requestedAudio = audioIndex == -2 ? m_targetAudioStreamIndex : audioIndex;
+    const auto item = m_currentMediaId;
+    const auto sourceId = m_currentMediaSourceId;
+    MediaSourceInfo negotiated;
+    if (quality.maxHeight > 0) {
+        negotiated = co_await negotiateVideoQuality(quality, requestedAudio);
+        if (!isCurrent()) co_return;
+        if (negotiated.id.isEmpty()) {
+            qWarning() << "[PlayerView] No transcoded stream for selected source | maxHeight=" << quality.maxHeight;
+            showToast(tr("The server could not provide this quality."));
+            co_return;
+        }
+    }
+
+    
+    const QString oldSession = std::exchange(m_currentPlaySessionId, QString());
+    if (!m_reloadPending) {
+        m_pendingSeekSeconds = m_currentPosition;
+        m_reloadShouldPlay = !m_mpvWidget->controller()->getProperty("pause").toBool();
+    }
+    m_reloadPending = true;
+    m_openingStream = true;
+    updateLoadingState();
+    const auto ticks = static_cast<long long>(m_pendingSeekSeconds * 10000000.0);
+    m_mpvWidget->stop();
+    co_await service->reportPlaybackStopped(item, sourceId, ticks, oldSession);
+    if (!isCurrent()) co_return;
+    applyVideoQuality(quality, negotiated, requestedAudio);
+    qInfo() << "[PlayerView] Switch video quality | height=" << quality.maxHeight
+            << "| bitrate=" << quality.maxBitrate << "| position=" << m_currentPosition;
+    reloadCurrentStream(m_reloadShouldPlay);
+    co_await startPlaybackSession(negotiated.playSessionId, ticks);
+}
+
+QCoro::Task<void> PlayerView::startPlaybackSession(QString negotiatedSession, long long ticks)
+{
+    QPointer<PlayerView> view(this);
+    QPointer<MediaService> service(m_core->mediaService());
+    const auto generation = m_playbackGeneration;
+    const auto item = m_currentMediaId;
+    const auto source = m_currentMediaSourceId;
+    try {
+        const QString session = co_await service->reportPlaybackStart(item, source, ticks, negotiatedSession,
+            false, !m_isLiveTv, m_currentMediaSourceInfo.liveStreamId,
+            playbackSourceKind() == MpvWidget::SourceKind::Transcode);
+        if (view && view->m_playbackGeneration == generation && !view->m_hasReportedStop) {
+            view->m_currentPlaySessionId = session;
+            view->updateQualityButton();
+            if (!view->m_isPlaying) view->reportProgressToServer();
+        } else if (service) {
+            co_await service->reportPlaybackStopped(item, source, ticks, session);
+        }
+    } catch (...) { qWarning() << "[PlayerView] Session start reporting failed"; }
+}
 
 void PlayerView::showSpeedMenu()
 {
-    auto *panel = new ModernScrollPanel(this);
+    auto *panel = new ModernScrollPanel(tr("Playback Speed"), this);
 
     for (double s : PlayerPreferenceUtils::playbackSpeedOptions())
     {
         bool isSelected = qFuzzyCompare(m_currentSpeed, s);
         panel->addItem(tr("%1X").arg(s), s, isSelected);
     }
-
-    int maxHeight = this->height() - m_bottomHUD->height() - 40;
-    panel->finalizeLayout(maxHeight < 150 ? 150 : maxHeight, 130);
 
     connect(panel, &ModernScrollPanel::itemTriggered, this,
             [this](const QVariant &data, const QString &text)
@@ -3920,47 +4466,43 @@ void PlayerView::showSpeedMenu()
                 m_currentSpeed = s;
                 setEffectivePlaybackSpeed(s);
                 showToast(tr("Speed: %1X").arg(PlayerLongPressHandler::formatSpeedText(s).chopped(1)));
-
-                if (m_activePopup)
-                {
-                    m_activePopup->deleteLater();
-                    m_activePopup = nullptr;
-                }
             });
 
-    showCenteredPopup(panel, m_speedBtn);
+    showPlayerMenu(panel, m_speedBtn);
 }
 
 void PlayerView::showAudioMenu()
 {
-    auto *panel = new ModernScrollPanel(this);
+    auto *panel = new ModernScrollPanel(tr("Audio Track"), this);
 
-    auto tracks = m_mpvWidget->controller()->getProperty("track-list").toList();
     bool anyAudioSelected = false;
 
-    for (const QVariant &v : tracks)
-    {
-        auto map = v.toMap();
-        if (map["type"].toString() == "audio")
-        {
-            int id = map["id"].toInt();
-            QString title = map["title"].toString();
-            QString lang = map["lang"].toString();
-            bool selected = map["selected"].toBool();
-            if (selected)
-            {
-                anyAudioSelected = true;
-            }
-
-            QString text = title.isEmpty() ? (lang.isEmpty() ? tr("Track %1").arg(id) : lang) : title;
-            panel->addItem(text, id, selected);
+    
+    
+    if (m_videoQuality.maxHeight > 0) {
+        for (const auto &stream : m_transcodeSource.mediaStreams) {
+            if (stream.type != "Audio") continue;
+            const bool selected = stream.index == m_targetAudioStreamIndex;
+            const QString label = stream.displayTitle.isEmpty() ? tr("Track %1").arg(stream.index) : stream.displayTitle;
+            panel->addItem(label, stream.index, selected);
+            anyAudioSelected |= selected;
+        }
+    } else {
+        const auto tracks = m_mpvWidget->controller()->getProperty("track-list").toList();
+        for (const auto &value : tracks) {
+            const auto track = value.toMap();
+            if (track.value("type") != "audio") continue;
+            const int id = track.value("id").toInt();
+            const bool selected = track.value("selected").toBool();
+            QString label = track.value("title").toString();
+            if (label.isEmpty()) label = track.value("lang").toString();
+            if (label.isEmpty()) label = tr("Track %1").arg(id);
+            panel->addItem(label, id, selected);
+            anyAudioSelected |= selected;
         }
     }
 
     panel->addItem(tr("Disable Audio"), "no", !anyAudioSelected);
-
-    int maxHeight = this->height() - m_bottomHUD->height() - 40;
-    panel->finalizeLayout(maxHeight < 150 ? 150 : maxHeight, 200);
 
     connect(panel, &ModernScrollPanel::itemTriggered, this,
             [this](const QVariant &data, const QString &text)
@@ -3969,7 +4511,13 @@ void PlayerView::showAudioMenu()
                 if (valStr == "no")
                 {
                     m_mpvWidget->controller()->setProperty("aid", "no");
+                    m_targetAudioStreamIndex = -1;
                     showToast(tr("Audio Disabled"));
+                }
+                else if (m_videoQuality.maxHeight > 0)
+                {
+                    if (data.toInt() != m_targetAudioStreamIndex)
+                        QCoro::connect(switchVideoQuality(m_videoQuality, data.toInt()), this, []() {});
                 }
                 else
                 {
@@ -3977,20 +4525,14 @@ void PlayerView::showAudioMenu()
                     m_mpvWidget->controller()->setProperty("aid", id);
                     showToast(tr("Audio: %1").arg(text));
                 }
-
-                if (m_activePopup)
-                {
-                    m_activePopup->deleteLater();
-                    m_activePopup = nullptr;
-                }
             });
 
-    showCenteredPopup(panel, m_audioBtn);
+    showPlayerMenu(panel, m_audioBtn);
 }
 
 void PlayerView::showSubtitleMenu()
 {
-    auto *panel = new ModernScrollPanel(this);
+    auto *panel = new ModernScrollPanel(tr("Subtitles"), this);
     const QList<QVariantMap> tracks =
         m_danmakuController ? m_danmakuController->contentSubtitleTracks() : QList<QVariantMap>{};
     bool anySubSelected = false;
@@ -4012,32 +4554,62 @@ void PlayerView::showSubtitleMenu()
 
     const bool hideSubtitles = ConfigStore::instance()->get<bool>(
         ConfigKeys::PlayerHideSubtitles, false);
-    panel->addItem(tr("Disable Subtitles"), "no", !anySubSelected && !hideSubtitles);
-    panel->addItem(tr("Hide Subtitles"), QStringLiteral("hide_subtitles"), hideSubtitles);
-    panel->addItem(tr("Load Local Subtitle File"), QStringLiteral("load_local"), false);
-    panel->addItem(tr("Subtitle Settings"), QStringLiteral("settings"), false);
-
-    int maxHeight = this->height() - m_bottomHUD->height() - 40;
-    panel->finalizeLayout(maxHeight < 150 ? 150 : maxHeight, 240);
+    panel->addItem(tr("No subtitle track"), "no", !anySubSelected && !hideSubtitles);
+    panel->addSeparator();
+    panel->addToggle(tr("Hide Subtitles"), QStringLiteral("hide_subtitles"), hideSubtitles);
+    if (m_aiSubtitles) {
+        panel->addToggle(tr("AI subtitles"), QStringLiteral("ai_subtitles"),
+                         m_aiSubtitles->enabled());
+        using namespace QEmbyAiSubtitles;
+        const auto mode = ConfigStore::instance()->get<QString>(DisplayMode, TranslationOnly);
+        panel->addItem(tr("Translation only"), TranslationOnly, mode != Bilingual && mode != SourceOnly);
+        panel->addItem(tr("Bilingual"), Bilingual, mode == Bilingual);
+        panel->addItem(tr("Original speech only"), SourceOnly, mode == SourceOnly);
+        panel->addAction(tr("AI Subtitle Settings"), QStringLiteral("ai_subtitle_settings"), ":/svg/player/settings.svg");
+    }
+    panel->addSeparator();
+    panel->addAction(tr("Load Local Subtitle File"), QStringLiteral("load_local"), ":/svg/dark/folder.svg");
+    panel->addAction(tr("Subtitle Settings"), QStringLiteral("settings"), ":/svg/player/settings.svg");
 
     connect(panel, &ModernScrollPanel::itemTriggered, this,
             [this](const QVariant &data, const QString &text)
             {
-                auto dismissPopup = [this]()
-                {
-                    if (m_activePopup)
-                    {
-                        m_activePopup->hide();
-                        m_activePopup->close();
-                        m_activePopup->deleteLater();
-                        m_activePopup = nullptr;
-                    }
-                };
-
                 const QString action = data.toString();
+                if (action == QLatin1String("ai_subtitles"))
+                {
+                    if (!m_aiSubtitles) return;
+                    m_aiSubtitles->setEnabled(!m_aiSubtitles->enabled());
+                    return;
+                }
+                if (action == QEmbyAiSubtitles::TranslationOnly || action == QEmbyAiSubtitles::Bilingual ||
+                    action == QEmbyAiSubtitles::SourceOnly)
+                {
+                    ConfigStore::instance()->set(QEmbyAiSubtitles::DisplayMode, action);
+                    return;
+                }
+                if (action == QLatin1String("ai_subtitle_settings") && m_aiSubtitles)
+                {
+                    closePlayerMenu();
+                    auto *dialog = new PlayerOverlayDialog(this, true);
+                    dialog->setTitle(tr("AI Subtitle Settings"));
+                    dialog->setSurfaceObjectName(QStringLiteral("playerSubtitleSettingsDialog"));
+                    dialog->setSurfacePreferredSize(QSize(570, -1));
+                    dialog->showAutoSaveHint();
+                    dialog->contentLayout()->setContentsMargins(20, 12, 20, 8);
+                    const auto settings = m_aiSubtitles->createSettings(dialog->surfaceWidget());
+                    if (settings.content) {
+                        if (settings.titleActions) {
+                            dialog->addTitleBarWidget(settings.titleActions);
+                        }
+                        dialog->contentLayout()->addWidget(settings.content);
+                        trackPlayerDialog(dialog);
+                    } else {
+                        dialog->deleteLater();
+                    }
+                    return;
+                }
                 if (action == QLatin1String("settings"))
                 {
-                    dismissPopup();
                     openSubtitleSettingsDialog();
                     return;
                 }
@@ -4046,18 +4618,15 @@ void PlayerView::showSubtitleMenu()
                     auto *store = ConfigStore::instance();
                     store->set(ConfigKeys::PlayerHideSubtitles,
                                !store->get<bool>(ConfigKeys::PlayerHideSubtitles, false));
-                    dismissPopup();
                     return;
                 }
                 if (ConfigStore::instance()->get<bool>(ConfigKeys::PlayerHideSubtitles, false))
                 {
                     showToast(tr("Turn off Hide Subtitles to select a subtitle"));
-                    dismissPopup();
                     return;
                 }
                 if (action == QLatin1String("load_local"))
                 {
-                    dismissPopup();
                     loadExternalSubtitleFile();
                     return;
                 }
@@ -4072,10 +4641,9 @@ void PlayerView::showSubtitleMenu()
                 }
 
                 showToast(action == "no" ? tr("Subtitles Disabled") : tr("Subtitle: %1").arg(text));
-                dismissPopup();
             });
 
-    showCenteredPopup(panel, m_subtitleBtn);
+    showPlayerMenu(panel, m_subtitleBtn);
 }
 
 void PlayerView::showDanmakuMenu()
@@ -4085,18 +4653,16 @@ void PlayerView::showDanmakuMenu()
         return;
     }
 
-    auto *panel = new ModernScrollPanel(this);
+    auto *panel = new ModernScrollPanel(tr("Danmaku"), this);
 
     const bool visible = m_danmakuController && m_danmakuController->isDanmakuVisible();
-    panel->addItem(buildDanmakuSummaryText(), QStringLiteral("info"), false);
-    panel->addItem(visible ? tr("Hide Danmaku") : tr("Show Danmaku"), QStringLiteral("toggle"), visible);
-    panel->addItem(tr("Reload Danmaku"), QStringLiteral("reload"), false);
-    panel->addItem(tr("Load Local Danmaku File"), QStringLiteral("load_local"), false);
-    panel->addItem(tr("Search Danmaku"), QStringLiteral("search"), false);
-    panel->addItem(tr("Danmaku Settings"), QStringLiteral("quick_settings"), false);
-
-    int maxHeight = this->height() - m_bottomHUD->height() - 40;
-    panel->finalizeLayout(maxHeight < 160 ? 160 : maxHeight, 360);
+    panel->addAction(buildDanmakuSummaryText(), QStringLiteral("info"), ":/svg/player/info.svg");
+    panel->addToggle(tr("Show Danmaku"), QStringLiteral("toggle"), visible);
+    panel->addSeparator();
+    panel->addAction(tr("Reload Danmaku"), QStringLiteral("reload"), ":/svg/dark/refresh.svg");
+    panel->addAction(tr("Load Local Danmaku File"), QStringLiteral("load_local"), ":/svg/dark/folder.svg");
+    panel->addAction(tr("Search Danmaku"), QStringLiteral("search"), ":/svg/dark/search.svg");
+    panel->addAction(tr("Danmaku Settings"), QStringLiteral("quick_settings"), ":/svg/player/settings.svg");
 
     connect(panel, &ModernScrollPanel::itemTriggered, this,
             [this](const QVariant &data, const QString &text)
@@ -4106,17 +4672,6 @@ void PlayerView::showDanmakuMenu()
                 {
                     return;
                 }
-
-                auto dismissPopup = [this]()
-                {
-                    if (m_activePopup)
-                    {
-                        m_activePopup->hide();
-                        m_activePopup->close();
-                        m_activePopup->deleteLater();
-                        m_activePopup = nullptr;
-                    }
-                };
 
                 const QString action = data.toString();
                 if (action == QLatin1String("info"))
@@ -4133,27 +4688,22 @@ void PlayerView::showDanmakuMenu()
                 }
                 else if (action == QLatin1String("load_local"))
                 {
-                    dismissPopup();
                     loadLocalDanmakuFile();
                     return;
                 }
                 else if (action == QLatin1String("search"))
                 {
-                    dismissPopup();
                     showDanmakuIdentifyDialog();
                     return;
                 }
                 else if (action == QLatin1String("quick_settings"))
                 {
-                    dismissPopup();
                     openDanmakuSettingsDialog();
                     return;
                 }
-
-                dismissPopup();
             });
 
-    showCenteredPopup(panel, m_danmakuBtn);
+    showPlayerMenu(panel, m_danmakuBtn);
 }
 
 void PlayerView::showDanmakuIdentifyDialog()
@@ -4164,18 +4714,20 @@ void PlayerView::showDanmakuIdentifyDialog()
         return;
     }
 
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
 
-    const QString activeTargetId = m_danmakuController ? m_danmakuController->activeTargetId() : QString();
-    const QString activeEndpointId = m_danmakuController ? m_danmakuController->activeEndpointId() : QString();
-    auto *dialog = new PlayerDanmakuIdentifyDialog(m_core, m_danmakuController->mediaContext(), QString(),
-                                                   activeTargetId, activeEndpointId, this);
+    auto *dialog = new PlayerDanmakuIdentifyDialog(m_core, m_danmakuController->mediaContext(), QString(), this);
+    const auto syncActiveSource = [this, dialog]() {
+        if (m_danmakuController->hasPreparedDanmaku()) {
+            dialog->setActiveSource(m_danmakuController->activeTargetId(),
+                                    m_danmakuController->activeEndpointId(),
+                                    m_danmakuController->sourceProvider());
+        } else {
+            dialog->setActiveSource({}, {}, {});
+        }
+    };
+    syncActiveSource();
+    connect(m_danmakuController, &PlayerDanmakuController::stateChanged, dialog, syncActiveSource);
     connect(dialog, &PlayerDanmakuIdentifyDialog::finished, this,
             [this, dialog](int result)
             {
@@ -4198,13 +4750,7 @@ void PlayerView::loadLocalDanmakuFile()
         return;
     }
 
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
     closeActivePlayerDialog();
 
     const QString serverId = m_danmakuController->mediaContext().serverId;
@@ -4238,13 +4784,7 @@ void PlayerView::loadExternalSubtitleFile()
         return;
     }
 
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
     closeActivePlayerDialog();
 
     const QString lastDir = ConfigStore::instance()->get<QString>(ConfigKeys::PlayerLastSubtitleDir, QString());
@@ -4400,8 +4940,9 @@ void PlayerView::applyPersistedExternalSubtitleIfAny()
 QString PlayerView::openPlayerFileDialog(const QString &title, const QString &startDir, const QString &filter)
 {
     QFileDialog dialog(this);
-#ifdef Q_OS_LINUX
     dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+    dialog.setObjectName("playerFileDialog");
+#ifdef Q_OS_LINUX
     dialog.setOption(QFileDialog::DontUseCustomDirectoryIcons, true);
 #endif
     dialog.setWindowTitle(title);
@@ -4455,13 +4996,7 @@ int PlayerView::findSubtitleTrackIdByPath(const QString &absPath) const
 
 void PlayerView::openSubtitleSettingsDialog()
 {
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
 
     auto *dialog = new PlayerSubtitleSettingsDialog(this);
     trackPlayerDialog(dialog);
@@ -4474,13 +5009,7 @@ void PlayerView::openDanmakuSettingsDialog()
         return;
     }
 
-    if (m_activePopup)
-    {
-        m_activePopup->hide();
-        m_activePopup->close();
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
 
     auto *dialog = new PlayerDanmakuSettingsDialog(this);
     connect(dialog, &PlayerDanmakuSettingsDialog::liveReloadRequested, this,
@@ -4510,16 +5039,77 @@ void PlayerView::openDanmakuSettingsDialog()
     trackPlayerDialog(dialog);
 }
 
-void PlayerView::applySubtitleStyleSettings()
+void PlayerView::capturePlaybackTracks()
 {
-    if (!m_mpvWidget || !m_mpvWidget->controller())
-    {
-        return;
+    const auto tracks = m_mpvWidget->controller()->getProperty("track-list").toList();
+    if (tracks.isEmpty()) return;
+    if (m_videoQuality.maxHeight == 0) {
+        m_targetAudioStreamIndex = -1;
+        for (const auto &value : tracks) {
+            const auto track = value.toMap();
+            if (track.value("type") == "audio" && track.value("selected").toBool()) {
+                m_targetAudioStreamIndex = track.value("ff-index", -2).toInt();
+                break;
+            }
+        }
+    }
+    m_targetSubStreamIndex = -1;
+    for (const auto &track : m_danmakuController->contentSubtitleTracks()) {
+        if (!track.value("selected").toBool()) continue;
+        m_targetSubStreamIndex = track.value("external").toBool()
+            ? m_externalSubtitleIndices.value(QUrl(track.value("external-filename").toString()), -1)
+            : track.value("ff-index", -1).toInt();
+        break;
+    }
+}
+
+void PlayerView::applyPlaybackTracks(const QVariantList &tracks)
+{
+    auto *controller = m_mpvWidget->controller();
+    const bool transcoding = m_videoQuality.maxHeight > 0;
+    const bool hideSubs = ConfigStore::instance()->get<bool>(ConfigKeys::PlayerHideSubtitles, false);
+    if (m_targetAudioStreamIndex == -1) controller->setProperty("aid", "no");
+    int subtitleTrackId = -1;
+    for (const auto &value : tracks) {
+        const auto track = value.toMap();
+        const int index = track.value("ff-index", -1).toInt();
+        if (track.value("type") == "audio" && m_targetAudioStreamIndex >= 0 &&
+            (transcoding || index == m_targetAudioStreamIndex)) {
+            controller->setProperty("aid", track.value("id").toInt());
+        }
+        if (!hideSubs && !transcoding && track.value("type") == "sub" &&
+            m_targetSubStreamIndex >= 0 && index == m_targetSubStreamIndex) {
+            subtitleTrackId = track.value("id").toInt();
+        }
     }
 
-    const bool protectDanmakuPrimary =
-        m_danmakuController && m_danmakuController->isDanmakuEnabled() && m_danmakuController->hasDanmakuTrack();
-    SubtitleStyleUtils::applyToController(m_mpvWidget->controller(), protectDanmakuPrimary);
+    m_externalSubtitleIndices.clear();
+    const auto &source = transcoding ? m_transcodeSource : m_currentMediaSourceInfo;
+    for (const auto &stream : source.mediaStreams) {
+        if (stream.type != "Subtitle") continue;
+        
+        if (!stream.isExternal && !(transcoding && stream.deliveryMethod == "External")) continue;
+        QString resource = stream.deliveryUrl;
+        if (resource.isEmpty()) {
+            QString codec = stream.codec.toLower();
+            if (codec.isEmpty() || codec == "subrip") codec = QStringLiteral("srt");
+            resource = QStringLiteral("/Videos/%1/%2/Subtitles/%3/Stream.%4")
+                           .arg(m_currentMediaId, source.id).arg(stream.index).arg(codec);
+        }
+        const QString url = m_core->mediaService()->playbackResourceUrl(resource);
+        if (url.isEmpty()) continue;
+        m_externalSubtitleIndices.insert(QUrl(url), stream.index);
+        QString title = stream.displayTitle.isEmpty() ? stream.language : stream.displayTitle;
+        if (title.isEmpty()) title = tr("External Sub %1").arg(stream.index);
+        controller->command(QVariantList{"sub-add", url, "auto", title, stream.language});
+        if (!hideSubs && stream.index == m_targetSubStreamIndex)
+            subtitleTrackId = findSubtitleTrackIdByPath(url);
+    }
+    if (hideSubs || m_targetSubStreamIndex == -1)
+        m_danmakuController->selectSubtitleTrack(QStringLiteral("no"));
+    else if (subtitleTrackId > 0)
+        m_danmakuController->selectSubtitleTrack(subtitleTrackId);
+    applyPersistedExternalSubtitleIfAny();
 }
 
 void PlayerView::resumePlaybackAfterFinishedSeek()
@@ -4586,44 +5176,38 @@ void PlayerView::seekRelative(double delta, bool silent)
     }
 }
 
+void PlayerView::applyVideoScale(int mode)
+{
+    m_videoScaleMode = qBound(0, mode, 3);
+    auto *ctrl = m_mpvWidget->controller();
+    ctrl->setProperty("keepaspect", m_videoScaleMode != 2);
+    ctrl->setProperty("panscan", m_videoScaleMode == 1 ? 1.0 : 0.0);
+    ctrl->setProperty("video-unscaled", m_videoScaleMode == 3);
+    setScaleIcon();
+}
+
+void PlayerView::syncFullscreenScale()
+{
+    const bool fit = m_windowPrefs.fullscreenScale == "fit";
+    const bool active = m_windowPrefs.mode == "fullscreen" && window()->isFullScreen() &&
+                        (fit || m_windowPrefs.fullscreenScale == "stretch");
+    if (active == m_fullscreenScaleActive) return;
+    m_fullscreenScaleActive = active;
+    applyVideoScale(active ? (fit ? 0 : 2) : ConfigStore::instance()->get<int>(ConfigKeys::PlayerDefaultScale, 1));
+    qDebug() << "[PlayerView] Fullscreen scale override" << active << "scale" << m_videoScaleMode;
+}
+
 void PlayerView::cycleVideoScale()
 {
-    m_videoScaleMode = (m_videoScaleMode + 1) % 4;
-    auto *ctrl = m_mpvWidget->controller();
-    QString modeStr;
-
-    switch (m_videoScaleMode)
-    {
-    case 0:
-        ctrl->setProperty("keepaspect", true);
-        ctrl->setProperty("panscan", 0.0);
-        ctrl->setProperty("video-unscaled", false);
-        modeStr = tr("Scale: Fit");
-        break;
-    case 1:
-        ctrl->setProperty("keepaspect", true);
-        ctrl->setProperty("panscan", 1.0);
-        ctrl->setProperty("video-unscaled", false);
-        modeStr = tr("Scale: Crop");
-        break;
-    case 2:
-        ctrl->setProperty("keepaspect", false);
-        ctrl->setProperty("panscan", 0.0);
-        ctrl->setProperty("video-unscaled", false);
-        modeStr = tr("Scale: Stretch");
-        break;
-    case 3:
-        ctrl->setProperty("keepaspect", true);
-        ctrl->setProperty("panscan", 0.0);
-        ctrl->setProperty("video-unscaled", true);
-        modeStr = tr("Scale: Original");
-        break;
+    applyVideoScale((m_videoScaleMode + 1) % 4);
+    switch (m_videoScaleMode) {
+    case 0: showToast(tr("Scale: Fit")); break;
+    case 1: showToast(tr("Scale: Crop")); break;
+    case 2: showToast(tr("Scale: Stretch")); break;
+    case 3: showToast(tr("Scale: Original")); break;
     }
-    setScaleIcon();
-    showToast(modeStr);
-
-    
-    ConfigStore::instance()->set(ConfigKeys::PlayerDefaultScale, m_videoScaleMode);
+    if (!m_fullscreenScaleActive)
+        ConfigStore::instance()->set(ConfigKeys::PlayerDefaultScale, m_videoScaleMode);
 }
 
 void PlayerView::setScaleIcon()
@@ -4654,18 +5238,60 @@ void PlayerView::showToast(const QString &msg)
 
     m_toastLabel->setText(msg);
     m_toastLabel->show();
+    if (m_compactHud) updateOverlayLayout();
     m_toastTimer->start(2500);
 }
 
-void PlayerView::updateStatisticsDisplay()
+void PlayerView::requestPlaybackMetrics()
 {
-    if (!m_statisticsOverlay || !m_mpvWidget || !m_mpvWidget->controller())
-    {
+    const bool showMpvInfo = m_mpvInfoDialog && m_mpvInfoDialog->isVisible();
+    const bool collectStatistics = m_showStatisticsOverlay || showMpvInfo;
+    if (!m_fileLoaded || m_isSeeking || m_hasReportedStop || m_isViewTearingDown ||
+        m_metricsScope || (!collectStatistics && (!m_playerChromeVisible || m_totalDuration <= 0.0)))
         return;
-    }
 
-    auto *ctrl = m_mpvWidget->controller();
-    const QVariantList tracks = ctrl->getProperty("track-list").toList();
+    
+    
+    static const QStringList statisticsProperties{
+        QStringLiteral("demuxer-cache-state"), QStringLiteral("track-list"),
+        QStringLiteral("chapter-list"), QStringLiteral("chapter"),
+        QStringLiteral("current-vo"), QStringLiteral("hwdec-current"),
+        QStringLiteral("avsync"), QStringLiteral("display-fps"),
+        QStringLiteral("estimated-display-fps"), QStringLiteral("container-fps"),
+        QStringLiteral("frame-drop-count"), QStringLiteral("decoder-frame-drop-count"),
+        QStringLiteral("video-codec"), QStringLiteral("video-format"),
+        QStringLiteral("width"), QStringLiteral("height"),
+        QStringLiteral("video-params"), QStringLiteral("video-bitrate"),
+        QStringLiteral("audio-codec"), QStringLiteral("current-ao"),
+        QStringLiteral("audio-device"), QStringLiteral("audio-params"),
+        QStringLiteral("audio-bitrate"),
+    };
+    QStringList properties = collectStatistics ? statisticsProperties
+        : QStringList{QStringLiteral("demuxer-cache-state")};
+    if (showMpvInfo) {
+        properties << QStringLiteral("options/glsl-shaders") << QStringLiteral("options/hwdec")
+                   << QStringLiteral("options/video-sync") << QStringLiteral("mpv-version");
+    }
+    auto *controller = m_mpvWidget->controller();
+    m_metricsScope = controller->reserveRequestId();
+    m_metricsPending = properties.size();
+    m_playbackMetrics.clear();
+    for (const auto &name : properties) controller->requestProperty(name, m_metricsScope);
+}
+
+void PlayerView::discardPlaybackMetrics()
+{
+    if (m_metricsScope) m_mpvWidget->controller()->discardPropertyRequests(m_metricsScope);
+    m_metricsScope = 0;
+    m_metricsPending = 0;
+    m_playbackMetrics.clear();
+}
+
+void PlayerView::updateStatisticsDisplay(const QVariantMap &metrics)
+{
+    const QVariantMap videoParams = metrics.value(QStringLiteral("video-params")).toMap();
+    const QVariantMap audioParams = metrics.value(QStringLiteral("audio-params")).toMap();
+    const QVariantList tracks = metrics.value(QStringLiteral("track-list")).toList();
     const QVariantMap selectedVideoTrack = findSelectedTrackByType(tracks, QStringLiteral("video"));
     const QVariantMap selectedAudioTrack = findSelectedTrackByType(tracks, QStringLiteral("audio"));
     const QVariantMap selectedSubtitleTrack = findSelectedTrackByType(tracks, QStringLiteral("sub"));
@@ -4715,8 +5341,8 @@ void PlayerView::updateStatisticsDisplay()
         addLine(lines, tr("Session"), sessionParts.join(QStringLiteral("  ")));
     }
 
-    const QVariantList chapterList = ctrl->getProperty("chapter-list").toList();
-    const int chapterIndex = ctrl->getProperty("chapter").toInt();
+    const QVariantList chapterList = metrics.value(QStringLiteral("chapter-list")).toList();
+    const int chapterIndex = metrics.value(QStringLiteral("chapter")).toInt();
     if (!chapterList.isEmpty() && chapterIndex >= 0 && chapterIndex < chapterList.size())
     {
         const QVariantMap chapterInfo = chapterList.at(chapterIndex).toMap();
@@ -4735,24 +5361,23 @@ void PlayerView::updateStatisticsDisplay()
         lines, tr("Size"),
         joinNonEmpty({fileSize > 0 ? FileUtils::formatSize(fileSize) : QString(), container}, QStringLiteral("  ")));
 
-    const QVariantMap cacheState = ctrl->getProperty("demuxer-cache-state").toMap();
+    const QVariantMap cacheState = metrics.value(QStringLiteral("demuxer-cache-state")).toMap();
     const qint64 cacheBytes = qMax(qMax(variantToLongLong(cacheState.value(QStringLiteral("fw-bytes"))),
                                         variantToLongLong(cacheState.value(QStringLiteral("file-cache-bytes")))),
                                    variantToLongLong(cacheState.value(QStringLiteral("total-bytes"))));
-    double cacheDuration = ctrl->getProperty("demuxer-cache-duration").toDouble();
+    double cacheDuration = metrics.value(QStringLiteral("demuxer-cache-duration")).toDouble();
     if (cacheDuration <= 0.0)
     {
         cacheDuration = variantToDouble(cacheState.value(QStringLiteral("cache-duration")));
     }
-    const qint64 cacheSpeed =
-        m_useRelayNetworkSpeed ? m_effectiveNetworkSpeed : ctrl->getProperty("cache-speed").toLongLong();
+    const qint64 cacheSpeed = m_effectiveNetworkSpeed;
     addLine(lines, tr("Cache"),
             joinNonEmpty({cacheBytes > 0 ? FileUtils::formatSize(cacheBytes) : QString(),
                           formatDurationValue(cacheDuration), formatDataRateValue(cacheSpeed)},
                          QStringLiteral("  ")));
 
-    const QString voName = ctrl->getProperty("current-vo").toString().trimmed();
-    QString decoderName = ctrl->getProperty("hwdec-current").toString().trimmed();
+    const QString voName = metrics.value(QStringLiteral("current-vo")).toString().trimmed();
+    QString decoderName = metrics.value(QStringLiteral("hwdec-current")).toString().trimmed();
     if (decoderName.isEmpty() || decoderName.compare(QStringLiteral("no"), Qt::CaseInsensitive) == 0)
     {
         decoderName = tr("Software (CPU)");
@@ -4763,6 +5388,7 @@ void PlayerView::updateStatisticsDisplay()
     }
 
     QStringList playbackParts;
+    if (m_videoQuality.maxHeight > 0) playbackParts << PlayerPreferenceUtils::videoQualityLabel(m_videoQuality);
     if (!voName.isEmpty())
     {
         playbackParts << voName;
@@ -4774,7 +5400,7 @@ void PlayerView::updateStatisticsDisplay()
     playbackParts << tr("Speed") + QStringLiteral(" ") + stripTrailingZeros(QString::number(m_currentSpeed, 'f', 2)) +
                          QStringLiteral("X");
 
-    const double avsync = ctrl->getProperty("avsync").toDouble();
+    const double avsync = metrics.value(QStringLiteral("avsync")).toDouble();
     const QString avsyncText = formatAvSyncValue(avsync);
     if (!avsyncText.isEmpty())
     {
@@ -4782,12 +5408,12 @@ void PlayerView::updateStatisticsDisplay()
     }
     addLine(lines, tr("Playback"), playbackParts.join(QStringLiteral("  ")));
 
-    double displayFps = ctrl->getProperty("display-fps").toDouble();
+    double displayFps = metrics.value(QStringLiteral("display-fps")).toDouble();
     if (displayFps <= 0.0)
     {
-        displayFps = ctrl->getProperty("estimated-display-fps").toDouble();
+        displayFps = metrics.value(QStringLiteral("estimated-display-fps")).toDouble();
     }
-    double videoFps = ctrl->getProperty("container-fps").toDouble();
+    double videoFps = metrics.value(QStringLiteral("container-fps")).toDouble();
     if (videoFps <= 0.0)
     {
         videoFps = selectedVideoTrack.value(QStringLiteral("demux-fps")).toDouble();
@@ -4809,8 +5435,8 @@ void PlayerView::updateStatisticsDisplay()
     }
     addLine(lines, tr("Refresh Rate"), refreshParts.join(QStringLiteral("  ")));
 
-    const QString outputDrops = ctrl->getProperty("frame-drop-count").toString().trimmed();
-    const QString decoderDrops = ctrl->getProperty("decoder-frame-drop-count").toString().trimmed();
+    const QString outputDrops = metrics.value(QStringLiteral("frame-drop-count")).toString().trimmed();
+    const QString decoderDrops = metrics.value(QStringLiteral("decoder-frame-drop-count")).toString().trimmed();
     QStringList dropParts;
     if (!outputDrops.isEmpty())
     {
@@ -4824,10 +5450,10 @@ void PlayerView::updateStatisticsDisplay()
 
     lines << QString();
 
-    const QString videoCodec = firstNonEmpty({ctrl->getProperty("video-codec").toString().toUpper(),
+    const QString videoCodec = firstNonEmpty({metrics.value(QStringLiteral("video-codec")).toString().toUpper(),
                                               selectedVideoTrack.value(QStringLiteral("codec")).toString().toUpper(),
                                               videoStream ? videoStream->codec.toUpper() : QString()});
-    const QString videoFormat = ctrl->getProperty("video-format").toString().toUpper().trimmed();
+    const QString videoFormat = metrics.value(QStringLiteral("video-format")).toString().toUpper().trimmed();
     const QString videoProfile = videoStream ? videoStream->profile.trimmed() : QString();
     const QString videoLevel = videoStream ? formatLevelValue(videoStream->level) : QString();
 
@@ -4852,15 +5478,15 @@ void PlayerView::updateStatisticsDisplay()
 
     addLine(lines, tr("Frame Rate"), frameRateText);
 
-    int sourceWidth = ctrl->getProperty("width").toInt();
-    int sourceHeight = ctrl->getProperty("height").toInt();
+    int sourceWidth = metrics.value(QStringLiteral("width")).toInt();
+    int sourceHeight = metrics.value(QStringLiteral("height")).toInt();
     if ((sourceWidth <= 0 || sourceHeight <= 0) && videoStream)
     {
         sourceWidth = videoStream->width;
         sourceHeight = videoStream->height;
     }
-    const double displayWidthRaw = ctrl->getProperty("video-params/dw").toDouble();
-    const double displayHeightRaw = ctrl->getProperty("video-params/dh").toDouble();
+    const double displayWidthRaw = videoParams.value(QStringLiteral("dw")).toDouble();
+    const double displayHeightRaw = videoParams.value(QStringLiteral("dh")).toDouble();
     const int displayWidth = displayWidthRaw > 0.0 ? qRound(displayWidthRaw) : sourceWidth;
     const int displayHeight = displayHeightRaw > 0.0 ? qRound(displayHeightRaw) : sourceHeight;
 
@@ -4883,19 +5509,19 @@ void PlayerView::updateStatisticsDisplay()
     addLine(lines, tr("Resolution"), resolutionText);
 
     const QString pixelFormat = firstNonEmpty(
-        {ctrl->getProperty("video-params/pixelformat").toString(), videoStream ? videoStream->pixelFormat : QString()});
-    const QString colorLevels = ctrl->getProperty("video-params/colorlevels").toString().trimmed();
+        {videoParams.value(QStringLiteral("pixelformat")).toString(), videoStream ? videoStream->pixelFormat : QString()});
+    const QString colorLevels = videoParams.value(QStringLiteral("colorlevels")).toString().trimmed();
     const int bitDepth = videoStream ? videoStream->bitDepth : 0;
     addLine(lines, tr("Format"),
             joinNonEmpty({pixelFormat, colorLevels, bitDepth > 0 ? tr("%1-bit").arg(bitDepth) : QString()},
                          QStringLiteral("  ")));
 
-    const QString colorMatrix = ctrl->getProperty("video-params/colormatrix").toString().trimmed();
-    const QString colorPrimaries = ctrl->getProperty("video-params/primaries").toString().trimmed();
-    const QString colorTransfer = ctrl->getProperty("video-params/gamma").toString().trimmed();
+    const QString colorMatrix = videoParams.value(QStringLiteral("colormatrix")).toString().trimmed();
+    const QString colorPrimaries = videoParams.value(QStringLiteral("primaries")).toString().trimmed();
+    const QString colorTransfer = videoParams.value(QStringLiteral("gamma")).toString().trimmed();
     addLine(lines, tr("Color"), joinNonEmpty({colorMatrix, colorPrimaries, colorTransfer}, QStringLiteral("  ")));
 
-    qint64 videoBitrate = ctrl->getProperty("video-bitrate").toLongLong();
+    qint64 videoBitrate = metrics.value(QStringLiteral("video-bitrate")).toLongLong();
     if (videoBitrate <= 0 && videoStream)
     {
         videoBitrate = videoStream->bitRate;
@@ -4908,26 +5534,26 @@ void PlayerView::updateStatisticsDisplay()
 
     lines << QString();
 
-    const QString audioCodec = firstNonEmpty({ctrl->getProperty("audio-codec").toString().toUpper(),
+    const QString audioCodec = firstNonEmpty({metrics.value(QStringLiteral("audio-codec")).toString().toUpper(),
                                               selectedAudioTrack.value(QStringLiteral("codec")).toString().toUpper(),
                                               audioStream ? audioStream->codec.toUpper() : QString()});
-    const QString currentAo = ctrl->getProperty("current-ao").toString().trimmed();
+    const QString currentAo = metrics.value(QStringLiteral("current-ao")).toString().trimmed();
     addLine(lines, tr("Audio"),
             joinNonEmpty({audioCodec, !currentAo.isEmpty() ? tr("AO %1").arg(currentAo) : QString()},
                          QStringLiteral("  ")));
 
-    addLine(lines, tr("Device"), ctrl->getProperty("audio-device").toString());
+    addLine(lines, tr("Device"), metrics.value(QStringLiteral("audio-device")).toString());
 
     const int channelCount =
-        qMax(ctrl->getProperty("audio-params/channel-count").toInt(), audioStream ? audioStream->channels : 0);
-    const QString channelLayout = firstNonEmpty({ctrl->getProperty("audio-params/channels").toString(),
+        qMax(audioParams.value(QStringLiteral("channel-count")).toInt(), audioStream ? audioStream->channels : 0);
+    const QString channelLayout = firstNonEmpty({audioParams.value(QStringLiteral("channels")).toString(),
                                                  selectedAudioTrack.value(QStringLiteral("demux-channels")).toString(),
                                                  audioStream ? audioStream->channelLayout : QString()});
     addLine(lines, tr("Channels"),
             joinNonEmpty({channelCount > 0 ? tr("%1 ch").arg(channelCount) : QString(), channelLayout},
                          QStringLiteral("  ")));
 
-    int sampleRate = ctrl->getProperty("audio-params/samplerate").toInt();
+    int sampleRate = audioParams.value(QStringLiteral("samplerate")).toInt();
     if (sampleRate <= 0)
     {
         sampleRate = selectedAudioTrack.value(QStringLiteral("demux-samplerate")).toInt();
@@ -4938,7 +5564,7 @@ void PlayerView::updateStatisticsDisplay()
     }
     addLine(lines, tr("Sample Rate"), sampleRate > 0 ? QStringLiteral("%1 Hz").arg(sampleRate) : QString());
 
-    qint64 audioBitrate = ctrl->getProperty("audio-bitrate").toLongLong();
+    qint64 audioBitrate = metrics.value(QStringLiteral("audio-bitrate")).toLongLong();
     if (audioBitrate <= 0 && audioStream)
     {
         audioBitrate = audioStream->bitRate;
@@ -4955,10 +5581,22 @@ void PlayerView::updateStatisticsDisplay()
         }
     }
 
-    m_statisticsOverlay->setLines(lines);
-    if (m_showStatisticsOverlay)
-    {
-        updateOverlayLayout();
+    if (m_showStatisticsOverlay) {
+        m_statisticsOverlay->setLines(lines);
+        m_statisticsOverlay->setFixedHeight(m_statisticsOverlay->sizeHint().height());
+    }
+    if (m_mpvInfoDialog && m_mpvInfoDialog->isVisible()) {
+        QStringList shaders;
+        const auto shaderPaths = metrics.value(QStringLiteral("options/glsl-shaders")).toList();
+        for (const auto &path : shaderPaths) shaders.append(QFileInfo(path.toString()).fileName());
+        lines << QString();
+        addLine(lines, tr("Render Backend"),
+                m_mpvWidget->isD3D11Renderer() ? QStringLiteral("D3D11") : QStringLiteral("OpenGL"));
+        addLine(lines, tr("mpv Version"), metrics.value(QStringLiteral("mpv-version")).toString());
+        addLine(lines, tr("Decoder Priority"), metrics.value(QStringLiteral("options/hwdec")).toString());
+        addLine(lines, tr("Video Sync Mode"), metrics.value(QStringLiteral("options/video-sync")).toString());
+        addLine(lines, tr("Active Shaders"), shaders.join(QStringLiteral(", ")));
+        m_mpvInfoDialog->setLines(lines);
     }
 }
 
@@ -5002,7 +5640,6 @@ QCoro::Task<void> PlayerView::executeFetchLogo(QPointer<PlayerView> safeThis, QE
                 
                 
                 safeThis->m_logoOpacity->setOpacity(safeThis->m_topOpacity->opacity());
-                safeThis->m_logoLabel->show();
                 safeThis->updateOverlayLayout();
             }
         }
@@ -5069,10 +5706,246 @@ QCoro::Task<void> PlayerView::resolveDanmakuPlaybackContext(
     }
 }
 
+void PlayerView::finishPlaybackReveal()
+{
+    if (m_revealId.isEmpty()) return;
+    const auto entry = m_playbackHudToggles.value(m_revealId);
+    m_revealId.clear();
+    if (!entry.session) return;
+    if (m_playbackEffectEnabled)
+        entry.reveal->setCoverage(entry.session, 1.0);
+    else
+        entry.session->setEnabled(false);
+}
+
+void PlayerView::cancelPlaybackEffect()
+{
+    finishPlaybackReveal();
+    for (auto &entry : m_playbackHudToggles) entry.pendingTransition.reset();
+    m_pendingEffectButton.setLight(m_playbackEffectEnabled ? 1 : 0);
+    m_pendingEffectButton = {};
+    if (m_mpvWidget) m_mpvWidget->controller()->cancelVideoSnapshot();
+    if (m_playbackEffectTransition) m_playbackEffectTransition->stop();
+}
+
+void PlayerView::addPlaybackQuickToggles(QHBoxLayout *layout)
+{
+    auto ids = m_playbackHudToggles.keys();
+    ids.sort();
+    for (const auto &id : ids) {
+        auto &toggle = m_playbackHudToggles[id];
+        const auto *quick = toggle.quickToggle;
+        if (!quick || !toggle.session) continue;
+
+        if (!m_playbackEffectTransition) {
+            m_playbackEffectTransition = new PlayerEffectTransition(this);
+            m_playbackEffectTransition->setGeometry(m_mpvWidget->geometry());
+            m_playbackEffectTransition->stackUnder(m_loadingOverlay);
+            m_mpvWidget->setEffectTransition(m_playbackEffectTransition);
+            connect(m_playbackEffectTransition, &PlayerEffectTransition::backdropRequested,
+                    m_mpvWidget->controller(), &MpvController::requestVideoSnapshot);
+            connect(m_mpvWidget, &MpvWidget::videoRedrawPresented, this, [this] {
+                if (!m_pendingEffectButton.widget || m_isViewTearingDown || !m_mpvWidget->hasPresentedVideo()) return;
+                const auto button = m_pendingEffectButton;
+                m_pendingEffectButton = {};
+                showControls();
+                m_playbackEffectTransition->play(m_playbackEffectEnabled, button, m_revealCoverage);
+            });
+            connect(m_playbackEffectTransition, &PlayerEffectTransition::coverageChanged, this, [this](double fraction) {
+                const auto entry = m_playbackHudToggles.constFind(m_revealId);
+                if (entry == m_playbackHudToggles.cend() || !entry->session) return;
+                m_revealCoverage = fraction;
+                const auto video = m_nativeDanmakuOverlay->videoRect();
+                if (video.isEmpty()) return;
+                const double edge = fraction * m_mpvWidget->width();
+                entry->reveal->setCoverage(entry->session, qBound(0.0, (edge - video.left()) / video.width(), 1.0));
+            });
+            connect(m_playbackEffectTransition, &PlayerEffectTransition::finished, this, [this] {
+                finishPlaybackReveal();
+                m_hideTimer->start(kHudAutoHideDelayMs);
+            });
+            connect(m_mpvWidget->controller(), &MpvController::videoSnapshotReady,
+                    m_playbackEffectTransition, &PlayerEffectTransition::setBackdrop);
+            connect(m_mpvWidget, &MpvWidget::videoPresentationChanged, this, [this](bool presented) {
+                if (!presented) cancelPlaybackEffect();
+            });
+        }
+
+        const auto label = QCoreApplication::translate("PlaybackPlugin", toggle.provider->toggleLabel);
+        const bool useTextButton = id == QLatin1String("org.qemby.anime4k");
+        QPushButton *button;
+        if (useTextButton) {
+            button = new PlayerEffectTextButton(label, m_bottomHUD);
+            layout->insertWidget(layout->indexOf(m_mediaSwitchBtn), button);
+        } else {
+            button = createHudButton(QString::fromUtf8(quick->icon));
+            layout->addWidget(button);
+        }
+        button->setObjectName(QStringLiteral("playerEffectToggle"));
+        button->setCheckable(true);
+        button->setFocusPolicy(Qt::TabFocus);
+        if (quick->observeState) m_playbackEffectTransition->prepareTitle(label);
+        button->setToolTip(label);
+        button->setAccessibleName(label);
+        button->setVisible(PluginHost::isEnabled(id));
+
+        const PlayerEffectTransition::HudButton effectButton{
+            button, button->icon(), useTextButton ? QIcon() : QIcon(QString::fromUtf8(quick->activeIcon))};
+        if (auto *plate = qobject_cast<PlayerEffectTextButton *>(button)) {
+            const auto *availability = static_cast<const QEmbyPluginPlaybackHud::Availability *>(
+                PluginHost::findInterface(QEmbyPluginPlaybackHud::AvailabilityInterfaceId,
+                                          QEmbyPluginPlaybackHud::AvailabilityInterfaceVersion,
+                                          id.toUtf8().constData(), PluginHost::InterfaceScope::Installed));
+            const auto refreshPlate = [this, id, plate] {
+                const auto entry = m_playbackHudToggles.constFind(id);
+                if (m_isViewTearingDown || entry == m_playbackHudToggles.cend()) return;
+                QString reason = entry->unavailableReason;
+                if (reason.isEmpty() && !m_mpvWidget->hasPresentedVideo())
+                    reason = tr("Player is not ready");
+                const bool wasUnavailable = !plate->unavailableReason().isEmpty();
+                plate->setUnavailableReason(reason);
+                if (reason.isEmpty()) {
+                    if (wasUnavailable && !entry->pendingTransition && !m_playbackEffectTransition->targets(plate))
+                        plate->setLightProgress(entry->applied ? 1 : 0);
+                    return;
+                }
+                if (m_revealId == id || m_pendingEffectButton.widget == plate ||
+                    m_playbackEffectTransition->targets(plate))
+                    cancelPlaybackEffect();
+                plate->setLightProgress(0);
+            };
+            connect(m_mpvWidget, &MpvWidget::videoPresentationChanged, plate, refreshPlate);
+            if (availability && availability->observe) {
+                availability->observe(toggle.session, plate, [this, id, refreshPlate](const QString &reason) {
+                    auto entry = m_playbackHudToggles.find(id);
+                    if (m_isViewTearingDown || entry == m_playbackHudToggles.end()) return;
+                    entry->unavailableReason = reason;
+                    refreshPlate();
+                });
+            } else {
+                refreshPlate();
+            }
+        }
+        if (!quick->observeState)
+            connect(button, &QPushButton::toggled, button, [effectButton](bool on) { effectButton.setLight(on); });
+        connect(button, &QPushButton::clicked, this, [this, id, effectButton](bool checked) {
+            auto entry = m_playbackHudToggles.find(id);
+            if (m_isViewTearingDown || entry == m_playbackHudToggles.end() || !entry->session) return;
+            const auto *plate = qobject_cast<PlayerEffectTextButton *>(effectButton.widget.data());
+            if (plate && !plate->unavailableReason().isEmpty()) {
+                showControls();
+                showToast(plate->unavailableReason());
+                return;
+            }
+
+            const bool reversing = m_pendingEffectButton.widget == effectButton.widget ||
+                                   m_playbackEffectTransition->targets(effectButton.widget.data());
+            const qreal currentLight = effectButton.lightProgress();
+            const bool resume = m_revealId == id && entry->applied && m_mpvWidget->hasPresentedVideo();
+            if (resume) m_revealId.clear();
+            cancelPlaybackEffect();
+            if (reversing) effectButton.setLight(currentLight);
+            if (!resume) m_revealCoverage = checked ? 0.0 : 1.0;
+            if (entry->reveal && entry->quickToggle->observeState && m_mpvWidget->hasPresentedVideo() &&
+                (resume || (checked ? !entry->session->enabled() : entry->applied))) {
+                m_revealId = id;
+                m_playbackEffectEnabled = checked;
+                if (resume || !checked) {
+                    
+                    showControls();
+                    m_playbackEffectTransition->play(checked, effectButton, m_revealCoverage);
+                    return;
+                }
+                entry->reveal->setCoverage(entry->session, 0.0);
+            }
+            if (entry->quickToggle->observeState && m_mpvWidget->hasPresentedVideo())
+                entry->pendingTransition = checked;
+            entry->session->setEnabled(checked);
+            showControls();
+        });
+        PluginHost::observeEnabled(id, button, [this, id, button, effectButton](bool enabled) {
+            if (m_isViewTearingDown || enabled == !button->isHidden()) return;
+            button->setVisible(enabled);
+            if (!enabled) {
+                if (m_revealId == id || m_pendingEffectButton.widget == button || m_playbackEffectTransition->targets(button))
+                    cancelPlaybackEffect();
+                auto entry = m_playbackHudToggles.find(id);
+                if (entry != m_playbackHudToggles.end()) {
+                    entry->pendingTransition.reset();
+                    if (entry->session) entry->session->setEnabled(false);
+                }
+                button->setChecked(false);
+                effectButton.setLight(0);
+            }
+            updateOverlayLayout();
+        });
+        if (quick->observeState) {
+            using QEmbyPluginPlaybackHud::QuickToggleState;
+            quick->observeState(toggle.session, button, [this, id, button, effectButton](QuickToggleState state) {
+                auto entry = m_playbackHudToggles.find(id);
+                if (m_isViewTearingDown || entry == m_playbackHudToggles.end()) return;
+                const bool applied = state == QuickToggleState::Applied;
+                entry->applied = applied;
+                const bool ownsEffect = m_revealId == id || m_pendingEffectButton.widget == button || m_playbackEffectTransition->targets(button);
+                if (state == QuickToggleState::Rejected) {
+                    if (ownsEffect) cancelPlaybackEffect();
+                    button->setChecked(false);
+                    entry->pendingTransition.reset();
+                    effectButton.setLight(0);
+                    return;
+                }
+                
+                if (entry->pendingTransition && *entry->pendingTransition != applied) return;
+                if (!entry->pendingTransition || !m_mpvWidget->hasPresentedVideo()) {
+                    if (ownsEffect && applied == m_playbackEffectEnabled) return;
+                    if (ownsEffect) cancelPlaybackEffect();
+                    effectButton.setLight(applied);
+                    if (entry->pendingTransition == applied) entry->pendingTransition.reset();
+                    return;
+                }
+                entry->pendingTransition.reset();
+                m_playbackEffectEnabled = applied;
+                m_pendingEffectButton = effectButton;
+                m_mpvWidget->requestPresentedVideoRedraw();
+            });
+        }
+    }
+}
+
+void PlayerView::setPlaybackPluginAnimation(bool animation)
+{
+    if (m_playbackPluginAnimation == animation) return;
+    m_playbackPluginAnimation = animation;
+    for (const auto &toggle : std::as_const(m_playbackHudToggles)) {
+        if (toggle.session && toggle.provider->setAnimation)
+            toggle.provider->setAnimation(toggle.session, animation);
+    }
+}
+
+QCoro::Task<void> PlayerView::resolvePlaybackPluginSeriesAnimation(QString seriesId)
+{
+    const QPointer<PlayerView> guard(this);
+    const auto generation = m_playbackGeneration;
+    const auto profile = m_core->serverManager()->activeProfile();
+    try {
+        const QStringList itemIds{seriesId};
+        const auto items = co_await m_core->mediaService()->getItemsByIds(itemIds, QStringLiteral("Genres,Tags"));
+        if (!guard || guard->m_isViewTearingDown || guard->m_hasReportedStop ||
+            guard->m_playbackGeneration != generation) co_return;
+        const auto currentProfile = guard->m_core->serverManager()->activeProfile();
+        if (currentProfile.id != profile.id || currentProfile.userId != profile.userId) co_return;
+        if (!items.isEmpty() && items.first().id == seriesId && items.first().hasAnimationMetadata())
+            guard->setPlaybackPluginAnimation(true);
+    } catch (const std::exception &) {
+        qDebug() << "[Plugins] Series categories unavailable";
+    }
+}
+
 void PlayerView::playMedia(const QString &mediaId, const QString &title, const QString &streamUrl,
                            long long startPositionTicks, const QVariant &sourceInfoVar)
 {
     if (m_isViewTearingDown) return;
+    const bool newItem = mediaId != m_currentMediaId;
     
     
     if (!m_currentMediaId.isEmpty())
@@ -5111,21 +5984,20 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
     m_currentMediaSourceId = mediaId;
     m_currentPlaySessionId.clear();
     m_currentMediaItem = resolvedItem;
+    if (!m_playbackHudToggles.isEmpty()) setPlaybackPluginAnimation(resolvedItem.hasAnimationMetadata());
     m_currentMediaSourceInfo = resolvedSourceInfo;
-    m_isLiveTv = resolvedItem.type == QLatin1String("TvChannel") || resolvedSourceInfo.isInfiniteStream;
-    m_playbackProfileId = m_core->serverManager()->activeProfile().id;
-    m_playbackUserId = m_core->serverManager()->activeProfile().userId;
-    m_mpvWidget->setHttpHeaders(resolvedSourceInfo.requiredHttpHeaders);
+    m_videoQuality = {};
+    m_transcodeSource = {};
+    m_reloadPending = false;
+    m_qualityChanging = false;
+    m_waitingForInitialStream = false;
+    m_externalSubtitleIndices.clear();
+    m_playbackProfileId = partsProfile.url.isEmpty() ? QString() : partsProfile.id;
+    m_playbackUserId = partsProfile.userId;
     m_mpvWidget->setTlsPolicy(QUrl(partsProfile.url), partsProfile.ignoreSslVerification);
-    m_progressSlider->setEnabled(!m_isLiveTv);
-    if (m_isLiveTv) startPositionTicks = 0;
     hideRightSidebar(true);
     hideHudMediaSwitcher();
-    if (m_activePopup)
-    {
-        m_activePopup->deleteLater();
-        m_activePopup = nullptr;
-    }
+    closePlayerMenu();
     closeActivePlayerDialog();
 
     
@@ -5182,6 +6054,15 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
         }
     }
 
+    if (!m_currentMediaSourceInfo.id.isEmpty())
+        m_currentMediaSourceId = m_currentMediaSourceInfo.id;
+    m_isLiveTv = resolvedItem.type == QLatin1String("TvChannel") ||
+                 m_currentMediaSourceInfo.playbackKind == PlaybackKind::LiveTv ||
+                 m_currentMediaSourceInfo.isInfiniteStream || !m_currentMediaSourceInfo.liveStreamId.isEmpty();
+    m_mpvWidget->setHttpHeaders(m_currentMediaSourceInfo.requiredHttpHeaders);
+    m_progressSlider->setEnabled(!m_isLiveTv);
+    if (m_isLiveTv) startPositionTicks = 0;
+    updateQualityButton();
     m_pendingSeekSeconds = startPositionTicks / 10000000.0;
 
     QString displayTitle = title.trimmed();
@@ -5212,7 +6093,7 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
     {
         if (m_showStatisticsOverlay)
         {
-            updateStatisticsDisplay();
+            m_statisticsOverlay->setLines({});
             m_statisticsOverlay->show();
         }
         else
@@ -5221,20 +6102,7 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
         }
     }
 
-    QWidget *win = window();
-    if (win)
-    {
-        m_wasMaximized = win->isMaximized();
-        m_originalGeometry = win->geometry();
-        m_hasSetVideoSize = false;
-
-        
-        if (m_wasMaximized)
-        {
-            win->showFullScreen();
-        }
-    }
-
+    preparePlaybackWindow(newItem);
 
     
     
@@ -5257,14 +6125,10 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
     
     executeFetchLogo(QPointer<PlayerView>(this), m_core, mediaId);
 
-    
-    
-    const QString activeServerId = m_core->serverManager()->activeProfile().id;
     const double defaultSpeed = PlayerPreferenceUtils::defaultPlaybackSpeed();
     setEffectivePlaybackSpeed(defaultSpeed);
     qDebug() << "[PlayerView] Applying default playback speed"
              << "| speed:" << defaultSpeed;
-    m_mpvWidget->loadMedia(actualStreamUrl, activeServerId);
 
     const bool hasCompleteDanmakuContext =
         !resolvedItem.id.isEmpty() && !resolvedItem.name.trimmed().isEmpty() &&
@@ -5301,7 +6165,8 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
     
     
     
-    m_isBuffering = true;
+    m_openingStream = true;
+    m_isBuffering = false;
     m_isSeeking = false;
     updateLoadingState();
 
@@ -5311,159 +6176,15 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
     m_targetAudioStreamIndex = -2; 
     m_targetSubStreamIndex = -2;
 
-    QVariantList pendingSubtitles;
-
-    if (!resolvedSourceInfo.id.isEmpty())
-    {
-        MediaSourceInfo sourceInfo = resolvedSourceInfo;
-
-        m_targetAudioStreamIndex = -2; 
-        m_targetSubStreamIndex = -2;
-        bool hasExternalDefault = false;
-        bool foundDefaultAudio = false;
-        PlayerPreferenceUtils::RememberedStreamSelection remembered;
-
-        for (const auto &stream : sourceInfo.mediaStreams)
-        {
-            if (stream.type == "Audio" && stream.isDefault)
-            {
-                m_targetAudioStreamIndex = stream.index;
-                foundDefaultAudio = true;
-            }
-            else if (stream.type == "Subtitle" && stream.isDefault)
-            {
-                if (stream.isExternal)
-                {
-                    hasExternalDefault = true;
-                }
-                else
-                {
-                    m_targetSubStreamIndex = stream.index;
-                }
-            }
-        }
-
-        if (m_core && m_core->serverManager())
-        {
-            remembered =
-                PlayerPreferenceUtils::validatedRememberedStreamSelection(
-                    m_core->serverManager()->activeProfile().id, mediaId,
-                    sourceInfo);
-            if (remembered.audioIndex.has_value())
-            {
-                m_targetAudioStreamIndex = *remembered.audioIndex;
-            }
-            if (remembered.subtitleIndex.has_value())
-            {
-                
-                m_targetSubStreamIndex = *remembered.subtitleIndex;
-            }
-        }
-
-        
-        
-
-        
-        if (hasExternalDefault && !remembered.subtitleIndex.has_value())
-        {
-            m_targetSubStreamIndex = -2;
-        }
-
-        QString tokenQuery;
-        if (query.hasQueryItem("api_key"))
-        {
-            tokenQuery = "api_key=" + query.queryItemValue("api_key");
-        }
-        else if (query.hasQueryItem("X-Emby-Token"))
-        {
-            tokenQuery = "X-Emby-Token=" + query.queryItemValue("X-Emby-Token");
-        }
-        else if (query.hasQueryItem("api_token"))
-        {
-            tokenQuery = "api_token=" + query.queryItemValue("api_token");
-        }
-
-        
-        
-        QString baseUrl;
-        int videosIdx = streamUrl.indexOf("/videos/", 0, Qt::CaseInsensitive);
-        if (videosIdx != -1)
-        {
-            baseUrl = streamUrl.left(videosIdx);
-        }
-        else
-        {
-            baseUrl = origQUrl.scheme() + "://" + origQUrl.authority();
-        }
-
-        for (const auto &stream : sourceInfo.mediaStreams)
-        {
-            
-            
-            if (stream.type == "Subtitle" && stream.isExternal)
-            {
-                QString subUrl = stream.deliveryUrl;
-
-                
-                if (subUrl.isEmpty())
-                {
-                    QString codec = stream.codec.toLower();
-                    if (codec.isEmpty() || codec == "subrip")
-                    {
-                        codec = "srt"; 
-                    }
-
-                    
-                    subUrl = QString("/Videos/%1/%2/Subtitles/%3/Stream.%4")
-                                 .arg(mediaId)
-                                 .arg(sourceInfo.id)
-                                 .arg(stream.index)
-                                 .arg(codec);
-                }
-
-                
-                if (!subUrl.startsWith("http"))
-                {
-                    if (!subUrl.startsWith("/"))
-                    {
-                        subUrl = "/" + subUrl;
-                    }
-                    subUrl = baseUrl + subUrl;
-
-                    
-                    if (!tokenQuery.isEmpty())
-                    {
-                        subUrl += (subUrl.contains("?") ? "&" : "?") + tokenQuery;
-                    }
-                }
-
-                QString subTitle = stream.displayTitle.isEmpty() ? stream.language : stream.displayTitle;
-                if (subTitle.isEmpty())
-                {
-                    subTitle = tr("External Sub %1").arg(stream.index);
-                }
-
-                
-                
-                const bool selectExternal =
-                    remembered.subtitleIndex.has_value()
-                        ? *remembered.subtitleIndex == stream.index
-                        : stream.isDefault;
-                QString flag = selectExternal ? "select" : "auto";
-
-                
-                QVariantMap subMap;
-                subMap["url"] = subUrl;
-                subMap["flag"] = flag;
-                subMap["title"] = subTitle;
-                subMap["lang"] = stream.language;
-                pendingSubtitles.append(subMap);
-            }
-        }
+    for (const auto &stream : m_currentMediaSourceInfo.mediaStreams) {
+        if (!stream.isDefault) continue;
+        if (stream.type == "Audio") m_targetAudioStreamIndex = stream.index;
+        if (stream.type == "Subtitle") m_targetSubStreamIndex = stream.index;
     }
-
-    
-    setProperty("pendingSubtitles", pendingSubtitles);
+    const auto remembered = PlayerPreferenceUtils::validatedRememberedStreamSelection(
+        m_playbackProfileId, mediaId, m_currentMediaSourceInfo);
+    m_targetAudioStreamIndex = remembered.audioIndex.value_or(m_targetAudioStreamIndex);
+    m_targetSubStreamIndex = remembered.subtitleIndex.value_or(m_targetSubStreamIndex);
 
     m_mpvWidget->play();
 
@@ -5486,49 +6207,13 @@ void PlayerView::playMedia(const QString &mediaId, const QString &title, const Q
     m_volumeBtn->setIcon(QIcon(m_isMuted ? ":/svg/player/volume-mute.svg" : ":/svg/player/volume.svg"));
 
     
-    m_videoScaleMode = ConfigStore::instance()->get<int>(ConfigKeys::PlayerDefaultScale, 1);
-    setScaleIcon();
+    m_fullscreenScaleActive = false;
+    syncFullscreenScale();
+    if (!m_fullscreenScaleActive)
+        applyVideoScale(ConfigStore::instance()->get<int>(ConfigKeys::PlayerDefaultScale, 1));
 
-    switch (m_videoScaleMode)
-    {
-    case 0:
-        m_mpvWidget->controller()->setProperty("keepaspect", true);
-        m_mpvWidget->controller()->setProperty("panscan", 0.0);
-        m_mpvWidget->controller()->setProperty("video-unscaled", false);
-        break;
-    case 1:
-        m_mpvWidget->controller()->setProperty("keepaspect", true);
-        m_mpvWidget->controller()->setProperty("panscan", 1.0);
-        m_mpvWidget->controller()->setProperty("video-unscaled", false);
-        break;
-    case 2:
-        m_mpvWidget->controller()->setProperty("keepaspect", false);
-        m_mpvWidget->controller()->setProperty("panscan", 0.0);
-        m_mpvWidget->controller()->setProperty("video-unscaled", false);
-        break;
-    case 3:
-        m_mpvWidget->controller()->setProperty("keepaspect", true);
-        m_mpvWidget->controller()->setProperty("panscan", 0.0);
-        m_mpvWidget->controller()->setProperty("video-unscaled", true);
-        break;
-    }
-
-    
-    auto startSessionTask = [](QPointer<PlayerView> view, QPointer<MediaService> service,
-                               QString item, QString source, long long ticks,
-                               QString negotiatedSession, bool liveTv, quint64 generation, QString liveStreamId) -> QCoro::Task<void>
-    {
-        if (!service) co_return;
-        try {
-            const QString session = co_await service->reportPlaybackStart(item, source, ticks, negotiatedSession, false, !liveTv, liveStreamId);
-            if (view && view->m_playbackGeneration == generation && !view->m_hasReportedStop)
-                view->m_currentPlaySessionId = session;
-            else if (service) co_await service->reportPlaybackStopped(item, source, ticks, session);
-        } catch (...) { qWarning() << "[PlayerView] Session start reporting failed"; }
-    };
-    QCoro::connect(startSessionTask(QPointer<PlayerView>(this), m_core->mediaService(),
-                     m_currentMediaId, m_currentMediaSourceId, startPositionTicks,
-                     resolvedSourceInfo.playSessionId, m_isLiveTv, m_playbackGeneration, resolvedSourceInfo.liveStreamId), m_core, []() {});
+    QCoro::connect(openInitialStream(actualStreamUrl, resolvedSourceInfo.playSessionId, startPositionTicks),
+                   m_core, []() {});
 
     m_reportTimer->start();
     m_mousePollTimer->start();
@@ -5547,10 +6232,6 @@ void PlayerView::reportProgressToServer()
     m_core->mediaService()->reportPlaybackProgress(m_currentMediaId, m_currentMediaSourceId, currentTicks, !m_isPlaying,
                                                    m_currentPlaySessionId);
 
-    if (m_showStatisticsOverlay)
-    {
-        updateStatisticsDisplay();
-    }
 }
 
 void PlayerView::onBackClicked()
@@ -5564,50 +6245,6 @@ void PlayerView::onBackClicked()
     
     prepareForStackLeave();
     Q_EMIT navigateBack();
-
-    
-    
-    QWidget *win = window();
-    bool isEmbedded = qobject_cast<QMainWindow *>(win) != nullptr;
-    bool wasMaximized = m_wasMaximized;
-    QRect originalGeo = m_originalGeometry;
-    if (win)
-    {
-        QPointer<QWidget> safeWin(win);
-        QTimer::singleShot(0, this,
-                           [safeWin, isEmbedded, wasMaximized, originalGeo]()
-                           {
-                               if (!safeWin)
-                                   return;
-
-                               if (isEmbedded)
-                               {
-                                   
-                                   
-                                   if (safeWin->isFullScreen())
-                                   {
-                                       safeWin->showMaximized();
-                                   }
-                                   
-                               }
-                               else
-                               {
-                                   
-                                   if (safeWin->isFullScreen())
-                                   {
-                                       safeWin->showNormal();
-                                   }
-                                   if (wasMaximized)
-                                   {
-                                       safeWin->showMaximized();
-                                   }
-                                   else if (originalGeo.isValid())
-                                   {
-                                       safeWin->setGeometry(originalGeo);
-                                   }
-                               }
-                           });
-    }
 }
 
 void PlayerView::onPositionChanged(double position)
@@ -5617,6 +6254,7 @@ void PlayerView::onPositionChanged(double position)
         return;
     }
 
+    if (m_waitingForInitialStream || m_reloadPending) return;
     if (std::isnan(position) || std::isinf(position) || position < 0)
     {
         position = 0.0;
@@ -5647,7 +6285,7 @@ void PlayerView::onPositionChanged(double position)
 
 void PlayerView::onDurationChanged(double duration)
 {
-    if (m_isViewTearingDown)
+    if (m_isViewTearingDown || m_waitingForInitialStream)
     {
         return;
     }
@@ -5662,122 +6300,66 @@ void PlayerView::onDurationChanged(double duration)
     m_totalTimeLabel->setText(formatTime(duration, duration));
 
     
-
-    if (!m_hasSetVideoSize && duration > 0)
-    {
-        m_hasSetVideoSize = true;
-
-        
-        double dw = m_mpvWidget->controller()->getProperty("video-params/dw").toDouble();
-        double dh = m_mpvWidget->controller()->getProperty("video-params/dh").toDouble();
-        if (dw <= 0 || dh <= 0)
-        {
-            dw = m_mpvWidget->controller()->getProperty("width").toDouble();
-            dh = m_mpvWidget->controller()->getProperty("height").toDouble();
-        }
-
-        QWidget *win = window();
-        
-        
-        if (win && !m_wasMaximized && !win->isFullScreen() && !qobject_cast<QMainWindow *>(win))
-        {
-            double aspect = (dw > 0 && dh > 0) ? (dw / dh) : (16.0 / 9.0);
-
-            
-            int playerW = this->width();
-            if (playerW < 100)
-            {
-                playerW = win->width(); 
-            }
-
-            
-            int targetPlayerH = qRound(playerW / aspect);
-
-            
-            if (playerW % 2 != 0)
-            {
-                playerW++;
-            }
-            if (targetPlayerH % 2 != 0)
-            {
-                targetPlayerH++;
-            }
-
-            
-            int deltaH = targetPlayerH - this->height();
-
-            
-            int targetWinW = win->width() + (playerW - this->width());
-            int targetWinH = win->height() + deltaH;
-
-            QRect currentGeo = win->geometry();
-            win->setGeometry(currentGeo.center().x() - targetWinW / 2, currentGeo.center().y() - targetWinH / 2,
-                             targetWinW, targetWinH);
-        }
-
-        
-        
-        
-        const bool hideSubtitles = ConfigStore::instance()->get<bool>(
-            ConfigKeys::PlayerHideSubtitles, false);
-        if (hideSubtitles)
-        {
-            m_targetSubStreamIndex = -1;
-        }
-        if (m_targetAudioStreamIndex != -2 || m_targetSubStreamIndex != -2)
-        {
-            QVariantList tracks = m_mpvWidget->controller()->getProperty("track-list").toList();
-
-            
-            if (m_targetAudioStreamIndex == -1)
-            {
-                m_mpvWidget->controller()->setProperty("aid", "no");
-            }
-            if (m_targetSubStreamIndex == -1)
-            {
-                m_mpvWidget->controller()->setProperty("sid", "no");
-            }
-
-            for (const QVariant &v : tracks)
-            {
-                QVariantMap map = v.toMap();
-                QString type = map["type"].toString();
-                int ffIndex = map["ff-index"].toInt();
-                int mpvId = map["id"].toInt();
-
-                if (type == "audio" && m_targetAudioStreamIndex >= 0 && ffIndex == m_targetAudioStreamIndex)
-                {
-                    m_mpvWidget->controller()->setProperty("aid", mpvId);
-                }
-                if (type == "sub" && m_targetSubStreamIndex >= 0 && ffIndex == m_targetSubStreamIndex)
-                {
-                    m_mpvWidget->controller()->setProperty("sid", mpvId);
-                }
-            }
-        }
-
-        
-        QVariantList pendingSubs = property("pendingSubtitles").toList();
-        for (const QVariant &v : pendingSubs)
-        {
-            QVariantMap map = v.toMap();
-            m_mpvWidget->controller()->command(QVariantList{"sub-add", map["url"].toString(), hideSubtitles ? QStringLiteral("auto") : map["flag"].toString(),
-                                                            map["title"].toString(), map["lang"].toString()});
-        }
-        setProperty("pendingSubtitles", QVariantList()); 
-
-        
-        
-        applyPersistedExternalSubtitleIfAny();
-    }
-
     
-    
-    if (!m_isLiveTv && !m_windowRestorePending && m_pendingSeekSeconds > 0 && duration > 0)
+    if (!m_isLiveTv && !m_reloadPending && m_pendingSeekSeconds > 0 && duration > 0)
     {
-        m_mpvWidget->seek(m_pendingSeekSeconds);
+        if (!m_mpvWidget->startPositionInLoadCommand())
+            m_mpvWidget->seek(m_pendingSeekSeconds);
         m_pendingSeekSeconds = 0.0;
     }
+}
+
+void PlayerView::preparePlaybackWindow(bool newItem)
+{
+    const bool first = m_windowPrefs.mode.isEmpty();
+    m_pendingVideoSize = {};
+    if (!first && !newItem) return; 
+    auto *host = qobject_cast<MainWindow *>(window());
+    const auto role = host ? WindowUtils::WindowRole::Embedded : WindowUtils::WindowRole::Independent;
+    const auto prefs = WindowUtils::windowPreferences(role);
+    if (!first && prefs.resizeOnce) return;
+    m_windowPrefs = prefs;
+    m_pendingPlacement = {};
+    m_hasSetVideoSize = false;
+    if (first && host) host->beginEmbeddedPlayback();
+
+    
+    
+    const bool keepCurrent = (host && prefs.mode == "keep") ||
+        (!first && prefs.mode == "remember");
+    if ((host || !first) && !keepCurrent && prefs.videoScale() == 0) {
+        const auto placement = WindowUtils::initialPlacement(window(), role);
+        if (window()->isMinimized() || !window()->isVisible()) m_pendingPlacement = placement;
+        else WindowUtils::applyPlacement(window(), placement);
+    }
+    qDebug() << "[PlayerView] Window preferences" << int(role) << prefs.mode
+             << "scale" << prefs.videoScale() << "first" << first << "once" << prefs.resizeOnce;
+}
+
+void PlayerView::adjustWindowToVideo(QSize displaySize)
+{
+    if (!m_fileLoaded || m_waitingForInitialStream || m_isViewTearingDown || m_hasReportedStop) return;
+
+    
+    m_videoResize.setVideoSize(displaySize);
+    if (displaySize.isEmpty()) {
+        m_pendingVideoSize = {};
+        return;
+    }
+    if (m_windowPrefs.videoScale() <= 0 || m_hasSetVideoSize) return;
+    auto *win = window();
+    if (win->isMinimized() || !win->isVisible()) {
+        m_pendingVideoSize = displaySize;
+        return;
+    }
+    m_pendingVideoSize = {};
+    const QSize chrome = (win->size() - size()).expandedTo(QSize(0, 0));
+    const QRect target = WindowUtils::videoGeometry(win, chrome, displaySize, m_windowPrefs);
+    if (!target.isValid()) return;
+    m_hasSetVideoSize = true;
+    qDebug() << "[PlayerView] Video size" << displaySize << "scale" << m_windowPrefs.videoScale()
+             << "window" << target.size();
+    WindowUtils::applyPlacement(win, {target});
 }
 
 void PlayerView::onPlaybackStateChanged(bool isPaused)

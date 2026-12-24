@@ -4,14 +4,10 @@
 #include <QElapsedTimer>
 
 
-
-
 class DanmakuFrameClock
 {
 public:
     void reset();
-    
-    
     qreal nextFrameOffsetMs(qreal refreshIntervalMs);
     void frameSwapped(qreal refreshIntervalMs);
 
@@ -20,14 +16,13 @@ public:
 
 private:
     qreal prepare(qreal refreshIntervalMs);
-    void reanchor(qreal nowMs, qreal intervalMs);
-
     QElapsedTimer m_elapsed;
     qreal m_intervalMs = 0.0;
-    qreal m_targetMs = 0.0;
-    qreal m_lastActivityMs = 0.0;
+    qreal m_lastPaintMs = 0.0;
+    qreal m_leadMs = 0.0;
+    qreal m_measuredLeadMs = 0.0;
     qreal m_phaseErrorMs = 0.0;
-    bool m_hasFrameTarget = false;
+    bool m_awaitingSwap = false;
 };
 
 #endif

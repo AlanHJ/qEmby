@@ -1,6 +1,5 @@
 #include "slidingstackedwidget.h"
 #include <QWidget>
-#include <QLabel>
 #include "../../qEmbyCore/config/configstore.h"
 #include "config/config_keys.h"
 
@@ -33,15 +32,8 @@ void SlidingStackedWidget::slideInWgt(QWidget *widget, SlideDirection direction)
     }
 }
 
-void SlidingStackedWidget::slideInIdx(int idx, SlideDirection direction)
+void SlidingStackedWidget::finishAnimation()
 {
-    if (idx < 0 || idx >= count())
-        return;
-
-    
-    if (currentIndex() == idx && !m_isAnimating)
-        return;
-
     
     
     if (m_isAnimating) {
@@ -63,6 +55,18 @@ void SlidingStackedWidget::slideInIdx(int idx, SlideDirection direction)
         
         animationDoneSlot();           
     }
+}
+
+void SlidingStackedWidget::slideInIdx(int idx, SlideDirection direction)
+{
+    if (idx < 0 || idx >= count())
+        return;
+
+    
+    if (currentIndex() == idx && !m_isAnimating)
+        return;
+
+    finishAnimation();
 
     
     bool reduceAnimations = ConfigStore::instance()->get<bool>(ConfigKeys::UiAnimations, false);
@@ -127,28 +131,12 @@ void SlidingStackedWidget::slideInIdx(int idx, SlideDirection direction)
     QPoint pNow = widgetNow->pos();
 
     
-    
-    const bool useSnapshot =
-        ConfigStore::instance()->get<bool>(ConfigKeys::SnapshotNavigation, false);
-
-    if (useSnapshot) {
-        QPixmap snapshot = widgetNow->grab();
-        m_snapshotLabel = new QLabel(this);
-        m_snapshotLabel->setPixmap(snapshot);
-        m_snapshotLabel->setGeometry(widgetNow->geometry());
-        m_snapshotLabel->show();
-        widgetNow->hide();
-    }
-
-    
     widgetNext->move(pNext.x() + offsetX, pNext.y() + offsetY);
     widgetNext->show();
     widgetNext->raise(); 
 
     
-    QObject *animTarget = useSnapshot ? static_cast<QObject*>(m_snapshotLabel)
-                                      : static_cast<QObject*>(widgetNow);
-    QPropertyAnimation *animNow = new QPropertyAnimation(animTarget, "pos");
+    QPropertyAnimation *animNow = new QPropertyAnimation(widgetNow, "pos");
     animNow->setDuration(m_speed);
     animNow->setEasingCurve(m_animationType);
     animNow->setStartValue(pNow);
@@ -188,13 +176,6 @@ void SlidingStackedWidget::disposeWidgetWhenSafe(QWidget *widget)
 
 void SlidingStackedWidget::animationDoneSlot()
 {
-    
-    if (m_snapshotLabel) {
-        m_snapshotLabel->hide();
-        m_snapshotLabel->deleteLater();
-        m_snapshotLabel = nullptr;
-    }
-
     
     if (m_nextIndex >= 0 && m_nextIndex < count()) {
         setCurrentIndex(m_nextIndex);

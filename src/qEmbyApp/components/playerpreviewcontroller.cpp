@@ -13,9 +13,8 @@ PlayerPreviewController::PlayerPreviewController(QObject *parent)
     m_clock.start();
     qRegisterMetaType<MpvPreviewUtils::Request>();
     qRegisterMetaType<MpvPreviewUtils::Result>();
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
-    connect(&m_debounce, &QTimer::timeout, this, &PlayerPreviewController::startRequest);
+    m_frameTimer.setSingleShot(true);
+    connect(&m_frameTimer, &QTimer::timeout, this, &PlayerPreviewController::startRequest);
     connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
             [this](const QString &key, const QVariant &) {
                 if (key == QLatin1String(ConfigKeys::PlayerHoverPreviewMode)) applyMode();
@@ -42,6 +41,8 @@ void PlayerPreviewController::ensureWorker()
             worker, &PlayerPreviewWorker::decode, Qt::QueuedConnection);
     connect(this, &PlayerPreviewController::sessionResetRequested,
             worker, &PlayerPreviewWorker::reset, Qt::QueuedConnection);
+    connect(this, &PlayerPreviewController::pauseRequested,
+            worker, &PlayerPreviewWorker::pause, Qt::QueuedConnection);
     connect(this, &PlayerPreviewController::shutdownRequested,
             worker, &PlayerPreviewWorker::shutdown, Qt::QueuedConnection);
     connect(worker, &PlayerPreviewWorker::completed,
@@ -60,7 +61,19 @@ void PlayerPreviewController::onFrameCompleted(MpvPreviewUtils::Result result)
     const bool valid = m_enabled && m_activeGeneration == m_generation &&
                        m_cancelled && !m_cancelled->load();
     const bool current = valid && m_activePosition == m_requestedPosition;
-    if (valid) {
+    if (current && m_activeAdvance) {
+        if (!result.image.isNull()) {
+            emit frameChanged(result.image);
+            m_frameTimer.start(0);
+        } else {
+            m_advance = false;
+            emit pauseRequested();
+            qDebug() << "[PlayerPreview] Motion stopped | stage:" << result.stage
+                     << "| error:" << result.error;
+        }
+        return;
+    }
+    if (valid && !m_activeAdvance) {
         if (result.image.isNull()) {
             m_failedRequests.insert(m_activePosition, new qint64(m_clock.elapsed() + 2000));
         } else {
@@ -74,14 +87,17 @@ void PlayerPreviewController::onFrameCompleted(MpvPreviewUtils::Result result)
                  << "| available:" << !result.image.isNull() << "| error:" << result.error
                  << "| stage:" << result.stage << "| reusedSession:" << result.reusedSession
                  << "| displayed:" << current << "| elapsedMs:" << m_requestClock.elapsed();
-        if (current) emit frameChanged(result.image);
+        if (current && !result.image.isNull()) {
+            emit frameChanged(result.image);
+            m_advance = true;
+            m_frameTimer.start(100);
+        }
     } else {
         qDebug() << "[PlayerPreview] Discarded obsolete frame | position:" << m_activePosition
                  << "| generation:" << m_activeGeneration
                  << "| elapsedMs:" << m_requestClock.elapsed();
     }
-    if (!current && !m_debounce.isActive() && m_requestedPosition >= 0 &&
-        !m_cache.contains(m_requestedPosition)) startRequest();
+    if (!current && !m_frameTimer.isActive() && m_requestedPosition >= 0) startRequest();
 }
 
 void PlayerPreviewController::applyMode()
@@ -115,9 +131,11 @@ void PlayerPreviewController::setSource(const QString &url, const QVariantMap &n
 
 void PlayerPreviewController::cancel()
 {
-    m_debounce.stop();
+    m_frameTimer.stop();
+    m_advance = false;
     m_requestedPosition = -1;
     if (m_cancelled) m_cancelled->store(true);
+    emit pauseRequested();
     emit frameChanged(QImage());
 }
 
@@ -126,18 +144,22 @@ void PlayerPreviewController::requestFrame(int position, double duration)
     if (!m_enabled || m_url.isEmpty() || !std::isfinite(duration) || duration <= 0.0) return;
     position = qMax(0, position);
     if (position == m_requestedPosition) return;
+    if (m_advance) {
+        if (m_cancelled) m_cancelled->store(true);
+        emit pauseRequested();
+    }
+    m_advance = false;
     m_requestedPosition = position;
+    ensureWorker();
     m_targetSeconds = qBound(0.0, static_cast<double>(position), qMax(0.0, duration - 0.1));
-    emit frameChanged(QImage());
     if (const auto *cached = m_cache.object(position)) {
-        m_debounce.stop();
         qDebug() << "[PlayerPreview] Cache hit | position:" << position;
         emit frameChanged(*cached);
-    } else if (!isFailureCoolingDown(position)) {
-        m_debounce.start();
     } else {
-        m_debounce.stop();
+        emit frameChanged(QImage());
     }
+    if (!isFailureCoolingDown(position)) m_frameTimer.start(40);
+    else m_frameTimer.stop();
 }
 
 bool PlayerPreviewController::isFailureCoolingDown(int position) const
@@ -149,16 +171,21 @@ bool PlayerPreviewController::isFailureCoolingDown(int position) const
 void PlayerPreviewController::startRequest()
 {
     if (!m_enabled || m_url.isEmpty() || m_requestedPosition < 0 ||
-        m_requestActive || m_cache.contains(m_requestedPosition) ||
         isFailureCoolingDown(m_requestedPosition)) return;
+    if (m_requestActive) {
+        if (m_activePosition != m_requestedPosition) m_cancelled->store(true);
+        return;
+    }
     m_requestActive = true;
     ensureWorker();
     m_requestClock.start();
     m_activePosition = m_requestedPosition;
     m_activeGeneration = m_generation;
     m_cancelled = std::make_shared<std::atomic_bool>(false);
-    const MpvPreviewUtils::Request request{m_url, m_networkOptions, m_targetSeconds, m_cancelled};
-    qDebug() << "[PlayerPreview] Request frame | generation:" << m_generation
-             << "| position:" << m_activePosition;
+    m_activeAdvance = m_advance;
+    const MpvPreviewUtils::Request request{m_url, m_networkOptions, m_targetSeconds, m_cancelled, m_advance};
+    if (!m_advance)
+        qDebug() << "[PlayerPreview] Request frame | generation:" << m_generation
+                 << "| position:" << m_activePosition;
     emit decodeRequested(request);
 }

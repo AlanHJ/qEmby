@@ -1,9 +1,11 @@
 #include "moderntaginput.h"
+#include "fieldpopup.h"
 #include "tagpresetoptionrow.h"
 #include "../managers/thememanager.h"
 #include <QAction>
 #include <QCheckBox>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
@@ -88,10 +90,12 @@ ModernTagInput::ModernTagInput(QWidget *parent)
 
 void ModernTagInput::addPreset(const QString &label, const QString &value) {
     m_presets.append({label, value});
+    if (m_popupSurface) scheduleRebuild();
 }
 
 void ModernTagInput::clearPresets() {
     m_presets.clear();
+    if (m_popupSurface) scheduleRebuild();
 }
 
 void ModernTagInput::setValue(const QString &commaSeparated) {
@@ -129,6 +133,15 @@ void ModernTagInput::setEditable(bool editable) {
 
 bool ModernTagInput::isEditable() const {
     return m_isEditable;
+}
+
+void ModernTagInput::setPlaceholderText(const QString &text) {
+    m_lineEdit->setPlaceholderText(text);
+}
+
+void ModernTagInput::setPopupSurface(QWidget *surface) {
+    m_popupSurface = surface;
+    rebuildTags();
 }
 
 void ModernTagInput::setMaxPopupHeight(int height) {
@@ -183,6 +196,7 @@ void ModernTagInput::rebuildTags() {
 
     updateClearButtonVisibility();
 
+    m_moreBtn->setVisible(!m_popupSurface || !m_presets.isEmpty() || !m_selectedValues.isEmpty());
     const int maxChipWidth = availableChipWidth();
     int usedWidth = 0;
     int hiddenCount = 0;
@@ -271,6 +285,10 @@ void ModernTagInput::addCustomTag(const QString &text) {
 }
 
 void ModernTagInput::showPresetMenu() {
+    if (m_popupSurface) {
+        if (!m_presets.isEmpty() || !m_selectedValues.isEmpty()) showPresetPopup();
+        return;
+    }
     switch (m_popupMode) {
     case ForceCompact:
         showPresetCompactMenu();
@@ -340,11 +358,14 @@ void ModernTagInput::showPresetCompactMenu() {
 }
 
 void ModernTagInput::showPresetPopup() {
-    
-    auto *popup = new QFrame(this, Qt::Popup);
-    popup->setObjectName("TagPresetPopup");
-    popup->setAttribute(Qt::WA_DeleteOnClose);
-    popup->setFrameShape(QFrame::NoFrame);
+    auto *fieldPopup = m_popupSurface ? new FieldPopup(this, m_popupSurface) : nullptr;
+    QFrame *popup = fieldPopup;
+    if (!popup) {
+        popup = new QFrame(this, Qt::Popup);
+        popup->setObjectName("TagPresetPopup");
+        popup->setAttribute(Qt::WA_DeleteOnClose);
+        popup->setFrameShape(QFrame::NoFrame);
+    }
 
     auto *popupLayout = new QVBoxLayout(popup);
     popupLayout->setContentsMargins(0, 6, 0, 6);
@@ -371,7 +392,7 @@ void ModernTagInput::showPresetPopup() {
     scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scrollArea->setMaximumHeight(m_maxPopupHeight);
 
-    auto *listWidget = new QWidget();
+    auto *listWidget = new QWidget(scrollArea->viewport());
     auto *listLayout = new QVBoxLayout(listWidget);
     
     listLayout->setContentsMargins(6, 0, 6, 0);
@@ -419,23 +440,47 @@ void ModernTagInput::showPresetPopup() {
         optionRows.append(optionRow);
     }
 
+    QLabel *noMatches = nullptr;
+    if (fieldPopup) {
+        noMatches = new QLabel(tr("No matching keywords"), listWidget);
+        noMatches->setObjectName("fieldNoMatches");
+        listLayout->addWidget(noMatches);
+        noMatches->hide();
+    }
     listLayout->addStretch(1);
     scrollArea->setWidget(listWidget);
+    if (fieldPopup) {
+        listWidget->setAutoFillBackground(false);
+        scrollArea->viewport()->setAutoFillBackground(false);
+    }
     popupLayout->addWidget(scrollArea);
 
     
     connect(searchEdit, &QLineEdit::textChanged, popup,
-            [optionRows](const QString &filter) {
+            [optionRows, noMatches](const QString &filter) {
         const QString keyword = filter.trimmed();
+        bool anyMatch = false;
         for (auto *optionRow : optionRows) {
-            if (keyword.isEmpty()) {
-                optionRow->setVisible(true);
-            } else {
-                optionRow->setVisible(
-                    optionRow->text().contains(keyword, Qt::CaseInsensitive));
-            }
+            const bool match = optionRow->text().contains(keyword, Qt::CaseInsensitive);
+            optionRow->setVisible(match);
+            if (match) anyMatch = true;
         }
+        if (noMatches) noMatches->setVisible(!anyMatch);
     });
+
+    if (fieldPopup) {
+        const bool searchable = optionRows.size() > 6;
+        searchRow->setVisible(searchable);
+        popup->ensurePolished();
+        const int listHeight = qMin(m_maxPopupHeight, listLayout->sizeHint().height());
+        const int searchHeight = searchable ? searchRow->sizeHint().height() + popupLayout->spacing() : 0;
+        const auto margins = popupLayout->contentsMargins();
+        const int height = listHeight + searchHeight + margins.top() + margins.bottom() + 2 * popup->frameWidth();
+        QWidget *firstFocus = searchEdit;
+        if (!searchable) firstFocus = optionRows.first()->checkBox();
+        fieldPopup->open(height, firstFocus);
+        return;
+    }
 
     
     popup->adjustSize();
@@ -517,9 +562,9 @@ int ModernTagInput::availableChipWidth() const {
     if (m_isEditable && m_lineEdit->isVisible()) {
         reservedWidth += m_lineEdit->minimumWidth();
     }
-    reservedWidth += m_moreBtn->width() > 0 ? m_moreBtn->width()
-                                            : m_moreBtn->sizeHint().width();
-    reservedWidth += m_mainLayout->spacing();
+    if (!m_moreBtn->isHidden()) {
+        reservedWidth += m_moreBtn->width() + m_mainLayout->spacing();
+    }
 
     if (m_isEditable && m_lineEdit->isVisible()) {
         reservedWidth += m_mainLayout->spacing();

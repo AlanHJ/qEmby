@@ -1,4 +1,5 @@
 #include "contextmenuutils.h"
+#include "windowutils.h"
 
 #include "../components/elidedlabel.h"
 #include "../managers/thememanager.h"
@@ -171,13 +172,12 @@ TextContextActionRole classifyAction(const QAction* action) {
     return TextContextActionRole::None;
 }
 
-QColor menuIconColor(bool enabled) {
+QColor menuIconColor(bool enabled, bool darkPlayerContext) {
+    const bool dark = darkPlayerContext || ThemeManager::instance()->isDarkMode();
     if (!enabled) {
-        return ThemeManager::instance()->isDarkMode() ? QColor(QStringLiteral("#64748B"))
-                                                      : QColor(QStringLiteral("#94A3B8"));
+        return dark ? QColor(QStringLiteral("#64748B")) : QColor(QStringLiteral("#94A3B8"));
     }
-    return ThemeManager::instance()->isDarkMode() ? QColor(QStringLiteral("#CBD5E1"))
-                                                  : QColor(QStringLiteral("#475569"));
+    return dark ? QColor(QStringLiteral("#CBD5E1")) : QColor(QStringLiteral("#475569"));
 }
 
 QIcon iconForActionRole(TextContextActionRole role, const QColor& color) {
@@ -295,7 +295,8 @@ void applyMenuPresentation(QMenu* menu) {
         action->setShortcutVisibleInContextMenu(true);
         action->setIconVisibleInMenu(true);
         action->setText(translatedTextForRole(role));
-        action->setIcon(iconForActionRole(role, menuIconColor(action->isEnabled())));
+        action->setIcon(iconForActionRole(
+            role, menuIconColor(action->isEnabled(), menu->property("darkPlayerContext").toBool())));
     }
 }
 
@@ -322,7 +323,9 @@ std::unique_ptr<QMenu> createLabelContextMenu(QWidget* parent, const QString& co
     copyAction->setShortcutVisibleInContextMenu(true);
     copyAction->setIconVisibleInMenu(true);
     copyAction->setShortcut(QKeySequence::Copy);
-    copyAction->setIcon(iconForActionRole(TextContextActionRole::Copy, menuIconColor(true)));
+    const bool darkPlayerContext = WindowUtils::usesDarkPlayerContext(parent);
+    menu->setProperty("darkPlayerContext", darkPlayerContext);
+    copyAction->setIcon(iconForActionRole(TextContextActionRole::Copy, menuIconColor(true, darkPlayerContext)));
 
     QObject::connect(copyAction, &QAction::triggered, menu.get(), [copyText]() {
         if (auto* clipboard = QGuiApplication::clipboard()) {
@@ -354,6 +357,7 @@ bool showStyledTextContextMenu(QObject* watched, QEvent* event) {
     }
 
     menu->setObjectName(QStringLiteral("AppTextContextMenu"));
+    menu->setProperty("darkPlayerContext", WindowUtils::usesDarkPlayerContext(targetWidget));
     menu->setAttribute(Qt::WA_StyledBackground, true);
     menu->setSeparatorsCollapsible(true);
     menu->ensurePolished();

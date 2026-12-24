@@ -2,10 +2,13 @@
 #define HOMEVIEW_H
 
 #include <QStack>
+#include <QElapsedTimer>
 #include <QWidget>
 #include <QHBoxLayout>
 #include <QPropertyAnimation>
 #include <QPointer>
+#include <QPair>
+#include <QStringList>
 #include <qcorotask.h>
 #include <optional>
 #include <models/media/mediaitem.h>
@@ -16,12 +19,13 @@ class SlidingStackedWidget;
 class QLabel;
 class QPushButton;
 class QAction;
-class QLineEdit;
 class QListWidget;
 class QCompleter;
 class QStringListModel;
 class ElidedLabel;
-class QBoxLayout;
+class QGridLayout;
+class FieldPopup;
+class LoadingOverlay;
 class QVBoxLayout;
 class DashboardView;
 class FavoritesView;
@@ -33,6 +37,7 @@ class PlayerView;
 class ManageView;      
 class WebdavProfileStore;
 class MiniMusicPlayer;
+class SearchScopeLineEdit;
 
 
 struct RouteInfo {
@@ -43,6 +48,7 @@ struct RouteInfo {
     QString routeTitle;       
     QString routeExtraId;     
     QString owningLibraryId;
+    QStringList searchLibraryIds;
 };
 
 class HomeView : public QWidget
@@ -56,7 +62,8 @@ public:
     QCoro::Task<void> refreshProfile();
 
     
-    void triggerSearch(const QString& query);
+    void triggerScopedSearch(const QString& query);
+    void attachSearchScopePicker(SearchScopeLineEdit* picker);
 
     
     bool canNavigateBack() const;
@@ -84,6 +91,9 @@ signals:
     void logoutRequested();
     void canNavigateBackChanged(bool canBack);
     void homeContentSwitched();
+    void serverSwitchingChanged(bool switching);
+    void serverSwitched();
+    void searchScopeChanged();
     
     
     void immersiveStateChanged(bool isImmersive);
@@ -93,6 +103,11 @@ private:
     void scheduleProfileRefresh();
     void setupUi();
     void setupSidebar();
+    void openServerMenu();
+    void checkSidebarAutoHide();
+    QCoro::Task<void> switchServer(QString serverId);
+    void setServerSwitching(bool switching);
+    void cancelServerSwitch();
 
     void showSidebar();
     void hideSidebar();
@@ -101,6 +116,8 @@ private:
     bool isCurrentViewImmersive() const;
     int sidebarWidthForMode(bool pinned) const;
     void applySidebarMetrics(bool pinned);
+    void syncSidebarSelection();
+    void updateServerArrow();
     void applySidebarIcons();
     void applySidebarCustomVisibility();
     void syncSidebarVisibility();
@@ -108,17 +125,25 @@ private:
     void setupSearchHistory();
     void updateSearchCompleter(const QString &text = QString());
     QString currentSearchServerId() const;
+    QList<QPair<QString, QString>> availableSearchLibraries() const;
+    QString currentSearchLibraryId() const;
+    void setSearchLibraryIds(const QStringList& libraryIds);
+    void triggerGlobalSearch(const QString& query);
+    void triggerSearch(const QString& query, const QStringList& libraryIds);
 
     
     void pushView(QWidget* view);
-    void resetToView(QWidget* view);
+    void resetToView(QWidget* view, bool animate = true);
 
     QWidget* createDetailView(const QString& itemId, const QString& itemName = "", const MediaItem& seedItem = {});
     QWidget* createCategoryView(const QString& categoryId, const QString& title = "");
-    QWidget* createLibraryView(const QString& libraryId, const QString& title = "");
+    QWidget* createLibraryView(const QString& libraryId, const QString& title = "",
+                               const QString& owningLibraryId = {});
     QWidget* createPersonView(const QString& personId, const QString& personName = "");
-    QWidget* createSearchView(const QString& query);
+    QWidget* createSearchView(const QString& query, const QStringList& libraryIds);
     QWidget* createFilteredView(const QString& filterType, const QString& filterValue);
+    PlayerView* createPlayerShell(const QString& mediaId, const QString& title);
+    void prepareEmbeddedPlayer(quint64 intent, const QString& id, const QString& title, QElapsedTimer elapsed);
     QWidget* createPlayerView(const QString& mediaId, const QString& title, const QString& streamUrl, long long startPositionTicks, const QVariant &extraData);
     QWidget* createSettingsView();
     QWidget* createManageView(); 
@@ -133,6 +158,7 @@ private:
     MiniMusicPlayer* m_miniMusicPlayer = nullptr;
 
     SlidingStackedWidget* m_contentSwitcher = nullptr;
+    QPointer<PlayerView> m_preparingPlayer;
     bool m_isDestroying = false;
     QStack<RouteInfo> m_navStack; 
 
@@ -148,16 +174,23 @@ private:
     bool m_sidebarPinnedApplied = false;
     QHBoxLayout* m_contentLayout = nullptr;
 
+    QPushButton* m_serverButton = nullptr;
+    QGridLayout* m_serverHeaderLayout = nullptr;
+    QLabel* m_serverArrow = nullptr;
+    QPointer<FieldPopup> m_serverMenu;
+    LoadingOverlay* m_serverSwitchOverlay = nullptr;
+    bool m_switchingServer = false;
+    quint64 m_serverSwitchAttempt = 0;
     QLabel* m_serverIconLabel = nullptr;
-    QBoxLayout* m_serverInfoLayout = nullptr;
-    QVBoxLayout* m_serverNameLayout = nullptr;
+    QHBoxLayout* m_serverInfoLayout = nullptr;
     QVBoxLayout* m_sidebarFooterActionsLayout = nullptr;
     ElidedLabel* m_serverNameLabel = nullptr;
     ElidedLabel* m_serverAddressLabel = nullptr;
-    QLineEdit* m_searchBox = nullptr;
+    SearchScopeLineEdit* m_searchBox = nullptr;
     QAction* m_searchAction = nullptr;
     QCompleter* m_searchCompleter = nullptr;
     QStringListModel* m_searchHistoryModel = nullptr;
+    QStringList m_searchLibraryIds;
 
     QPushButton* m_btnHome = nullptr;
     QPushButton* m_btnFavorites = nullptr;

@@ -1,6 +1,7 @@
 #include "playerwindow.h"
 #include "../views/media/playerview.h"
 #include "../utils/windowutils.h"
+#include "../utils/windowplacement.h"
 #include <QPoint>
 #include <QRect>
 #include <QSize>
@@ -10,7 +11,7 @@
 PlayerWindow::PlayerWindow(QEmbyCore* core, QWidget *parent)
     : QWidget(parent)
 {
-    WindowUtils::prepareOpenGLComposition(this);
+    WindowUtils::preparePlayerComposition(this);
 #if (defined(Q_OS_MACOS) || defined(Q_OS_MAC)) && \
     (QT_VERSION >= QT_VERSION_CHECK(6, 9, 0))
     setWindowFlag(Qt::ExpandedClientAreaHint, true);
@@ -71,6 +72,7 @@ PlayerWindow::PlayerWindow(QEmbyCore* core, QWidget *parent)
 
 PlayerWindow::~PlayerWindow()
 {
+    WindowUtils::remember(WindowUtils::WindowRole::Independent, WindowUtils::capture(this));
     
     
     if (m_playerView)
@@ -78,6 +80,15 @@ PlayerWindow::~PlayerWindow()
     delete m_playerView;
     m_playerView = nullptr;
 }
+
+#ifdef Q_OS_WIN
+bool PlayerWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
+{
+    if (WindowUtils::VideoResize::isSizingMessage(message) && m_playerView &&
+        m_playerView->handleWindowSizing(message, result)) return true;
+    return QWidget::nativeEvent(type, message, result);
+}
+#endif
 
 void PlayerWindow::playMedia(const QString &mediaId, const QString &title,
                               const QString &streamUrl, long long startPositionTicks,

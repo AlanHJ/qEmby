@@ -38,31 +38,31 @@
 
 ## 📥 下载
 
-最新版本：**v0.0.9**
+最新版本：**v0.1.0**
 
 | 安装包 | 说明 |
 |---|---|
-| [qEmby-0.0.9-Win-x64-Setup.exe](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qEmby-0.0.9-Win-x64-Setup.exe) | Windows 10/11 x64 安装包 |
-| [qEmby-0.0.9-Win-x64.zip](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qEmby-0.0.9-Win-x64.zip) | Windows 10/11 x64 绿色便携版 |
-| [qemby-0.0.9-macos-arm64.dmg](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby-0.0.9-macos-arm64.dmg) | macOS 26+ (Apple 芯片) |
-| [qemby-0.0.9-x86_64.AppImage](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby-0.0.9-x86_64.AppImage) | Linux x64 通用 AppImage，运行前执行 `chmod +x` |
-| [qemby_0.0.9-jammy_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-jammy_amd64.deb) | Ubuntu 22.04 (Jammy) 安装包 |
-| [qemby_0.0.9-noble_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-noble_amd64.deb) | Ubuntu 24.04 (Noble) 安装包 |
-| [qemby_0.0.9-resolute_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-resolute_amd64.deb) | Ubuntu 26.04 (Resolute) 安装包，使用系统 Qt 依赖 |
-| [qemby_0.0.9-bookworm_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-bookworm_amd64.deb) | Debian 12 (Bookworm) 安装包 |
-| [qemby_0.0.9-trixie_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-trixie_amd64.deb) | Debian 13 (Trixie) 安装包 |
+| [qEmby-v0.1.0-Win-x64-Setup.exe](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qEmby-v0.1.0-Win-x64-Setup.exe) | Windows 10/11 x64 安装包 |
+| [qEmby-v0.1.0-Win-x64.zip](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qEmby-v0.1.0-Win-x64.zip) | Windows 10/11 x64 绿色便携版 |
+| [qemby-0.1.0-macos-arm64.dmg](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby-0.1.0-macos-arm64.dmg) | macOS 26+ (Apple 芯片) |
+| [qemby-0.1.0-x86_64.AppImage](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby-0.1.0-x86_64.AppImage) | Linux x64 通用 AppImage，运行前执行 `chmod +x` |
+| [qemby_0.1.0-jammy_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-jammy_amd64.deb) | Ubuntu 22.04 (Jammy) 安装包 |
+| [qemby_0.1.0-noble_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-noble_amd64.deb) | Ubuntu 24.04 (Noble) 安装包 |
+| [qemby_0.1.0-resolute_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-resolute_amd64.deb) | Ubuntu 26.04 (Resolute) 安装包 |
+| [qemby_0.1.0-bookworm_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-bookworm_amd64.deb) | Debian 12 (Bookworm) 安装包 |
+| [qemby_0.1.0-trixie_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-trixie_amd64.deb) | Debian 13 (Trixie) 安装包 |
 
-下载文件的 SHA-256 校验值见 [SHA256SUMS.txt](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/SHA256SUMS.txt)。
+下载文件的 SHA-256 校验值见 [SHA256SUMS.txt](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/SHA256SUMS.txt)。
 
 旧版本可以在 [Releases](https://github.com/AlanHJ/qEmby/releases) 页面下载。
 
-## 🚀 v0.0.9 更新内容
+## 🚀 v0.1.0 更新内容
 
-- 新增首页媒体轮播，支持调整展示数量、高度和首页分区顺序。
-- 新增音乐专辑、曲目播放与迷你播放器，以及首页直播频道入口。
-- 新增进度条悬停画面预览和默认播放速度设置，改进多段视频续播、HLS 播放及 HTTP 分段缓存。
-- 新增媒体库封面布局识别与扫描、播放进度和评分显示设置，完善图片编辑与预览。
-- 改进独立登录窗口、SSL 验证切换和请求取消，优化窗口切换、媒体列表和主题样式。
+- 新增插件系统与插件设置页，内置 **AI 字幕（Whisper）** 插件（支持本地 Whisper 语音识别与 GPU 加速、在线语音识别、本地及多服务商 AI 翻译、悬浮字幕窗与历史记录）及 **Anime4K** 画质增强插件。
+- 新增视频渲染后端选择（Windows 支持 Direct3D 11 与 OpenGL）、渲染 GPU 选择、硬件解码优先级与软件回退配置，以及播放器 mpv 信息面板。
+- 新增默认视频清晰度、字幕隐藏以及 ASS 字幕样式覆盖模式设置，改进弹幕识别、原生弹幕渲染与 HTTP 流中转缓存。
+- 新增主窗口与内嵌/独立播放窗口的尺寸与位置记忆设置，支持缩放播放窗口时保持视频宽高比。
+- 改进媒体库与搜索体验，新增媒体网格内查找栏、搜索排序与观影偏好记忆，优化下拉组件、卡片悬停效果及主题样式。
 
 ## ✨ 功能特性
 
@@ -106,7 +106,7 @@
 - [x] 自动检查更新和 Windows 应用内升级
 - [x] 单例应用模式
 - [x] 多弹幕源支持（弹弹Play / danmu_api）
-- [ ] AI 字幕生成
+- [x] AI 字幕生成
 - [x] Linux 平台适配
 - [x] macOS 平台适配
 
@@ -227,31 +227,31 @@ qEmby/
 
 ## 📥 Download
 
-Latest release: **v0.0.9**
+Latest release: **v0.1.0**
 
 | Package | Description |
 |---|---|
-| [qEmby-0.0.9-Win-x64-Setup.exe](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qEmby-0.0.9-Win-x64-Setup.exe) | Windows 10/11 x64 installer |
-| [qEmby-0.0.9-Win-x64.zip](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qEmby-0.0.9-Win-x64.zip) | Windows 10/11 x64 portable package |
-| [qemby-0.0.9-macos-arm64.dmg](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby-0.0.9-macos-arm64.dmg) | macOS 26+ (Apple Silicon) |
-| [qemby-0.0.9-x86_64.AppImage](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby-0.0.9-x86_64.AppImage) | Universal Linux x64 AppImage; run `chmod +x` before launching |
-| [qemby_0.0.9-jammy_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-jammy_amd64.deb) | Ubuntu 22.04 (Jammy) package |
-| [qemby_0.0.9-noble_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-noble_amd64.deb) | Ubuntu 24.04 (Noble) package |
-| [qemby_0.0.9-resolute_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-resolute_amd64.deb) | Ubuntu 26.04 (Resolute), uses system Qt packages |
-| [qemby_0.0.9-bookworm_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-bookworm_amd64.deb) | Debian 12 (Bookworm) package |
-| [qemby_0.0.9-trixie_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/qemby_0.0.9-trixie_amd64.deb) | Debian 13 (Trixie) package |
+| [qEmby-v0.1.0-Win-x64-Setup.exe](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qEmby-v0.1.0-Win-x64-Setup.exe) | Windows 10/11 x64 installer |
+| [qEmby-v0.1.0-Win-x64.zip](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qEmby-v0.1.0-Win-x64.zip) | Windows 10/11 x64 portable package |
+| [qemby-0.1.0-macos-arm64.dmg](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby-0.1.0-macos-arm64.dmg) | macOS 26+ (Apple Silicon) |
+| [qemby-0.1.0-x86_64.AppImage](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby-0.1.0-x86_64.AppImage) | Universal Linux x64 AppImage; run `chmod +x` before launching |
+| [qemby_0.1.0-jammy_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-jammy_amd64.deb) | Ubuntu 22.04 (Jammy) package |
+| [qemby_0.1.0-noble_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-noble_amd64.deb) | Ubuntu 24.04 (Noble) package |
+| [qemby_0.1.0-resolute_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-resolute_amd64.deb) | Ubuntu 26.04 (Resolute) package |
+| [qemby_0.1.0-bookworm_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-bookworm_amd64.deb) | Debian 12 (Bookworm) package |
+| [qemby_0.1.0-trixie_amd64.deb](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/qemby_0.1.0-trixie_amd64.deb) | Debian 13 (Trixie) package |
 
-Download checksums are available in [SHA256SUMS.txt](https://github.com/AlanHJ/qEmby/releases/download/v0.0.9/SHA256SUMS.txt).
+Download checksums are available in [SHA256SUMS.txt](https://github.com/AlanHJ/qEmby/releases/download/v0.1.0/SHA256SUMS.txt).
 
 Older releases are available on the [Releases](https://github.com/AlanHJ/qEmby/releases) page.
 
-## 🚀 What's New in v0.0.9
+## 🚀 What's New in v0.1.0
 
-- Added a home media carousel with configurable item count, height and home section ordering.
-- Added music albums, track playback and a mini player, plus live TV channel sections on the home page.
-- Added progress hover previews and a default playback speed setting; improved multipart resume, HLS playback and HTTP range caching.
-- Added library artwork layout detection and scanning, playback progress and rating display settings, and improved image editing and previews.
-- Improved the standalone login window, SSL verification controls and request cancellation, along with window transitions, media lists and theme styling.
+- Added a plugin system and Plugins settings page, bundled with **AI Subtitles (Whisper)** (local Whisper recognition with GPU acceleration, online speech recognition, local and multi-provider AI translation, floating subtitle window, and history) and **Anime4K** upscaling plugins.
+- Added video rendering backend selection (Direct3D 11 and OpenGL on Windows), rendering GPU selection, hardware decoding priority with software fallback, and an mpv info dialog.
+- Added default video quality, subtitle hiding, and ASS subtitle override mode settings, along with improved danmaku identification, native danmaku rendering, and HTTP stream relay caching.
+- Added window size and position preferences for both main and embedded/independent player windows, with optional video aspect-ratio locking while resizing.
+- Improved library and search workflows with an in-grid find bar, search sorting, and watch preferences, plus refined combo boxes, card hover effects, and theme styling.
 
 ## ✨ Features
 
@@ -295,7 +295,7 @@ Older releases are available on the [Releases](https://github.com/AlanHJ/qEmby/r
 - [x] Automatic update checks and in-app Windows updates
 - [x] Single-application mode
 - [x] Multiple danmaku providers (DandanPlay / danmu_api)
-- [ ] AI-powered subtitle generation
+- [x] AI-powered subtitle generation
 - [x] Linux platform support
 - [x] macOS platform support
 

@@ -1,10 +1,17 @@
 #ifndef MEDIACARDDELEGATE_H
 #define MEDIACARDDELEGATE_H
 
+#include "../../utils/cardhovercomet.h"
+
 #include <QStyledItemDelegate>
+#include <QPersistentModelIndex>
+#include <QTimer>
+#include <QPointer>
+#include <QAbstractItemView>
 #include <QWidget>
 #include <QColor>
 #include <QFlags>
+#include <QList>
 #include <QRect>
 #include <QSet>
 
@@ -14,6 +21,7 @@ struct MediaItem;
 
 class MediaCardThemeHelper : public QWidget {
     Q_OBJECT
+    Q_PROPERTY(bool forceDarkTheme READ forceDarkTheme WRITE setForceDarkTheme)
     Q_PROPERTY(QColor hoverBg READ hoverBg WRITE setHoverBg)
     Q_PROPERTY(QColor selectedBg READ selectedBg WRITE setSelectedBg)
     Q_PROPERTY(QColor titleColor READ titleColor WRITE setTitleColor)
@@ -26,9 +34,16 @@ class MediaCardThemeHelper : public QWidget {
     Q_PROPERTY(QColor ratingBackgroundColor READ ratingBackgroundColor WRITE setRatingBackgroundColor)
     Q_PROPERTY(QColor ratingTextColor READ ratingTextColor WRITE setRatingTextColor)
     Q_PROPERTY(QColor hoverButtonBackgroundColor READ hoverButtonBackgroundColor WRITE setHoverButtonBackgroundColor)
+    Q_PROPERTY(QColor findMatchBorder READ findMatchBorder WRITE setFindMatchBorder)
+    Q_PROPERTY(QColor findCurrentBorder READ findCurrentBorder WRITE setFindCurrentBorder)
+    Q_PROPERTY(QColor findSweepBorder READ findSweepBorder WRITE setFindSweepBorder)
+    Q_PROPERTY(QColor hoverCometColor READ hoverCometColor MEMBER m_hoverCometColor)
 
 public:
     explicit MediaCardThemeHelper(QWidget *parent = nullptr);
+
+    bool forceDarkTheme() const { return m_forceDarkTheme; }
+    void setForceDarkTheme(bool enabled) { m_forceDarkTheme = enabled; }
 
     QColor hoverBg() const { return m_hoverBg; }
     void setHoverBg(const QColor &c) { m_hoverBg = c; }
@@ -65,8 +80,16 @@ public:
 
     QColor hoverButtonBackgroundColor() const { return m_hoverButtonBackgroundColor; }
     void setHoverButtonBackgroundColor(const QColor &color) { m_hoverButtonBackgroundColor = color; }
+    QColor findMatchBorder() const { return m_findMatchBorder; }
+    void setFindMatchBorder(const QColor &color) { m_findMatchBorder = color; }
+    QColor findCurrentBorder() const { return m_findCurrentBorder; }
+    void setFindCurrentBorder(const QColor &color) { m_findCurrentBorder = color; }
+    QColor findSweepBorder() const { return m_findSweepBorder; }
+    void setFindSweepBorder(const QColor &color) { m_findSweepBorder = color; }
+    QColor hoverCometColor() const { return m_hoverCometColor; }
 
 private:
+    bool m_forceDarkTheme = false;
     QColor m_hoverBg;
     QColor m_selectedBg;
     QColor m_titleColor;
@@ -79,6 +102,10 @@ private:
     QColor m_ratingBackgroundColor;
     QColor m_ratingTextColor;
     QColor m_hoverButtonBackgroundColor;
+    QColor m_findMatchBorder;
+    QColor m_findCurrentBorder;
+    QColor m_findSweepBorder;
+    QColor m_hoverCometColor;
 };
 
 class MediaCardDelegate : public QStyledItemDelegate {
@@ -110,6 +137,8 @@ public:
     void setTileSize(const QSize &size) { m_tileSize = size; }
     void setStyle(CardStyle style) { m_style = style; }
     void setHighlightedItemId(const QString &id) { m_highlightedItemId = id; }
+    void setFindMatches(const QList<int>& rows, int currentRow);
+    void setFindBorderPhase(qreal phase) { m_findBorderPhase = phase; }
     void setTextPixelSizes(int titlePx, int subTitlePx)
     {
         m_titleFontPixelSize = titlePx;
@@ -150,13 +179,20 @@ private:
     };
     CardGeometry cardGeometry(const QRect &rect) const;
     CardGeometry cardGeometry(const QRect &rect, CardStyle style) const;
-    CardStyle effectiveStyle(const QModelIndex& index) const;
+    CardStyle effectiveStyle(const QModelIndex& index, const MediaItem& item) const;
 
     CardStyle m_style;
     QSize m_tileSize;
     QString m_highlightedItemId; 
+    QList<int> m_findMatchRows;
+    int m_findCurrentRow = -1;
+    qreal m_findBorderPhase = -1.0;
     mutable MediaCardThemeHelper *m_themeHelper; 
     mutable QSet<QWidget*> m_installedViewports; 
+    QTimer m_prefetchTimer;
+    QPersistentModelIndex m_prefetchIndex;
+    QPointer<QAbstractItemView> m_prefetchView;
+    mutable CardHoverComet m_hoverComet;
     bool m_showMoreButtonForNonPlayableTiles = false;
     HoverControls m_hoverControls = HoverControlAll;
     int m_titleFontPixelSize = 13;

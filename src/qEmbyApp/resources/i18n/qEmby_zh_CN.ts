@@ -349,6 +349,34 @@ Error: </source>
 <context>
     <name>HomeView</name>
     <message>
+        <source>%1 (-%2)</source>
+        <translation>%1 (-%2)</translation>
+    </message>
+    <message>
+        <source>Switch server</source>
+        <translation>切换服务器</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Current</source>
+        <translation>当前</translation>
+    </message>
+    <message>
+        <source>Switching server...</source>
+        <translation>正在切换服务器...</translation>
+    </message>
+    <message>
+        <source>Sign in to this server again before switching.</source>
+        <translation>请先重新登录该服务器，再进行切换。</translation>
+    </message>
+    <message>
+        <source>Could not switch servers. Check the connection or sign in again.</source>
+        <translation>切换服务器失败，请检查网络连接或重新登录。</translation>
+    </message>
+    <message>
         <source>MEDIA (%1 total)</source>
         <translation>媒体库（共 %1）</translation>
     </message>
@@ -571,28 +599,28 @@ Error: </source>
         <translation>更多</translation>
     </message>
     <message>
-        <source>▶ Resume</source>
-        <translation>▶ 继续播放</translation>
+        <source>Resume</source>
+        <translation>继续播放</translation>
     </message>
     <message>
-        <source>▶ Play</source>
-        <translation>▶ 播放</translation>
+        <source>Play</source>
+        <translation>播放</translation>
     </message>
     <message>
-        <source>↺ Play from Beginning</source>
-        <translation>↺ 从头开始播放</translation>
+        <source>Play from Beginning</source>
+        <translation>从头开始播放</translation>
     </message>
     <message>
-        <source>▶ Resume %1</source>
-        <translation>▶ 继续播放 %1</translation>
+        <source>Resume %1</source>
+        <translation>继续播放 %1</translation>
     </message>
     <message>
-        <source>↺ Restart %1</source>
-        <translation>↺ 重新播放 %1</translation>
+        <source>Restart %1</source>
+        <translation>重新播放 %1</translation>
     </message>
     <message>
-        <source>▶ Play %1</source>
-        <translation>▶ 播放 %1</translation>
+        <source>Play %1</source>
+        <translation>播放 %1</translation>
     </message>
     <message>
         <source>%1 remaining</source>
@@ -1375,8 +1403,8 @@ This action cannot be undone.</source>
         <translation>请为“%2”的 %1 图像粘贴一个图片地址。</translation>
     </message>
     <message>
-        <source>https://example.com/image.jpg</source>
-        <translation>https://example.com/image.jpg</translation>
+        <source>https:
+        <translation>https:
     </message>
     <message>
         <source>Save Image</source>
@@ -1749,6 +1777,30 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
 <context>
     <name>SearchView</name>
     <message>
+        <source>Date Added</source>
+        <translation>添加日期</translation>
+    </message>
+    <message>
+        <source>Date Played</source>
+        <translation>播放日期</translation>
+    </message>
+    <message>
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message>
+        <source>Runtime</source>
+        <translation>时长</translation>
+    </message>
+    <message>
+        <source>Premiere Date</source>
+        <translation>首映日期</translation>
+    </message>
+    <message>
+        <source>Select a sort field; select it again to reverse the order</source>
+        <translation>选择排序字段，再次选择同一字段可切换升降序</translation>
+    </message>
+    <message>
         <source>Search Results</source>
         <translation>搜索结果</translation>
     </message>
@@ -1795,6 +1847,58 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
 </context>
 
 <context>
+    <name>MediaFindBar</name>
+    <message>
+        <source>Find on this page…</source>
+        <translation>在本页查找…</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一个匹配项</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一个匹配项</translation>
+    </message>
+    <message>
+        <source>Close find bar</source>
+        <translation>关闭查找栏</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>无匹配项</translation>
+    </message>
+</context>
+
+<context>
+    <name>SearchScopeLineEdit</name>
+    <message>
+        <source>All Libraries</source>
+        <translation>全媒体库</translation>
+    </message>
+    <message>
+        <source>Current Library (%1)</source>
+        <translation>当前媒体库（%1）</translation>
+    </message>
+    <message>
+        <source>Select Libraries</source>
+        <translation>选择媒体库</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Search scope: %1</source>
+        <translation>搜索范围：%1</translation>
+    </message>
+</context>
+
+<context>
     <name>SearchHistoryPopup</name>
     <message>
         <source>Search History</source>
@@ -1836,6 +1940,10 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
 
 <context>
     <name>CategoryView</name>
+    <message>
+        <source>%1 / %2 Items</source>
+        <translation>%1 / %2 个项目</translation>
+    </message>
     <message>
         <source>Title</source>
         <translation>标题</translation>
@@ -1883,7 +1991,38 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
 </context>
 
 <context>
+    <name>PlayerPreferenceUtils</name>
+    <message>
+        <source>Original</source>
+        <translation>原画</translation>
+    </message>
+    <message>
+        <source>Up to %1p · %2 Mbps</source>
+        <translation>最高 %1p · %2 Mbps</translation>
+    </message>
+</context>
+<context>
     <name>PlayerView</name>
+    <message>
+        <source>Video Quality: %1</source>
+        <translation>画质：%1</translation>
+    </message>
+    <message>
+        <source>%1p</source>
+        <translation>%1p</translation>
+    </message>
+    <message>
+        <source>Default quality unavailable. Playing original quality.</source>
+        <translation>服务器无法提供默认画质，已切换为原画。</translation>
+    </message>
+    <message>
+        <source>The server could not provide this quality.</source>
+        <translation>服务器无法提供此档画质。</translation>
+    </message>
+    <message>
+        <source>The transcoded stream could not be played. Choose another quality or Original.</source>
+        <translation>转码流播放失败，请切换到其他画质或原画。</translation>
+    </message>
     <message>
         <source>Hide Subtitles</source>
         <translation>不显示字幕</translation>
@@ -2085,6 +2224,10 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
         <translation>关闭字幕</translation>
     </message>
     <message>
+        <source>No subtitle track</source>
+        <translation>不启用字幕轨道</translation>
+    </message>
+    <message>
         <source>Subtitle %1</source>
         <translation>字幕 %1</translation>
     </message>
@@ -2220,10 +2363,42 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
         <source>The live stream ended. Open the channel again.</source>
         <translation>直播流已结束，请重新打开频道。</translation>
     </message>
+    <message>
+        <source>Video Quality</source>
+        <translation>画质</translation>
+    </message>
+    <message>
+        <source>mpv Information</source>
+        <translation>mpv 信息</translation>
+    </message>
+    <message>
+        <source>Render Backend</source>
+        <translation>渲染后端</translation>
+    </message>
+    <message>
+        <source>mpv Version</source>
+        <translation>mpv 版本</translation>
+    </message>
+    <message>
+        <source>Decoder Priority</source>
+        <translation>解码器优先级</translation>
+    </message>
+    <message>
+        <source>Video Sync Mode</source>
+        <translation>视频同步模式</translation>
+    </message>
+    <message>
+        <source>Active Shaders</source>
+        <translation>已应用的着色器</translation>
+    </message>
 </context>
 
 <context>
     <name>SettingsView</name>
+    <message>
+        <source> Plugins</source>
+        <translation> 插件</translation>
+    </message>
     <message>
         <source>Settings</source>
         <translation>设置</translation>
@@ -2247,6 +2422,153 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
     <message>
         <source> About</source>
         <translation> 关于</translation>
+    </message>
+</context>
+
+<context>
+    <name>PagePlugins</name>
+    <message>
+        <source>Enable %1</source>
+        <translation>启用%1</translation>
+    </message>
+    <message>
+        <source>Playback changes apply when you open a new player.</source>
+        <translation>下次打开播放器时应用此更改。</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>插件</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>已安装</translation>
+    </message>
+    <message>
+        <source>AI subtitles</source>
+        <translation>AI 字幕</translation>
+    </message>
+    <message>
+        <source>Not installed</source>
+        <translation>未安装</translation>
+    </message>
+    <message>
+        <source>Place qEmbyAiSubtitles in the application's plugin folder and restart qEmby.</source>
+        <translation>将 qEmbyAiSubtitles 放入应用的插件目录，然后重启 qEmby。</translation>
+    </message>
+    <message>
+        <source>This plugin has no settings.</source>
+        <translation>此插件没有可配置的设置。</translation>
+    </message>
+    <message>
+        <source>Translate existing subtitles or create them from speech using online or local recognition.</source>
+        <translation>翻译已有字幕，或通过在线、本地语音识别生成字幕。</translation>
+    </message>
+</context>
+<context>
+    <name>WhisperRuntimeSettings</name>
+    <message>
+        <source>Whisper runtime</source>
+        <translation>Whisper 运行时</translation>
+    </message>
+    <message>
+        <source>With the CUDA runtime installed, local recognition prefers a supported NVIDIA GPU and falls back to the CPU with automatic thread allocation.</source>
+        <translation>安装 CUDA 运行时后优先使用兼容的 NVIDIA 显卡。加速失败时尝试回退到 CPU，并自动分配线程。</translation>
+    </message>
+    <message>
+        <source>Whisper backend</source>
+        <translation>Whisper 后端</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>CPU</translation>
+    </message>
+    <message>
+        <source>NVIDIA CUDA 12.4 (recommended)</source>
+        <translation>NVIDIA CUDA 12.4（推荐）</translation>
+    </message>
+    <message>
+        <source>Installed · %1 · %2</source>
+        <translation>已安装 · %1 · %2</translation>
+    </message>
+    <message>
+        <source>Incomplete installation · %1</source>
+        <translation>安装不完整 · %1</translation>
+    </message>
+    <message>
+        <source>NVIDIA CUDA 12.4</source>
+        <translation>NVIDIA CUDA 12.4</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation>检查更新</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>正在检查更新…</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Delete Whisper runtime</source>
+        <translation>删除 Whisper 运行时</translation>
+    </message>
+    <message>
+        <source>Delete the %1 runtime? Downloaded models will be kept.</source>
+        <translation>要删除 %1 运行时吗？已下载的模型会保留。</translation>
+    </message>
+    <message>
+        <source>Whisper is in use. Close all qEmby instances, then reopen qEmby and delete it before starting local recognition.</source>
+        <translation>Whisper 正在使用。请关闭所有 qEmby 实例，重新打开后在启动本地识别前删除。</translation>
+    </message>
+    <message>
+        <source>Could not delete the Whisper runtime. Try again.</source>
+        <translation>无法删除 Whisper 运行时，请重试。</translation>
+    </message>
+    <message>
+        <source>Could not check for Whisper runtime updates. Try again.</source>
+        <translation>无法检查 Whisper 运行时更新，请重试。</translation>
+    </message>
+    <message>
+        <source>No newer official release was found for this Whisper package.</source>
+        <translation>未找到此 Whisper 安装包的更新版本。</translation>
+    </message>
+    <message>
+        <source>Official Whisper %1 is available. A compatible qEmby update is required to install it.</source>
+        <translation>官方已发布 Whisper %1。请更新到支持该版本的 qEmby 后安装。</translation>
+    </message>
+    <message>
+        <source>Ready to install · %1 · %2</source>
+        <translation>待安装 · %1 · %2</translation>
+    </message>
+    <message>
+        <source>Downloading the Whisper runtime…</source>
+        <translation>正在下载 Whisper 运行时…</translation>
+    </message>
+    <message>
+        <source>Downloading the %1 runtime · %2%</source>
+        <translation>正在下载 %1 运行时 · %2%</translation>
+    </message>
+    <message>
+        <source>Verifying and installing the Whisper runtime…</source>
+        <translation>正在校验并安装 Whisper 运行时…</translation>
+    </message>
+    <message>
+        <source>Installed · %1. Restart qEmby to use the runtime.</source>
+        <translation>已安装 · %1。重启 qEmby 后使用此运行时。</translation>
+    </message>
+    <message>
+        <source>Could not install the Whisper runtime. Try again.</source>
+        <translation>无法安装 Whisper 运行时，请重试。</translation>
+    </message>
+    <message>
+        <source>Install runtime</source>
+        <translation>安装运行时</translation>
     </message>
 </context>
 
@@ -2723,6 +3045,46 @@ This will remove the current log and rotated backups. This action cannot be undo
     <message>
         <source>Rendering backend used by the player engine</source>
         <translation>播放引擎使用的渲染后端</translation>
+    </message>
+    <message>
+        <source>Configure…</source>
+        <translation>配置…</translation>
+    </message>
+    <message>
+        <source>Configure decoder priority and software fallback</source>
+        <translation>配置解码器优先级和软件解码回退</translation>
+    </message>
+    <message>
+        <source>Rendering GPU</source>
+        <translation>渲染 GPU</translation>
+    </message>
+    <message>
+        <source>The GPU preference applies after restarting qEmby</source>
+        <translation>重启 qEmby 后应用 GPU 偏好</translation>
+    </message>
+    <message>
+        <source>Power Saving</source>
+        <translation>节能</translation>
+    </message>
+    <message>
+        <source>High Performance</source>
+        <translation>高性能</translation>
+    </message>
+    <message>
+        <source>OpenGL</source>
+        <translation>OpenGL</translation>
+    </message>
+    <message>
+        <source>Direct3D 11</source>
+        <translation>Direct3D 11</translation>
+    </message>
+    <message>
+        <source>Video Rendering Backend</source>
+        <translation>视频渲染后端</translation>
+    </message>
+    <message>
+        <source>The selected backend applies after restarting qEmby</source>
+        <translation>重启 qEmby 后应用所选渲染后端</translation>
     </message>
 </context>
 
@@ -3348,12 +3710,12 @@ Release notes:
         <translation>加载剧集失败</translation>
     </message>
     <message>
-        <source>▶ Play</source>
-        <translation>▶ 播放</translation>
+        <source>Play</source>
+        <translation>播放</translation>
     </message>
     <message>
-        <source>▶ Continue E%1</source>
-        <translation>▶ 继续播放 第%1集</translation>
+        <source>Continue E%1</source>
+        <translation>继续播放 第%1集</translation>
     </message>
     <message>
         <source>0 Episodes</source>
@@ -3378,6 +3740,10 @@ Release notes:
     <message>
         <source>OpenGL rendering initialization failed.</source>
         <translation>OpenGL 渲染初始化失败。</translation>
+    </message>
+    <message>
+        <source>Direct3D 11 rendering initialization failed.</source>
+        <translation>Direct3D 11 渲染初始化失败。</translation>
     </message>
 </context>
 
@@ -3484,14 +3850,6 @@ Release notes:
         <translation>减少页面过渡和悬停动画以提升性能</translation>
     </message>
     <message>
-        <source>Snapshot Navigation</source>
-        <translation>截图导航模式</translation>
-    </message>
-    <message>
-        <source>Use static screenshots during page transitions for smoother animation on complex views</source>
-        <translation>页面切换时使用静态截图替代实时渲染，提升复杂视图的过渡流畅度</translation>
-    </message>
-    <message>
         <source>Enable Search History</source>
         <translation>启用搜索记录</translation>
     </message>
@@ -3546,6 +3904,30 @@ This action cannot be undone.</source>
     <message>
         <source>Auto</source>
         <translation>自动</translation>
+    </message>
+    <message>
+        <source>Auto (copy-back, default)</source>
+        <translation>自动（回拷，默认）</translation>
+    </message>
+    <message>
+        <source>Auto (allow direct decoding)</source>
+        <translation>自动（允许直接解码）</translation>
+    </message>
+    <message>
+        <source>VideoToolbox</source>
+        <translation>VideoToolbox</translation>
+    </message>
+    <message>
+        <source>VA-API</source>
+        <translation>VA-API</translation>
+    </message>
+    <message>
+        <source>NVDEC (NVIDIA)</source>
+        <translation>NVDEC（NVIDIA）</translation>
+    </message>
+    <message>
+        <source>Configured (%1)</source>
+        <translation>已配置（%1）</translation>
     </message>
     <message>
         <source>D3D11VA</source>
@@ -3844,6 +4226,14 @@ This action cannot be undone.</source>
         <translation>在独立的分离窗口中打开视频</translation>
     </message>
     <message>
+        <source>Keep video aspect ratio when resizing</source>
+        <translation>拖动窗口时保持视频宽高比</translation>
+    </message>
+    <message>
+        <source>Drag a window edge or corner to resize both dimensions to match the current video</source>
+        <translation>拖动窗口边缘或四角时，宽度和高度按当前视频比例联动</translation>
+    </message>
+    <message>
         <source>Volume Normalization</source>
         <translation>音量标准化</translation>
     </message>
@@ -3952,8 +4342,8 @@ This action cannot be undone.</source>
         <translation>URL路径替换 每行一条规则：源路径 =&gt; 目标路径</translation>
     </message>
     <message>
-        <source>e.g., http://192.168.2.1:19798/path/ =&gt; W:/mount/</source>
-        <translation>例如 http://192.168.2.1:19798/path/ =&gt; W:/mount/</translation>
+        <source>e.g., http:
+        <translation>例如 http:
     </message>
 </context>
 
@@ -8284,6 +8674,10 @@ Size: %5</source>
 <context>
     <name>PlayerView</name>
     <message>
+        <source>AI subtitles</source>
+        <translation>AI 字幕</translation>
+    </message>
+    <message>
         <source>Danmaku</source>
         <translation>弹幕</translation>
     </message>
@@ -8473,10 +8867,134 @@ Comments: %4</source>
         <source>Danmaku Hidden</source>
         <translation>弹幕已隐藏</translation>
     </message>
+    <message>
+        <source>ASS danmaku is unavailable with the current mpv subtitle settings.</source>
+        <translation>当前 mpv 字幕设置无法同时显示 ASS 弹幕，已优先保留内容字幕。</translation>
+    </message>
 </context>
 
 <context>
     <name>PlayerDanmakuIdentifyDialog</name>
+    <message>
+        <source>In use</source>
+        <translation>使用中</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>详情</translation>
+    </message>
+    <message>
+        <source>%1 matches</source>
+        <translation>%1 项结果</translation>
+    </message>
+    <message>
+        <source>1 match</source>
+        <translation>1 项结果</translation>
+    </message>
+    <message>
+        <source>%1 servers</source>
+        <translation>%1 个服务器</translation>
+    </message>
+    <message>
+        <source>1 server</source>
+        <translation>1 个服务器</translation>
+    </message>
+    <message>
+        <source>%1 of %2 matches</source>
+        <translation>显示 %1 / %2 项结果</translation>
+    </message>
+    <message>
+        <source>Back to results</source>
+        <translation>返回结果</translation>
+    </message>
+    <message>
+        <source>Comments</source>
+        <translation>弹幕条数</translation>
+    </message>
+    <message>
+        <source>Episode</source>
+        <translation>剧集</translation>
+    </message>
+    <message>
+        <source>Episode %1</source>
+        <translation>第 %1 集</translation>
+    </message>
+    <message>
+        <source>File hash</source>
+        <translation>文件哈希</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>文件名</translation>
+    </message>
+    <message>
+        <source>File path</source>
+        <translation>文件路径</translation>
+    </message>
+    <message>
+        <source>Filter results</source>
+        <translation>筛选结果</translation>
+    </message>
+    <message>
+        <source>Match score</source>
+        <translation>匹配分数</translation>
+    </message>
+    <message>
+        <source>Matched by</source>
+        <translation>匹配方式</translation>
+    </message>
+    <message>
+        <source>No matches for this filter. Clear it to see all results.</source>
+        <translation>没有符合筛选条件的结果。清除筛选可查看全部。</translation>
+    </message>
+    <message>
+        <source>No matches found. Try another title or keyword.</source>
+        <translation>未找到匹配的弹幕，试试其他片名或关键词。</translation>
+    </message>
+    <message>
+        <source>Now playing · %1</source>
+        <translation>正在播放 · %1</translation>
+    </message>
+    <message>
+        <source>Provider</source>
+        <translation>来源类型</translation>
+    </message>
+    <message>
+        <source>Provider suggestion</source>
+        <translation>服务端推荐</translation>
+    </message>
+    <message>
+        <source>S%1E%2</source>
+        <translation>S%1E%2</translation>
+    </message>
+    <message>
+        <source>Search failed. Try again.</source>
+        <translation>搜索失败，请重新搜索。</translation>
+    </message>
+    <message>
+        <source>Search results</source>
+        <translation>搜索结果</translation>
+    </message>
+    <message>
+        <source>Season %1</source>
+        <translation>第 %1 季</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>来源</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>来源编号</translation>
+    </message>
+    <message>
+        <source>Title search</source>
+        <translation>标题搜索</translation>
+    </message>
+    <message>
+        <source>TMDB ID</source>
+        <translation>TMDB 编号</translation>
+    </message>
     <message>
         <source>LogVar / danmu_api</source>
         <translation>LogVar / danmu_api</translation>
@@ -8630,6 +9148,18 @@ Comments: %4</source>
         <translation>在结果中筛选（标题、系列、服务器）</translation>
     </message>
     <message>
+        <source>Filter by danmaku source</source>
+        <translation>按弹幕来源筛选</translation>
+    </message>
+    <message>
+        <source>All sources</source>
+        <translation>全部来源</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
+    </message>
+    <message>
         <source>Showing %1 of %2 matches for &quot;%3&quot;</source>
         <translation>已筛选出 %1 / %2 条匹配「%3」的结果</translation>
     </message>
@@ -8641,6 +9171,10 @@ Comments: %4</source>
 
 <context>
     <name>PlayerDanmakuSettingsDialog</name>
+    <message>
+        <source>Add a keyword and press Enter</source>
+        <translation>输入关键词，按回车添加</translation>
+    </message>
     <message>
         <source>Danmaku Settings</source>
         <translation>弹幕设置</translation>
@@ -9362,12 +9896,36 @@ Address: %2</source>
         <translation>在这段时间内复用在线匹配结果、已缓存的弹幕数据和生成的 ASS 文件</translation>
     </message>
     <message>
+        <source>6 Hours</source>
+        <translation>6 小时</translation>
+    </message>
+    <message>
+        <source>12 Hours</source>
+        <translation>12 小时</translation>
+    </message>
+    <message>
+        <source>1 Day</source>
+        <translation>1 天</translation>
+    </message>
+    <message>
+        <source>3 Days</source>
+        <translation>3 天</translation>
+    </message>
+    <message>
+        <source>7 Days</source>
+        <translation>7 天</translation>
+    </message>
+    <message>
         <source>Clear Danmaku Cache</source>
         <translation>清理弹幕缓存</translation>
     </message>
     <message>
         <source>Remove cached online matches, cached comment payloads, and generated ASS files</source>
         <translation>移除已缓存的在线匹配结果、弹幕数据和生成的 ASS 文件</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>清理</translation>
     </message>
     <message>
         <source>Danmaku cache cleared</source>
@@ -9389,6 +9947,10 @@ Address: %2</source>
 
 <context>
     <name>PlayerSubtitleSettingsDialog</name>
+    <message>
+        <source>ABC · 中文字符</source>
+        <translation>ABC · 中文字符</translation>
+    </message>
     <message>
         <source>Auto</source>
         <translation>自动</translation>
@@ -9433,6 +9995,54 @@ Address: %2</source>
         <source>Shadow Offset</source>
         <translation>阴影偏移</translation>
     </message>
+    <message>
+        <source>Appearance</source>
+        <translation>外观</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>字体</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>字号</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>缩放</translation>
+    </message>
+    <message>
+        <source>Outline</source>
+        <translation>描边宽度</translation>
+    </message>
+    <message>
+        <source>Shadow</source>
+        <translation>阴影偏移</translation>
+    </message>
+    <message>
+        <source>Timing and placement</source>
+        <translation>时间与位置</translation>
+    </message>
+    <message>
+        <source>Delay</source>
+        <translation>字幕延迟</translation>
+    </message>
+    <message>
+        <source>Position</source>
+        <translation>垂直位置</translation>
+    </message>
+    <message>
+        <source>ASS Subtitles</source>
+        <translation>ASS 字幕</translation>
+    </message>
+    <message>
+        <source>Override ASS Styles</source>
+        <translation>覆盖 ASS 样式</translation>
+    </message>
+    <message>
+        <source>The selected mode controls which styles apply. mpv.conf takes priority.</source>
+        <translation>所选模式决定哪些样式生效。mpv.conf 优先。</translation>
+    </message>
 </context>
 
 <context>
@@ -9468,6 +10078,22 @@ Address: %2</source>
     <message>
         <source>Choose whether recent movies and season or episode switching appear in the right sidebar or the bottom HUD</source>
         <translation>选择最近电影与电视剧季集切换显示在右侧边栏还是底部 HUD</translation>
+    </message>
+    <message>
+        <source>Override ASS Subtitle Styles</source>
+        <translation>覆盖 ASS 字幕样式</translation>
+    </message>
+    <message>
+        <source>Keep native ASS effects and styles by default; enable to apply custom subtitle settings (mpv.conf takes highest priority)</source>
+        <translation>默认保留 ASS 原生特效与样式；开启后可对 ASS 字幕应用自定义字幕设置（mpv.conf 优先级最高）</translation>
+    </message>
+    <message>
+        <source>ASS Override Mode</source>
+        <translation>ASS 覆盖模式</translation>
+    </message>
+    <message>
+        <source>Choose how custom subtitle settings override ASS subtitles when enabled</source>
+        <translation>选择开启后自定义字幕设置覆盖 ASS 字幕的方式</translation>
     </message>
 </context>
 
@@ -10362,6 +10988,14 @@ This cannot be undone.</source>
 <context>
     <name>PagePlayer</name>
     <message>
+        <source>Default Video Quality</source>
+        <translation>默认画质</translation>
+    </message>
+    <message>
+        <source>Quality used when starting on-demand videos in the built-in player</source>
+        <translation>内置播放器开始播放点播视频时使用的画质</translation>
+    </message>
+    <message>
         <source>Default Playback Speed</source>
         <translation>默认播放速度</translation>
     </message>
@@ -10511,6 +11145,1808 @@ This cannot be undone.</source>
     <message>
         <source>Follow default</source>
         <translation>跟随默认</translation>
+    </message>
+</context>
+<context>
+    <name>PlayerOverlayDialog</name>
+    <message>
+        <source>Changes are saved automatically.</source>
+        <translation>更改会自动保存。</translation>
+    </message>
+    <message>
+        <source>Reset %1 to default</source>
+        <translation>将%1恢复为默认值</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleOptionSlider</name>
+    <message>
+        <source>%1 – %2</source>
+        <translation>%1 – %2</translation>
+    </message>
+</context>
+<context>
+    <name>ModernTagInput</name>
+    <message>
+        <source>Type &amp; Enter...</source>
+        <translation>输入后按回车添加</translation>
+    </message>
+    <message>
+        <source>Clear all</source>
+        <translation>全部清除</translation>
+    </message>
+    <message>
+        <source>Presets</source>
+        <translation>选项</translation>
+    </message>
+    <message>
+        <source>Search...</source>
+        <translation>搜索…</translation>
+    </message>
+    <message>
+        <source>No matching keywords</source>
+        <translation>没有匹配的关键词</translation>
+    </message>
+</context>
+<context>
+    <name>AiSubtitleSettings</name>
+    <message>
+        <source>Online translation providers</source>
+        <translation>在线翻译提供商</translation>
+    </message>
+    <message>
+        <source>Subtitle management</source>
+        <translation>字幕管理</translation>
+    </message>
+    <message>
+        <source>Manage…</source>
+        <translation>管理…</translation>
+    </message>
+    <message>
+        <source>Generated subtitles</source>
+        <translation>生成字幕</translation>
+    </message>
+    <message>
+        <source>Browse and delete saved subtitle intervals by media.</source>
+        <translation>按媒体查看和删除已保存的字幕片段。</translation>
+    </message>
+    <message>
+        <source>Local speech recognition</source>
+        <translation>本地语音识别</translation>
+    </message>
+    <message>
+        <source>Install the Whisper runtime above, then restart qEmby to manage local models.</source>
+        <translation>安装上方的 Whisper 运行时，重启 qEmby 后即可管理本地模型。</translation>
+    </message>
+    <message>
+        <source>Add provider</source>
+        <translation>添加提供商</translation>
+    </message>
+    <message>
+        <source>Translation providers</source>
+        <translation>翻译提供商</translation>
+    </message>
+    <message>
+        <source>Enable one provider to use it for AI subtitles.</source>
+        <translation>启用一个提供商，为 AI 字幕翻译对白。</translation>
+    </message>
+    <message>
+        <source>Enable subtitles</source>
+        <translation>字幕开启</translation>
+    </message>
+    <message>
+        <source>Send subtitle or transcribed dialogue to the selected provider for translation.</source>
+        <translation>将字幕或本机识别出的对白发送给所选提供商翻译。</translation>
+    </message>
+    <message>
+        <source>System language</source>
+        <translation>跟随系统语言</translation>
+    </message>
+    <message>
+        <source>Simplified Chinese</source>
+        <translation>简体中文</translation>
+    </message>
+    <message>
+        <source>Traditional Chinese</source>
+        <translation>繁体中文</translation>
+    </message>
+    <message>
+        <source>English</source>
+        <translation>英语</translation>
+    </message>
+    <message>
+        <source>Japanese</source>
+        <translation>日语</translation>
+    </message>
+    <message>
+        <source>Korean</source>
+        <translation>韩语</translation>
+    </message>
+    <message>
+        <source>French</source>
+        <translation>法语</translation>
+    </message>
+    <message>
+        <source>German</source>
+        <translation>德语</translation>
+    </message>
+    <message>
+        <source>Spanish</source>
+        <translation>西班牙语</translation>
+    </message>
+    <message>
+        <source>Translate into</source>
+        <translation>字幕目标语言</translation>
+    </message>
+    <message>
+        <source>Local</source>
+        <translation>本地</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>在线</translation>
+    </message>
+    <message>
+        <source>Speech recognition model</source>
+        <translation>语音识别模型</translation>
+    </message>
+    <message>
+        <source>Choose how to recognize speech when the video has no text subtitles.</source>
+        <translation>选择影片没有可用文本字幕时的语音识别方式。</translation>
+    </message>
+    <message>
+        <source>Online speech recognition</source>
+        <translation>在线语音识别</translation>
+    </message>
+    <message>
+        <source>Configure…</source>
+        <translation>配置…</translation>
+    </message>
+    <message>
+        <source>%1 · Audio clips are sent to this service in online mode.</source>
+        <translation>%1 · 在线模式下会向此服务发送音频片段。</translation>
+    </message>
+    <message>
+        <source>%1 · Setup required</source>
+        <translation>%1 · 待配置</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Enable %1</source>
+        <translation>启用 %1</translation>
+    </message>
+    <message>
+        <source>Remove provider</source>
+        <translation>移除提供商</translation>
+    </message>
+    <message>
+        <source>Remove %1 and its saved API key?</source>
+        <translation>要移除 %1 及其已保存的 API 密钥吗？</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>This plugin build does not provide local speech recognition.</source>
+        <translation>当前插件版本不提供本地语音识别。</translation>
+    </message>
+</context>
+<context>
+    <name>AiProvider</name>
+    <message>
+        <source>Local offline translation (Hy-MT)</source>
+        <translation>本地离线翻译（Hy-MT）</translation>
+    </message>
+    <message>
+        <source>Enter a local llama-server URL, for example http:
+        <translation>请输入本机 llama-server 地址，例如 http:
+    </message>
+    <message>
+        <source>Enter a valid API base URL.</source>
+        <translation>请输入有效的 API 基础地址。</translation>
+    </message>
+    <message>
+        <source>Enter the provider's API key under Settings → Plugins → AI subtitles.</source>
+        <translation>请在「设置 → 插件 → AI 字幕」填写供应商的 API 密钥。</translation>
+    </message>
+    <message>
+        <source>Enter a provider name and model ID.</source>
+        <translation>请填写提供商名称和模型 ID。</translation>
+    </message>
+    <message>
+        <source>OpenAI</source>
+        <translation>OpenAI</translation>
+    </message>
+    <message>
+        <source>DeepSeek</source>
+        <translation>DeepSeek</translation>
+    </message>
+    <message>
+        <source>Qwen (Alibaba Cloud)</source>
+        <translation>通义千问（阿里云百炼）</translation>
+    </message>
+    <message>
+        <source>Google Gemini</source>
+        <translation>Google Gemini</translation>
+    </message>
+    <message>
+        <source>Anthropic</source>
+        <translation>Anthropic</translation>
+    </message>
+    <message>
+        <source>Ollama</source>
+        <translation>Ollama</translation>
+    </message>
+    <message>
+        <source>Custom (OpenAI compatible)</source>
+        <translation>自定义（兼容 OpenAI）</translation>
+    </message>
+</context>
+<context>
+    <name>AiSubtitleTranslator</name>
+    <message>
+        <source>The provider returned an invalid model list. You can enter a model ID manually.</source>
+        <translation>提供商返回的模型列表格式无效，可手动填写模型 ID。</translation>
+    </message>
+    <message>
+        <source>Could not fetch models (HTTP %1). You can enter a model ID manually.</source>
+        <translation>模型列表获取失败（HTTP %1），可手动填写模型 ID。</translation>
+    </message>
+    <message>
+        <source>Could not reach the provider. You can enter a model ID manually.</source>
+        <translation>无法连接提供商，可手动填写模型 ID。</translation>
+    </message>
+    <message>
+        <source>AI translation failed (HTTP %1). Check the provider, model and API key.</source>
+        <translation>AI 翻译失败（HTTP %1），请检查提供商、模型和 API 密钥。</translation>
+    </message>
+    <message>
+        <source>Could not reach the AI provider.</source>
+        <translation>无法连接 AI 提供商。</translation>
+    </message>
+    <message>
+        <source>The AI provider returned no translated text.</source>
+        <translation>AI 提供商未返回译文。</translation>
+    </message>
+</context>
+<context>
+    <name>SpeechRecognition</name>
+    <message>
+        <source>Could not read the selected audio track for speech recognition.</source>
+        <translation>语音识别无法读取所选音轨。</translation>
+    </message>
+    <message>
+        <source>Could not load the Whisper model. Select a compatible GGML model under Settings → Plugins → AI subtitles.</source>
+        <translation>无法加载 Whisper 模型。请在「设置 → 插件 → AI 字幕」选择兼容的 GGML 模型。</translation>
+    </message>
+    <message>
+        <source>The local speech recognizer could not transcribe this audio.</source>
+        <translation>本地语音识别引擎无法转写这段音频。</translation>
+    </message>
+</context>
+<context>
+    <name>PlayerAiSubtitleController</name>
+    <message>
+        <source>Original subtitle text</source>
+        <translation>字幕原文</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>在线</translation>
+    </message>
+    <message>
+        <source>Whisper</source>
+        <translation>Whisper</translation>
+    </message>
+    <message>
+        <source>AI speech transcription · %1 · %2</source>
+        <translation>AI 语音转写 · %1 · %2</translation>
+    </message>
+    <message>
+        <source>AI subtitle translation</source>
+        <translation>AI 字幕翻译</translation>
+    </message>
+    <message>
+        <source>Waiting for audio</source>
+        <translation>等待音频</translation>
+    </message>
+    <message>
+        <source>Cached through %1 s</source>
+        <translation>已读取缓存至 %1 秒</translation>
+    </message>
+    <message>
+        <source>Capturing %1–%2 s</source>
+        <translation>正在采集 %1–%2 秒</translation>
+    </message>
+    <message>
+        <source>Recognizing %1–%2 s</source>
+        <translation>正在识别 %1–%2 秒</translation>
+    </message>
+    <message>
+        <source>Retry %1 of 2</source>
+        <translation>准备重试（%1/2）</translation>
+    </message>
+    <message>
+        <source>Recognition failed</source>
+        <translation>识别失败</translation>
+    </message>
+    <message>
+        <source>Processed through %1 s</source>
+        <translation>已处理至 %1 秒</translation>
+    </message>
+    <message>
+        <source>Floating subtitle settings</source>
+        <translation>浮窗字幕设置</translation>
+    </message>
+    <message>
+        <source>AI subtitle preview</source>
+        <translation>AI 字幕预览</translation>
+    </message>
+    <message>
+        <source>Audio %1 · Online %2</source>
+        <translation>音轨 %1 · 在线 %2</translation>
+    </message>
+    <message>
+        <source>Audio %1 · Whisper %2</source>
+        <translation>音轨 %1 · Whisper %2</translation>
+    </message>
+    <message>
+        <source>Subtitle %1 · Translate to %2</source>
+        <translation>字幕轨 %1 · 直译为 %2</translation>
+    </message>
+    <message>
+        <source>Drag this window to position AI subtitles</source>
+        <translation>拖动浮窗调整 AI 字幕位置</translation>
+    </message>
+    <message>
+        <source>Open Settings → Plugins → AI subtitles to install Whisper or select Online.</source>
+        <translation>请在「设置 → 插件 → AI 字幕」安装 Whisper，或选择「在线」。</translation>
+    </message>
+    <message>
+        <source>The player could not capture buffered audio for recognition.</source>
+        <translation>播放器无法从缓冲区提取用于识别的音频。</translation>
+    </message>
+    <message>
+        <source>Enable a translation provider under Settings → Plugins → AI subtitles.</source>
+        <translation>请在「设置 → 插件 → AI 字幕」启用翻译供应商。</translation>
+    </message>
+    <message>
+        <source>Download or select a Whisper model under Settings → Plugins → AI subtitles.</source>
+        <translation>请在「设置 → 插件 → AI 字幕」下载或选择 Whisper 模型。</translation>
+    </message>
+</context>
+<context>
+    <name>OnlineSpeechClient</name>
+    <message>
+        <source>Online speech recognition failed (HTTP %1).</source>
+        <translation>在线语音识别失败（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Could not reach the speech recognition service.</source>
+        <translation>无法连接语音识别服务。</translation>
+    </message>
+    <message>
+        <source>The service returned an invalid speech recognition response.</source>
+        <translation>服务返回了无效的语音识别响应。</translation>
+    </message>
+</context>
+<context>
+    <name>SpeechProvider</name>
+    <message>
+        <source>DeepSeek</source>
+        <translation>DeepSeek</translation>
+    </message>
+    <message>
+        <source>OpenAI</source>
+        <translation>OpenAI</translation>
+    </message>
+    <message>
+        <source>Custom (OpenAI compatible)</source>
+        <translation>自定义（兼容 OpenAI）</translation>
+    </message>
+    <message>
+        <source>Enter a valid transcription API URL.</source>
+        <translation>请输入有效的语音转写 API 地址。</translation>
+    </message>
+    <message>
+        <source>Enter a transcription model ID.</source>
+        <translation>请输入语音转写模型 ID。</translation>
+    </message>
+    <message>
+        <source>The inherited API key is unavailable for this address. Choose another key source.</source>
+        <translation>继承的 API 密钥无法用于此地址。请选择其他密钥来源。</translation>
+    </message>
+    <message>
+        <source>Configure an API key in the online speech settings.</source>
+        <translation>请在在线语音识别设置中配置 API 密钥。</translation>
+    </message>
+</context>
+<context>
+    <name>SpeechProviderDialog</name>
+    <message>
+        <source>Online speech recognition</source>
+        <translation>在线语音识别</translation>
+    </message>
+    <message>
+        <source>For example, %1</source>
+        <translation>例如 %1</translation>
+    </message>
+    <message>
+        <source>Speech service</source>
+        <translation>语音识别服务</translation>
+    </message>
+    <message>
+        <source>Transcription API URL</source>
+        <translation>语音转写 API 地址</translation>
+    </message>
+    <message>
+        <source>Transcription model</source>
+        <translation>语音转写模型</translation>
+    </message>
+    <message>
+        <source>API key source</source>
+        <translation>API 密钥来源</translation>
+    </message>
+    <message>
+        <source>API key</source>
+        <translation>API 密钥</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Optional for custom services</source>
+        <translation>自定义服务可留空</translation>
+    </message>
+    <message>
+        <source>Could not encrypt and save the API key.</source>
+        <translation>无法加密保存 API 密钥。</translation>
+    </message>
+    <message>
+        <source>Separate API key</source>
+        <translation>单独填写 API 密钥</translation>
+    </message>
+    <message>
+        <source>Inherit from %1</source>
+        <translation>继承自 %1</translation>
+    </message>
+    <message>
+        <source>Inherited key unavailable</source>
+        <translation>继承的密钥不可用</translation>
+    </message>
+    <message>
+        <source>Keys can be inherited from a saved provider with the same API origin.</source>
+        <translation>可以继承同一 API 来源的已保存提供商密钥。</translation>
+    </message>
+</context>
+<context>
+    <name>AiProviderDialog</name>
+    <message>
+        <source>Add provider</source>
+        <translation>添加提供商</translation>
+    </message>
+    <message>
+        <source>Edit provider</source>
+        <translation>编辑提供商</translation>
+    </message>
+    <message>
+        <source>Select or enter a model ID</source>
+        <translation>选择或输入模型 ID</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>拉取模型</translation>
+    </message>
+    <message>
+        <source>Provider type</source>
+        <translation>提供商类型</translation>
+    </message>
+    <message>
+        <source>Provider name</source>
+        <translation>提供商名称</translation>
+    </message>
+    <message>
+        <source>API base URL</source>
+        <translation>API 基础地址</translation>
+    </message>
+    <message>
+        <source>API key</source>
+        <translation>API 密钥</translation>
+    </message>
+    <message>
+        <source>Show API key</source>
+        <translation>显示 API 密钥</translation>
+    </message>
+    <message>
+        <source>Hide API key</source>
+        <translation>隐藏 API 密钥</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>模型</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>测试连接</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>No models were returned. Enter a model ID manually.</source>
+        <translation>服务未返回模型列表，可手动填写模型 ID。</translation>
+    </message>
+    <message>
+        <source>Available models: %1</source>
+        <translation>可用模型：%1 个</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>正在测试连接…</translation>
+    </message>
+    <message>
+        <source>Hello, welcome back.</source>
+        <translation>你好，欢迎回来。</translation>
+    </message>
+    <message>
+        <source>Test translation: %1</source>
+        <translation>测试译文：%1</translation>
+    </message>
+    <message>
+        <source>Could not encrypt and save the API key.</source>
+        <translation>无法加密保存 API 密钥。</translation>
+    </message>
+    <message>
+        <source>Fetching models…</source>
+        <translation>正在拉取模型列表…</translation>
+    </message>
+</context>
+<context>
+    <name>WhisperModelSettings</name>
+    <message>
+        <source>%1 · memory estimate %2</source>
+        <translation>%1 · 参考内存 %2</translation>
+    </message>
+    <message>
+        <source>Lightest model, prioritizes speed</source>
+        <translation>最轻量的模型，优先考虑识别速度</translation>
+    </message>
+    <message>
+        <source>Recommended starting model for playback</source>
+        <translation>播放时建议先用此模型</translation>
+    </message>
+    <message>
+        <source>Try when Base is inaccurate</source>
+        <translation>Base 识别不准时可尝试</translation>
+    </message>
+    <message>
+        <source>Prioritizes accuracy and needs more processing time</source>
+        <translation>侧重识别准确度，处理时间更长</translation>
+    </message>
+    <message>
+        <source>Faster transcription than Large v3</source>
+        <translation>转写比 Large v3 更快</translation>
+    </message>
+    <message>
+        <source>For higher accuracy when slower subtitles are acceptable</source>
+        <translation>适合优先考虑准确度、能接受较长字幕等待时使用</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Delete local model</source>
+        <translation>删除本地模型</translation>
+    </message>
+    <message>
+        <source>Permanently delete %1 from this location?
+%2</source>
+        <translation>要永久删除此位置的 %1 吗？
+%2</translation>
+    </message>
+    <message>
+        <source>Could not delete the model. Check that the file is available and writable.</source>
+        <translation>无法删除模型。请检查文件是否存在及是否有删除权限。</translation>
+    </message>
+    <message>
+        <source>Model save location</source>
+        <translation>模型保存位置</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>打开文件夹</translation>
+    </message>
+    <message>
+        <source>Could not open the model folder.</source>
+        <translation>无法打开模型文件夹。</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>选择文件夹…</translation>
+    </message>
+    <message>
+        <source>Restore default</source>
+        <translation>恢复默认</translation>
+    </message>
+    <message>
+        <source>Current model</source>
+        <translation>当前模型</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>选择文件…</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>下载</translation>
+    </message>
+    <message>
+        <source>Downloading (%1%)</source>
+        <translation>下载中（%1%）</translation>
+    </message>
+    <message>
+        <source>No model selected</source>
+        <translation>未选择模型</translation>
+    </message>
+    <message>
+        <source>File unavailable: %1</source>
+        <translation>文件不可用：%1</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>已启用</translation>
+    </message>
+    <message>
+        <source>Downloaded</source>
+        <translation>已下载</translation>
+    </message>
+    <message>
+        <source>Not downloaded</source>
+        <translation>未下载</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Enable</source>
+        <translation>启用</translation>
+    </message>
+    <message>
+        <source>Speech recognition model</source>
+        <translation>语音识别模型</translation>
+    </message>
+    <message>
+        <source>GGML models (*.bin);;All files (*)</source>
+        <translation>GGML 模型 (*.bin);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <source>Choose a readable model file.</source>
+        <translation>请选择可读取的模型文件。</translation>
+    </message>
+</context>
+<context>
+    <name>WhisperModelDownload</name>
+    <message>
+        <source>Could not write to the model folder. Choose a writable folder.</source>
+        <translation>无法写入模型保存目录。请选择可写入的文件夹。</translation>
+    </message>
+    <message>
+        <source>Another instance is downloading this model.</source>
+        <translation>另一个应用实例正在下载此模型。</translation>
+    </message>
+    <message>
+        <source>A file with this model name already exists. Choose a different save location.</source>
+        <translation>同名模型文件已存在。请选择其他保存位置。</translation>
+    </message>
+    <message>
+        <source>The model download failed or the file did not pass verification. Please retry.</source>
+        <translation>模型下载失败或文件校验未通过，请重试。</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitlePlaybackSettings</name>
+    <message>
+        <source>B</source>
+        <translation>B</translation>
+    </message>
+    <message>
+        <source>I</source>
+        <translation>I</translation>
+    </message>
+    <message>
+        <source>Italic</source>
+        <translation>斜体</translation>
+    </message>
+    <message>
+        <source>Appearance</source>
+        <translation>外观</translation>
+    </message>
+    <message>
+        <source>Alignment</source>
+        <translation>对齐</translation>
+    </message>
+    <message>
+        <source>Placement and window</source>
+        <translation>位置和窗口</translation>
+    </message>
+    <message>
+        <source>Outline</source>
+        <translation>描边</translation>
+    </message>
+    <message>
+        <source>Shadow</source>
+        <translation>阴影</translation>
+    </message>
+    <message>
+        <source>Floating background</source>
+        <translation>浮窗背景</translation>
+    </message>
+    <message>
+        <source>Lock and pass clicks through</source>
+        <translation>锁定并穿透</translation>
+    </message>
+    <message>
+        <source>Restore default appearance</source>
+        <translation>恢复默认外观</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>ABC · 中文字符</source>
+        <translation>ABC · 中文字符</translation>
+    </message>
+    <message>
+        <source>Bold</source>
+        <translation>粗体</translation>
+    </message>
+    <message>
+        <source>Text color</source>
+        <translation>文字颜色</translation>
+    </message>
+    <message>
+        <source>Outline color</source>
+        <translation>描边颜色</translation>
+    </message>
+    <message>
+        <source>Shadow offset</source>
+        <translation>阴影偏移</translation>
+    </message>
+    <message>
+        <source>Shadow color</source>
+        <translation>阴影颜色</translation>
+    </message>
+    <message>
+        <source>Horizontal alignment</source>
+        <translation>水平对齐</translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation>左对齐</translation>
+    </message>
+    <message>
+        <source>Center</source>
+        <translation>居中</translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation>右对齐</translation>
+    </message>
+    <message>
+        <source>Floating background color</source>
+        <translation>浮窗背景色</translation>
+    </message>
+    <message>
+        <source>Floating background opacity</source>
+        <translation>浮窗背景不透明度</translation>
+    </message>
+    <message>
+        <source>Preview subtitle appearance</source>
+        <translation>预览字幕外观</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>显示</translation>
+    </message>
+    <message>
+        <source>History</source>
+        <translation>记录</translation>
+    </message>
+    <message>
+        <source>Generated subtitles</source>
+        <translation>生成记录</translation>
+    </message>
+    <message>
+        <source>Inside the video</source>
+        <translation>视频内嵌</translation>
+    </message>
+    <message>
+        <source>Floating window</source>
+        <translation>独立浮窗</translation>
+    </message>
+    <message>
+        <source>Display mode</source>
+        <translation>显示模式</translation>
+    </message>
+    <message>
+        <source>Font</source>
+        <translation>字体</translation>
+    </message>
+    <message>
+        <source>Font size</source>
+        <translation>字号</translation>
+    </message>
+    <message>
+        <source>Outline width</source>
+        <translation>描边宽度</translation>
+    </message>
+    <message>
+        <source>Video position from top</source>
+        <translation>距视频顶部的位置</translation>
+    </message>
+    <message>
+        <source>Keep the floating window on top</source>
+        <translation>浮窗置顶</translation>
+    </message>
+    <message>
+        <source>Lock the floating window and pass clicks through</source>
+        <translation>锁定浮窗并让点击穿透</translation>
+    </message>
+    <message>
+        <source>Regenerate on each new playback</source>
+        <translation>每次播放重新生成</translation>
+    </message>
+    <message>
+        <source>Applies to the next playback. Seeking still reuses subtitles generated during that playback.</source>
+        <translation>从下次播放起生效。同一次播放中拖动进度时仍会复用本次生成的字幕。</translation>
+    </message>
+    <message>
+        <source>Time range</source>
+        <translation>时间范围</translation>
+    </message>
+    <message>
+        <source>Subtitle configuration</source>
+        <translation>字幕配置</translation>
+    </message>
+    <message>
+        <source>Delete from (seconds)</source>
+        <translation>删除起点（秒）</translation>
+    </message>
+    <message>
+        <source>Delete to (seconds)</source>
+        <translation>删除终点（秒）</translation>
+    </message>
+    <message>
+        <source>Regenerate current interval</source>
+        <translation>重新生成当前区间</translation>
+    </message>
+    <message>
+        <source>Delete selected interval</source>
+        <translation>删除选中区间</translation>
+    </message>
+    <message>
+        <source>Clear this media's history</source>
+        <translation>清空当前媒体记录</translation>
+    </message>
+    <message>
+        <source>No saved subtitle intervals for this media.</source>
+        <translation>此媒体没有已保存的字幕区间。</translation>
+    </message>
+    <message>
+        <source>%1 – %2</source>
+        <translation>%1 – %2</translation>
+    </message>
+    <message>
+        <source>Delete generated subtitles</source>
+        <translation>删除生成字幕</translation>
+    </message>
+    <message>
+        <source>Delete the saved subtitles for the selected interval?</source>
+        <translation>要删除所选时间范围内已保存的字幕吗？</translation>
+    </message>
+    <message>
+        <source>Delete all saved generated subtitles for this media?</source>
+        <translation>要删除此媒体的所有已生成字幕记录吗？</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>The end of the interval must be after its start.</source>
+        <translation>结束时间必须晚于开始时间。</translation>
+    </message>
+    <message>
+        <source>Could not complete the subtitle history action.</source>
+        <translation>无法完成字幕记录操作。</translation>
+    </message>
+    <message>
+        <source>Delete selected</source>
+        <translation>删除选中</translation>
+    </message>
+    <message>
+        <source>Export subtitles</source>
+        <translation>导出字幕</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>清空记录</translation>
+    </message>
+    <message>
+        <source>Click again to confirm deletion</source>
+        <translation>再次点击确认删除</translation>
+    </message>
+    <message>
+        <source>Confirm delete</source>
+        <translation>确认删除</translation>
+    </message>
+    <message>
+        <source>Delete the saved subtitles for the %1 selected intervals?</source>
+        <translation>要删除所选 %1 个时间范围内已保存的字幕吗？</translation>
+    </message>
+    <message>
+        <source>No subtitle cues found in the selected intervals.</source>
+        <translation>所选区间内没有可导出的字幕内容。</translation>
+    </message>
+    <message>
+        <source>Export Offline Subtitles</source>
+        <translation>导出离线字幕</translation>
+    </message>
+    <message>
+        <source>SubRip Subtitle (*.srt);;All Files (*)</source>
+        <translation>SubRip 字幕 (*.srt);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <source>Could not export the subtitle file.</source>
+        <translation>无法导出字幕文件。</translation>
+    </message>
+    <message>
+        <source>Subtitles exported.</source>
+        <translation>字幕已导出。</translation>
+    </message>
+</context>
+<context>
+    <name>PlayerView</name>
+    <message>
+        <source>AI Subtitle Settings</source>
+        <translation>AI 字幕设置</translation>
+    </message>
+    <message>
+        <source>Translation only</source>
+        <translation>仅译文</translation>
+    </message>
+    <message>
+        <source>Bilingual</source>
+        <translation>双语显示</translation>
+    </message>
+    <message>
+        <source>Original speech only</source>
+        <translation>仅原文（原声语言）</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleFloatingWindow</name>
+    <message>
+        <source>I</source>
+        <translation>I</translation>
+    </message>
+    <message>
+        <source>Italic</source>
+        <translation>斜体</translation>
+    </message>
+    <message>
+        <source>B</source>
+        <translation>B</translation>
+    </message>
+    <message>
+        <source>Bold</source>
+        <translation>粗体</translation>
+    </message>
+    <message>
+        <source>Text color</source>
+        <translation>文字颜色</translation>
+    </message>
+    <message>
+        <source>Decrease subtitle size</source>
+        <translation>缩小字幕字号</translation>
+    </message>
+    <message>
+        <source>Increase subtitle size</source>
+        <translation>放大字幕字号</translation>
+    </message>
+    <message>
+        <source>Keep the floating window on top</source>
+        <translation>浮窗置顶</translation>
+    </message>
+    <message>
+        <source>Floating subtitle settings</source>
+        <translation>浮窗字幕设置</translation>
+    </message>
+    <message>
+        <source>Switch to subtitles inside the video</source>
+        <translation>切回视频内嵌字幕</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <translation>锁定</translation>
+    </message>
+    <message>
+        <source>Lock the floating window. Unlock it in AI Subtitle Settings.</source>
+        <translation>锁定浮窗。可在播放器的 AI 字幕设置中解锁。</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleHistoryLibrary</name>
+    <message>
+        <source>No saved subtitles on this server</source>
+        <translation>当前服务器暂无已保存的字幕</translation>
+    </message>
+    <message>
+        <source>Media</source>
+        <translation>媒体</translation>
+    </message>
+    <message>
+        <source>Untitled media (%1)</source>
+        <translation>未命名媒体（%1）</translation>
+    </message>
+</context>
+<context>
+    <name>SubtitleColorPicker</name>
+    <message>
+        <source>Choose a color</source>
+        <translation>选择颜色</translation>
+    </message>
+    <message>
+        <source>Hex</source>
+        <translation>HEX</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+</context>
+<context>
+    <name>LocalTranslationSettings</name>
+    <message>
+        <source>%1 · b%2</source>
+        <translation>%1 · b%2</translation>
+    </message>
+    <message>
+        <source>Update to b%1</source>
+        <translation>更新至 b%1</translation>
+    </message>
+    <message>
+        <source>Could not check for runtime updates. Try again.</source>
+        <translation>无法检查运行环境更新，请重试。</translation>
+    </message>
+    <message>
+        <source>No newer compatible runtime was found.</source>
+        <translation>未发现适用于此后端的更新版本。</translation>
+    </message>
+    <message>
+        <source>Recommended</source>
+        <translation>推荐</translation>
+    </message>
+    <message>
+        <source>Recommended (%1)</source>
+        <translation>推荐（%1）</translation>
+    </message>
+    <message>
+        <source>Translation runtime backend</source>
+        <translation>翻译运行环境后端</translation>
+    </message>
+    <message>
+        <source>Use installed runtime</source>
+        <translation>使用已安装环境</translation>
+    </message>
+    <message>
+        <source>Detecting hardware…</source>
+        <translation>正在检测硬件…</translation>
+    </message>
+    <message>
+        <source>NVIDIA CUDA</source>
+        <translation>NVIDIA CUDA</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>CPU</translation>
+    </message>
+    <message>
+        <source>Vulkan GPU</source>
+        <translation>Vulkan GPU</translation>
+    </message>
+    <message>
+        <source>Download size</source>
+        <translation>下载大小</translation>
+    </message>
+    <message>
+        <source>Model save location</source>
+        <translation>模型保存位置</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>打开文件夹</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>选择文件夹…</translation>
+    </message>
+    <message>
+        <source>Restore default</source>
+        <translation>恢复默认</translation>
+    </message>
+    <message>
+        <source>Could not open the model folder.</source>
+        <translation>无法打开模型文件夹。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Choose GGUF model</source>
+        <translation>选择 GGUF 模型</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>选择文件…</translation>
+    </message>
+    <message>
+        <source>Choose llama-server</source>
+        <translation>选择 llama-server</translation>
+    </message>
+    <message>
+        <source>Could not delete the downloaded files.</source>
+        <translation>无法删除已下载的文件。</translation>
+    </message>
+    <message>
+        <source>Could not extract the runtime package.</source>
+        <translation>无法解压运行环境。</translation>
+    </message>
+    <message>
+        <source>Could not install the runtime package.</source>
+        <translation>无法安装运行环境。</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Delete downloaded files</source>
+        <translation>删除已下载的文件</translation>
+    </message>
+    <message>
+        <source>Download model</source>
+        <translation>下载模型</translation>
+    </message>
+    <message>
+        <source>Extracting the llama-server runtime…</source>
+        <translation>正在解压 llama-server 运行时…</translation>
+    </message>
+    <message>
+        <source>GGUF models (*.gguf)</source>
+        <translation>GGUF 模型 (*.gguf)</translation>
+    </message>
+    <message>
+        <source>Hy-MT translation model</source>
+        <translation>Hy-MT 翻译模型</translation>
+    </message>
+    <message>
+        <source>Install llama-server and download the Hy-MT GGUF model. Starting the service enables it as your translation provider.</source>
+        <translation>安装 llama-server 运行环境并下载 Hy-MT GGUF 模型。启动后将使用此服务翻译字幕。</translation>
+    </message>
+    <message>
+        <source>Install runtime</source>
+        <translation>安装运行环境</translation>
+    </message>
+    <message>
+        <source>Local offline translation</source>
+        <translation>本地离线翻译</translation>
+    </message>
+    <message>
+        <source>Local translation files are in use.</source>
+        <translation>本地翻译文件正被使用。</translation>
+    </message>
+    <message>
+        <source>Not selected</source>
+        <translation>未选择</translation>
+    </message>
+    <message>
+        <source>Start and use</source>
+        <translation>启动并使用</translation>
+    </message>
+    <message>
+        <source>Stop service</source>
+        <translation>停止服务</translation>
+    </message>
+    <message>
+        <source>The runtime package does not contain llama-server.</source>
+        <translation>运行环境中找不到 llama-server。</translation>
+    </message>
+    <message>
+        <source>llama-server runtime</source>
+        <translation>llama-server 运行环境</translation>
+    </message>
+</context>
+<context>
+    <name>LocalTranslationService</name>
+    <message>
+        <source>Retrying local translation on CPU…</source>
+        <translation>正在使用 CPU 重新启动离线翻译…</translation>
+    </message>
+    <message>
+        <source>Ready for offline translation on CPU</source>
+        <translation>CPU 离线翻译已就绪</translation>
+    </message>
+    <message>
+        <source>Could not start llama-server. Check its executable and runtime libraries.</source>
+        <translation>无法启动 llama-server，请检查可执行文件和运行库。</translation>
+    </message>
+    <message>
+        <source>Loading translation model…</source>
+        <translation>正在加载翻译模型…</translation>
+    </message>
+    <message>
+        <source>Local port 18083 is in use.</source>
+        <translation>本机端口 18083 已被占用。</translation>
+    </message>
+    <message>
+        <source>Local translation files are in use.</source>
+        <translation>本地翻译文件正被使用。</translation>
+    </message>
+    <message>
+        <source>Managed local translation</source>
+        <translation>本地离线翻译（插件管理）</translation>
+    </message>
+    <message>
+        <source>Ready for offline translation</source>
+        <translation>离线翻译已就绪</translation>
+    </message>
+    <message>
+        <source>Install the llama-server runtime and download the translation model.</source>
+        <translation>请安装 llama-server 运行环境并下载翻译模型。</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>已停止</translation>
+    </message>
+    <message>
+        <source>The translation model took too long to load.</source>
+        <translation>翻译模型加载超时。</translation>
+    </message>
+    <message>
+        <source>llama-server exited (code %1). Check the model and runtime.</source>
+        <translation>llama-server 已退出（代码 %1），请检查模型和运行库。</translation>
+    </message>
+</context>
+<context>
+    <name>PlaybackPlugin</name>
+    <message>
+        <source>Anime4K</source>
+        <translation>Anime4K</translation>
+    </message>
+    <message>
+        <source>Anime4K Settings</source>
+        <translation>Anime4K 设置</translation>
+    </message>
+    <message>
+        <source>Anime4K Preset</source>
+        <translation>Anime4K 预设</translation>
+    </message>
+</context>
+<context>
+    <name>Anime4KSession</name>
+    <message>
+        <source>Anime4K requires a loaded video.</source>
+        <translation>视频加载后可使用 Anime4K</translation>
+    </message>
+    <message>
+        <source>Anime4K is unavailable for live streams.</source>
+        <translation>直播不支持 Anime4K</translation>
+    </message>
+    <message>
+        <source>Anime4K is set to animation only.</source>
+        <translation>Anime4K 已设为仅用于动画</translation>
+    </message>
+    <message>
+        <source>No Anime4K shaders are enabled.</source>
+        <translation>当前预设未启用任何着色器</translation>
+    </message>
+    <message>
+        <source>Anime4K paused due to high rendering load.</source>
+        <translation>渲染负载过高，Anime4K 已暂停</translation>
+    </message>
+    <message>
+        <source>Anime4K shaders could not be applied.</source>
+        <translation>无法应用 Anime4K 着色器</translation>
+    </message>
+    <message>
+        <source>Anime4K is unavailable in mpv compatibility mode.</source>
+        <translation>mpv 兼容模式下无法使用 Anime4K。</translation>
+    </message>
+</context>
+<context>
+    <name>Anime4KSettings</name>
+    <message>
+        <source>Adaptive Quality</source>
+        <translation>自适应画质</translation>
+    </message>
+    <message>
+        <source>Adaptive Quality · Current tier: %1</source>
+        <translation>自适应画质 · 当前档位：%1</translation>
+    </message>
+    <message>
+        <source>Playback starts with the lightweight filter. Anime4K adjusts quality based on rendering time, frame rate and dropped frames.</source>
+        <translation>播放时从轻量档开始，Anime4K 会根据渲染耗时、帧率和掉帧情况自动升降档。</translation>
+    </message>
+    <message>
+        <source>Lightweight</source>
+        <translation>轻量</translation>
+    </message>
+    <message>
+        <source> → </source>
+        <translation> → </translation>
+    </message>
+    <message>
+        <source>Clear Shader Chain</source>
+        <translation>清空着色器链</translation>
+    </message>
+    <message>
+        <source>Confirm Clearing Shader Chain</source>
+        <translation>确认清空着色器链</translation>
+    </message>
+    <message>
+        <source>Shader Chain</source>
+        <translation>着色器链</translation>
+    </message>
+    <message>
+        <source>Restore Preset Defaults</source>
+        <translation>恢复预设默认设置</translation>
+    </message>
+    <message>
+        <source>This chain is applied as configured. Restore defaults to resume adaptive quality.</source>
+        <translation>自动档会按当前着色器链运行。恢复默认后将重新启用自适应画质。</translation>
+    </message>
+    <message>
+        <source>Confirm deletion of %1 shaders</source>
+        <translation>确认删除 %1 个着色器</translation>
+    </message>
+    <message>
+        <source>Confirm removal of %1 shaders</source>
+        <translation>确认从链中移除 %1 个着色器</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n duplicate shader(s) skipped</source>
+        <translation>
+            <numerusform>已跳过 %n 个重复的着色器</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Drop to add. Drag to reorder.</source>
+        <translation>拖入添加，拖动排序。</translation>
+    </message>
+    <message>
+        <source>Select shaders and drag them into the chain.</source>
+        <translation>选择着色器后拖入右侧的链。</translation>
+    </message>
+    <message>
+        <source>Confirm deletion</source>
+        <translation>确认删除</translation>
+    </message>
+    <message>
+        <source>Drop shaders here</source>
+        <translation>将着色器拖到这里</translation>
+    </message>
+    <message>
+        <source>Confirm removal</source>
+        <translation>确认移除</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>不可用</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Delete Imported</source>
+        <translation>删除已导入</translation>
+    </message>
+    <message>
+        <source>Shader Library</source>
+        <translation>着色器库</translation>
+    </message>
+    <message>
+        <source>Search shaders</source>
+        <translation>搜索着色器</translation>
+    </message>
+    <message>
+        <source>Import…</source>
+        <translation>导入…</translation>
+    </message>
+    <message>
+        <source>Imported</source>
+        <translation>已导入</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>内置</translation>
+    </message>
+    <message>
+        <source>No shaders found</source>
+        <translation>未找到着色器</translation>
+    </message>
+    <message>
+        <source>Some shaders could not be imported</source>
+        <translation>部分着色器未能导入</translation>
+    </message>
+    <message>
+        <source>Some shaders could not be deleted</source>
+        <translation>部分着色器未能删除</translation>
+    </message>
+    <message>
+        <source>Drag to reorder. Check to enable.</source>
+        <translation>拖动排序，勾选启用。</translation>
+    </message>
+    <message>
+        <source>Add shaders from the library.</source>
+        <translation>从着色器库添加着色器。</translation>
+    </message>
+    <message>
+        <source>Add to Chain (%1)</source>
+        <translation>加入链 (%1)</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n imported shader(s) from the library and chain?</source>
+        <translation>
+            <numerusform>确定从着色器库和链中删除 %n 个已导入的着色器吗？</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Remove from Chain</source>
+        <translation>从链中移除</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Delete Imported Shader</source>
+        <translation>删除导入的着色器</translation>
+    </message>
+    <message>
+        <source>Anime4K Preset</source>
+        <translation>Anime4K 预设</translation>
+    </message>
+    <message>
+        <source>Only Apply to Animation</source>
+        <translation>仅应用于动画</translation>
+    </message>
+    <message>
+        <source>Custom Shader Chain</source>
+        <translation>自定义着色器链</translation>
+    </message>
+    <message>
+        <source>Add to Chain</source>
+        <translation>加入着色器链</translation>
+    </message>
+    <message>
+        <source>Import Shader…</source>
+        <translation>导入着色器…</translation>
+    </message>
+    <message>
+        <source>Import Shader</source>
+        <translation>导入着色器</translation>
+    </message>
+    <message>
+        <source>GLSL Shaders (*.glsl)</source>
+        <translation>GLSL 着色器 (*.glsl)</translation>
+    </message>
+    <message>
+        <source>Could not import shader</source>
+        <translation>无法导入着色器</translation>
+    </message>
+    <message>
+        <source>Could not delete shader</source>
+        <translation>无法删除着色器</translation>
+    </message>
+    <message>
+        <source>Remove this shader from the catalog and chain?</source>
+        <translation>从目录和着色器链中删除此着色器？</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>快速</translation>
+    </message>
+    <message>
+        <source>Balanced</source>
+        <translation>均衡</translation>
+    </message>
+    <message>
+        <source>Quality</source>
+        <translation>画质</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自定义</translation>
+    </message>
+</context>
+<context>
+    <name>HwdecPriorityDialog</name>
+    <message>
+        <source>Decoder Priority</source>
+        <translation>解码器优先级</translation>
+    </message>
+    <message>
+        <source>Enable hardware decoding</source>
+        <translation>启用硬件解码</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>Check the decoders to try, then drag to set their priority. If none are checked or all fail, software decoding is used.</source>
+        <translation>勾选要尝试的解码器，拖动条目调整优先级。未勾选任何解码器或硬解全部失败时，使用软件解码。</translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation>恢复默认</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>确定</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+</context>
+<context>
+    <name>MpvInfoDialog</name>
+    <message>
+        <source>mpv Information</source>
+        <translation>mpv 信息</translation>
+    </message>
+</context>
+<context>
+    <name>AssSubtitleOverrideComboBox</name>
+    <message>
+        <source>Scale only (scale)</source>
+        <translation>仅缩放 (scale)</translation>
+    </message>
+    <message>
+        <source>Base styles, keep effects (yes)</source>
+        <translation>覆盖基础样式，保留特效 (yes)</translation>
+    </message>
+    <message>
+        <source>Force custom styles (force)</source>
+        <translation>强制应用自定义样式 (force)</translation>
+    </message>
+</context>
+<context>
+    <name>WindowSizeSettings</name>
+    <message>
+        <source>Keep main window size</source>
+        <translation>保持主窗口尺寸</translation>
+    </message>
+    <message>
+        <source>Match main window size</source>
+        <translation>跟随主窗口尺寸</translation>
+    </message>
+    <message>
+        <source>Default size</source>
+        <translation>默认尺寸</translation>
+    </message>
+    <message>
+        <source>Remember last state</source>
+        <translation>记住上次状态</translation>
+    </message>
+    <message>
+        <source>Playback window aspect ratio</source>
+        <translation>播放窗口宽高比</translation>
+    </message>
+    <message>
+        <source>Link width and height when editing the custom size</source>
+        <translation>选择比例后，修改宽度或高度会自动计算另一项</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>自由调整</translation>
+    </message>
+    <message>
+        <source>16:9</source>
+        <translation>16:9</translation>
+    </message>
+    <message>
+        <source>16:10</source>
+        <translation>16:10</translation>
+    </message>
+    <message>
+        <source>4:3</source>
+        <translation>4:3</translation>
+    </message>
+    <message>
+        <source>21:9</source>
+        <translation>21:9</translation>
+    </message>
+    <message>
+        <source>Lock current ratio</source>
+        <translation>锁定当前比例</translation>
+    </message>
+    <message>
+        <source>Custom size</source>
+        <translation>自定义尺寸</translation>
+    </message>
+    <message>
+        <source>Scale to video size</source>
+        <translation>按视频尺寸缩放</translation>
+    </message>
+    <message>
+        <source>Window scale</source>
+        <translation>窗口缩放比例</translation>
+    </message>
+    <message>
+        <source>Scale the window to %1%–%2% of the video size. Minimum %3 × %4.</source>
+        <translation>按视频原始尺寸的 %1%～%2% 设置窗口大小，最小 %3 × %4。</translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自定义</translation>
+    </message>
+    <message>
+        <source>%</source>
+        <translation>%</translation>
+    </message>
+    <message>
+        <source>Enter a percentage from %1% to %2%</source>
+        <translation>请输入 %1% 到 %2% 之间的整数</translation>
+    </message>
+    <message>
+        <source>Fullscreen picture</source>
+        <translation>全屏画面</translation>
+    </message>
+    <message>
+        <source>Choose how the picture fits the screen during fullscreen playback</source>
+        <translation>仅在全屏播放时使用，退出全屏后恢复原设置</translation>
+    </message>
+    <message>
+        <source>Use player setting</source>
+        <translation>跟随播放器设置</translation>
+    </message>
+    <message>
+        <source>Keep aspect ratio</source>
+        <translation>保持比例</translation>
+    </message>
+    <message>
+        <source>Stretch to fill</source>
+        <translation>拉伸填满</translation>
+    </message>
+    <message>
+        <source>Resize only for the first video</source>
+        <translation>仅首次调整窗口尺寸</translation>
+    </message>
+    <message>
+        <source>Turn off to reapply the window settings when switching videos</source>
+        <translation>关闭后，切换视频时重新应用窗口设置</translation>
+    </message>
+    <message>
+        <source>Maximized</source>
+        <translation>最大化</translation>
+    </message>
+    <message>
+        <source>Fullscreen</source>
+        <translation>全屏</translation>
+    </message>
+    <message>
+        <source>Startup Window State</source>
+        <translation>启动窗口状态</translation>
+    </message>
+    <message>
+        <source>Embedded Playback Window Size</source>
+        <translation>内嵌播放窗口尺寸</translation>
+    </message>
+    <message>
+        <source>Independent Playback Window Size</source>
+        <translation>独立播放窗口尺寸</translation>
+    </message>
+    <message>
+        <source>Choose how the main window opens after login</source>
+        <translation>选择登录后主窗口的大小和状态</translation>
+    </message>
+    <message>
+        <source>The main window returns to its previous size when playback ends</source>
+        <translation>退出播放时，主窗口恢复到播放前的尺寸</translation>
+    </message>
+    <message>
+        <source>Choose the size of the separate player window when it opens</source>
+        <translation>设置独立播放器打开时的窗口尺寸</translation>
+    </message>
+    <message>
+        <source>Window width</source>
+        <translation>窗口宽度</translation>
+    </message>
+    <message>
+        <source>Width in logical pixels</source>
+        <translation>以逻辑像素为单位</translation>
+    </message>
+    <message>
+        <source>Window height</source>
+        <translation>窗口高度</translation>
+    </message>
+    <message>
+        <source>Height in logical pixels</source>
+        <translation>以逻辑像素为单位</translation>
+    </message>
+    <message>
+        <source>Remember window position</source>
+        <translation>记住窗口位置</translation>
+    </message>
+    <message>
+        <source>Restore the last position when the display is available</source>
+        <translation>原显示器可用时，恢复上次的窗口位置</translation>
     </message>
 </context>
 </TS>

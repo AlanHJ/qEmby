@@ -8,6 +8,7 @@
 #include <models/media/mediaitem.h>
 
 class QLabel;
+class QHBoxLayout;
 class QPushButton;
 class QTimer;
 class HorizontalListViewGallery;
@@ -20,7 +21,9 @@ public:
     explicit PlayerMediaSwitcherPanel(QEmbyCore *core, QWidget *parent = nullptr);
     ~PlayerMediaSwitcherPanel() override = default;
 
-    int preferredDrawerHeight(int availableWidth = -1) const;
+    int preferredDrawerHeight(int availableWidth) const;
+    void prefetchInitialArtwork(const QString &currentPartId);
+    void clearArtworkCache();
     void setLoadingState(const QString &title, const QString &message,
                          bool seriesMode);
     void setErrorState(const QString &message);
@@ -38,9 +41,9 @@ Q_SIGNALS:
                        long long startPositionTicks);
 
 protected:
+    bool event(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
 
 private Q_SLOTS:
     void onSeasonItemClicked(const MediaItem &season);
@@ -49,7 +52,6 @@ private Q_SLOTS:
 private:
     enum class DisplayState { Content, Loading, Error };
     void applySeriesMode();
-    void updatePreferredHeight();
     void populateMovieGallery();
     void populateSeasonGallery();
     void populateEpisodeGallery();
@@ -57,7 +59,6 @@ private:
     QString formatEpisodeDisplayTitle(const MediaItem &episode) const;
     QString formatResumeDisplayTitle(const MediaItem &item) const;
     QString currentSelectedSeasonId() const;
-    int visibleHeightForWidget(const QWidget *widget, int availableWidth) const;
 
     QLabel *m_titleLabel = nullptr;
     QLabel *m_statusLabel = nullptr;
@@ -66,7 +67,7 @@ private:
     QLabel *m_moviesLabel = nullptr;
     QLabel *m_seasonsLabel = nullptr;
     QLabel *m_episodesLabel = nullptr;
-    QWidget *m_spinnerContainer = nullptr;
+    QHBoxLayout *m_statusLayout = nullptr;
     QWidget *m_spinnerWidget = nullptr;
     QTimer *m_spinnerTimer = nullptr;
     qreal m_spinnerAngle = 0.0;

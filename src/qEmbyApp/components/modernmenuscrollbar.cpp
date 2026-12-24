@@ -12,6 +12,7 @@ namespace {
 
 constexpr int kHandleNormalWidth = 4;
 constexpr int kHandleHoverWidth = 8;
+constexpr int kHandleRightPadding = 1;
 constexpr int kHandleMinHeight = 28;
 constexpr int kTrackVerticalPadding = 3;
 
@@ -89,7 +90,7 @@ QRect ModernMenuScrollBar::computeHandleRect() const {
     
     const bool active = m_hovered || isSliderDown();
     const int handleW = active ? kHandleHoverWidth : kHandleNormalWidth;
-    const int handleX = (width() - handleW) / 2;
+    const int handleX = width() - handleW - kHandleRightPadding;
 
     return {handleX, handleY, handleW, handleHeight};
 }

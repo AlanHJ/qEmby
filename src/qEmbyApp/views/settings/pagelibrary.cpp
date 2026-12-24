@@ -362,9 +362,7 @@ PageLibrary::PageLibrary(QEmbyCore *core, QWidget *parent)
   
   
   
-  auto *cacheTitle = new QLabel(tr("Cache Management"), this);
-  cacheTitle->setObjectName("SettingsSubTitle");
-  m_mainLayout->addWidget(cacheTitle);
+  addSectionTitle(tr("Cache Management"));
 
   
   auto *dataCacheCombo = new ModernComboBox(this);

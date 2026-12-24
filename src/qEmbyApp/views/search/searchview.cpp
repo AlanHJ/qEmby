@@ -1,7 +1,12 @@
 #include "searchview.h"
 #include <qembycore.h>
 #include <services/media/mediaservice.h>
+#include <services/manager/servermanager.h>
+#include <config/config_keys.h>
+#include <config/configstore.h>
 #include "../../components/mediagridwidget.h"
+#include "../../components/modernsortbutton.h"
+#include "../../utils/mediasortutils.h"
 #include "../media/mediacarddelegate.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -21,11 +26,13 @@ enum SearchTabId {
     SearchTabPeople = 4
 };
 
-QString searchIncludeItemTypesForTab(int tabId)
+QString searchIncludeItemTypesForTab(int tabId, bool hasLibraryScope)
 {
     switch (tabId) {
     case SearchTabAll:
-        return QStringLiteral("Movie,Series,BoxSet,Person");
+        return hasLibraryScope
+            ? QStringLiteral("Movie,Series,BoxSet,Person,Audio,Video,MusicAlbum,Playlist")
+            : QStringLiteral("Movie,Series,BoxSet,Person");
     case SearchTabShows:
         return QStringLiteral("Series");
     case SearchTabCollections:
@@ -47,6 +54,21 @@ SearchView::SearchView(QEmbyCore* core, QWidget *parent)
     setAttribute(Qt::WA_StyledBackground, true);
 
     setupUi();
+    restoreSortPreference();
+    connect(m_core->serverManager(), &ServerManager::activeServerChanged, this,
+            [this](const ServerProfile& profile) {
+        if (profile.id == m_preferenceServerId && profile.userId == m_searchUserId) return;
+        
+        ++m_requestGeneration;
+        m_currentQuery.clear();
+        m_currentLibraryIds.clear();
+        m_searchUserId.clear();
+        m_currentItems.clear();
+        m_mediaGrid->setItems(m_currentItems);
+        m_titleLabel->setText(tr("Search Results"));
+        m_statsLabel->setText(tr("0 Results"));
+        restoreSortPreference();
+    });
 
     
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
@@ -118,6 +140,8 @@ void SearchView::setupTopBar(QHBoxLayout* headerLayout)
 {
     
     m_titleLabel = new QLabel(tr("Search Results"), this);
+    m_titleLabel->setTextFormat(Qt::PlainText);
+    m_titleLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_titleLabel->setObjectName("library-title");
     m_titleLabel->setStyleSheet("padding: 0px;");
     headerLayout->addWidget(m_titleLabel);
@@ -172,6 +196,15 @@ void SearchView::setupTopBar(QHBoxLayout* headerLayout)
     filterLayout->setContentsMargins(0, 0, 0, 0);
     filterLayout->setSpacing(10);
 
+    m_sortButton = new ModernSortButton(filterBarWidget);
+    m_sortButton->addSortOption(tr("Date Added"), QStringLiteral("DateCreated"));
+    m_sortButton->addSortOption(tr("Date Played"), QStringLiteral("DatePlayed"));
+    m_sortButton->addSortOption(tr("Title"), QStringLiteral("SortName"));
+    m_sortButton->addSortOption(tr("Runtime"), QStringLiteral("Runtime"));
+    m_sortButton->addSortOption(tr("Premiere Date"), QStringLiteral("PremiereDate"));
+    m_sortButton->setToolTip(tr("Select a sort field; select it again to reverse the order"));
+    connect(m_sortButton, &ModernSortButton::sortChanged, this, &SearchView::onSortChanged);
+
     
     m_btnViewToggle = new QPushButton(filterBarWidget);
     m_btnViewToggle->setObjectName("icon-action-btn");
@@ -182,9 +215,11 @@ void SearchView::setupTopBar(QHBoxLayout* headerLayout)
     connect(m_btnViewToggle, &QPushButton::clicked, this, &SearchView::onViewModeChanged);
 
     m_statsLabel = new QLabel(tr("0 Results"), filterBarWidget);
+    m_statsLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_statsLabel->setObjectName("library-stats-label");
     m_statsLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
+    filterLayout->addWidget(m_sortButton);
     filterLayout->addWidget(m_btnViewToggle);
     filterLayout->addWidget(m_statsLabel);
 
@@ -192,7 +227,7 @@ void SearchView::setupTopBar(QHBoxLayout* headerLayout)
 }
 
 
-QCoro::Task<void> SearchView::performSearch(QString query)
+QCoro::Task<void> SearchView::performSearch(QString query, QStringList libraryIds)
 {
     
     QPointer<SearchView> guard(this);
@@ -200,7 +235,12 @@ QCoro::Task<void> SearchView::performSearch(QString query)
     query = query.trimmed();
     if (query.isEmpty()) co_return;
 
+    const quint64 generation = ++m_requestGeneration;
+    restoreSortPreference();
+
     m_currentQuery = query;
+    m_currentLibraryIds = libraryIds;
+    m_searchUserId = m_core->serverManager()->activeProfile().userId;
     m_titleLabel->setText(tr("Search: \"%1\"").arg(query));
     m_statsLabel->setText(tr("Searching..."));
 
@@ -209,37 +249,103 @@ QCoro::Task<void> SearchView::performSearch(QString query)
     m_mediaGrid->setItems(QList<MediaItem>());
 
     const int checkedTabId = m_tabGroup ? m_tabGroup->checkedId() : SearchTabAll;
-    const QString typeFilter = searchIncludeItemTypesForTab(checkedTabId);
+    const QString typeFilter = searchIncludeItemTypesForTab(checkedTabId, !libraryIds.isEmpty());
+    const QString sortBy = m_sortButton->currentSortKey();
+    const QString sortOrder = m_sortButton->isDescending()
+        ? QStringLiteral("Descending") : QStringLiteral("Ascending");
     qDebug() << "[SearchView] Performing search | query:" << query
              << "| tabId:" << checkedTabId
-             << "| includeTypes:" << typeFilter;
+             << "| includeTypes:" << typeFilter
+             << "| libraryCount:" << libraryIds.size()
+             << "| sortBy:" << sortBy
+             << "| sortOrder:" << sortOrder
+             << "| generation:" << generation;
 
     try {
         
         QList<MediaItem> results = co_await m_core->mediaService()->searchMedia(
             query,
             typeFilter,
-            "",
-            "",
-            0);
+            QString(),
+            QString(),
+            0,
+            libraryIds);
 
         if (!guard) co_return; 
+        if (generation != m_requestGeneration) {
+            qDebug() << "[SearchView] Ignoring stale results | generation:" << generation;
+            co_return;
+        }
 
         m_statsLabel->setText(tr("%1 Results").arg(results.size()));
         qDebug() << "[SearchView] Search finished | query:" << query
                  << "| includeTypes:" << typeFilter
+                 << "| sortBy:" << sortBy
+                 << "| sortOrder:" << sortOrder
+                 << "| generation:" << generation
                  << "| resultCount:" << results.size();
         
         m_currentItems = results;
-        m_mediaGrid->setItems(m_currentItems);
+        applyCurrentSort();
 
     } catch (const std::exception& e) {
         if (!guard) co_return; 
+        if (generation != m_requestGeneration) co_return;
         m_statsLabel->setText(tr("Error Loading Results"));
         qDebug() << "[SearchView] Search failed | query:" << query
                  << "| includeTypes:" << typeFilter
                  << "| error:" << e.what();
     }
+}
+
+void SearchView::onSortChanged()
+{
+    saveSortPreference();
+    applyCurrentSort();
+}
+
+void SearchView::applyCurrentSort()
+{
+    
+    MediaSortUtils::sortItems(m_currentItems, m_sortButton->currentSortKey(),
+                             m_sortButton->isDescending());
+    m_mediaGrid->setItems(m_currentItems);
+}
+
+void SearchView::saveSortPreference()
+{
+    const QString serverId = m_core->serverManager()->activeProfile().id;
+    if (serverId.isEmpty() || serverId != m_preferenceServerId) return;
+
+    auto* store = ConfigStore::instance();
+    store->set(ConfigKeys::forServer(serverId, ConfigKeys::SearchSortIndex),
+               m_sortButton->currentIndex());
+    store->set(ConfigKeys::forServer(serverId, ConfigKeys::SearchSortDescending),
+               m_sortButton->isDescending());
+    qDebug() << "[SearchView] Sort preference saved | sortBy:"
+             << m_sortButton->currentSortKey()
+             << "| descending:" << m_sortButton->isDescending();
+}
+
+void SearchView::restoreSortPreference()
+{
+    m_preferenceServerId = m_core->serverManager()->activeProfile().id;
+    int index = 0;
+    bool descending = true;
+    if (!m_preferenceServerId.isEmpty()) {
+        auto* store = ConfigStore::instance();
+        index = store->get<int>(ConfigKeys::forServer(
+            m_preferenceServerId, ConfigKeys::SearchSortIndex), 0);
+        descending = store->get<bool>(ConfigKeys::forServer(
+            m_preferenceServerId, ConfigKeys::SearchSortDescending), true);
+    }
+    
+    if (index < 0 || index >= 5) index = 0;
+    m_sortButton->setCurrentIndex(index);
+    m_sortButton->setDescending(descending);
+    qDebug() << "[SearchView] Sort preference restored | sortBy:"
+             << m_sortButton->currentSortKey()
+             << "| descending:" << descending;
 }
 
 
@@ -249,7 +355,7 @@ QCoro::Task<void> SearchView::onTabChanged(int tabId)
     QPointer<SearchView> guard(this);
     Q_UNUSED(tabId);
     if (!m_currentQuery.isEmpty()) {
-        co_await performSearch(m_currentQuery);
+        co_await performSearch(m_currentQuery, m_currentLibraryIds);
         if (!guard) co_return; 
     }
 }

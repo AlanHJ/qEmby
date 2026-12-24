@@ -9,9 +9,11 @@
 
 class DanmakuProgressSlider : public ModernSlider {
     Q_OBJECT
+    Q_PROPERTY(QColor recognitionColor MEMBER m_recognitionColor)
     Q_PROPERTY(QColor heatmapColor READ heatmapColor WRITE setHeatmapColor)
 public:
     explicit DanmakuProgressSlider(QWidget *parent = nullptr);
+    void setRecognitionRanges(const QList<QPointF> &ranges);
     void setComments(const QList<DanmakuComment> &comments);
     void setMediaDuration(double seconds);
     void setDanmakuOffset(int milliseconds);
@@ -39,9 +41,11 @@ private:
     void clearHoverPosition();
     void seekAt(qreal x);
     void rebuildHeatmap();
+    QList<QPointF> m_recognitionRanges;
     QVector<qint64> m_timesMs;
     QPainterPath m_heatmap;
     QColor m_heatmapColor;
+    QColor m_recognitionColor;
     double m_durationSeconds = 0.0;
     int m_offsetMs = 0;
     bool m_hovering = false;

@@ -5,6 +5,7 @@
 #include <QPoint>
 #include <QList>
 #include <QSize>
+#include <QString>
 #include <models/media/mediaitem.h>
 
 class ShimmerWidget;
@@ -52,6 +53,7 @@ public:
     void setContentPadding(int padding);
     void setHoverControls(MediaCardDelegate::HoverControls controls);
     void scrollToItemId(const QString &itemId);
+    void prefetchImagesAround(const QString &itemId, int count);
 
     
     void setHighlightedItemId(const QString &id);
@@ -82,6 +84,7 @@ private:
     void updateButtonPositions();
     void updateVisibleImagePriority();
     void updateImageRequestSize();
+    void scrollToPendingItem();
 
     QEmbyCore* m_core;
     QListView* m_listView;
@@ -95,6 +98,7 @@ private:
     
     QPropertyAnimation* m_hScrollAnim;
     int m_hScrollTarget;
+    QString m_pendingScrollItemId;
 
     
     MediaCardDelegate::CardStyle m_cardStyle;

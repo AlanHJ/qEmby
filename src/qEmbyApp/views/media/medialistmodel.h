@@ -30,6 +30,7 @@ public:
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
 
     void setItems(const QList<MediaItem>& items);
+    void appendItems(const QList<MediaItem>& items);
     MediaItem getItem(const QModelIndex& index) const;
     QList<MediaItem> items() const { return m_items; }
     ArtworkPolicyUtils::State loadedArtworkState() const;
@@ -48,7 +49,8 @@ public:
     
     
     void removeItem(const QString& itemId);
-    void setPriorityRows(const QList<int>& rows);
+    void setPriorityRows(const QList<int>& rows, bool force = true);
+    void prefetchImages(int firstRow, int count);
     void suspendImageRequests();
     void resumeImageRequests();
 
@@ -98,7 +100,8 @@ private:
                                const PendingImageRequest& request) const;
     void invalidateItemImageRequest(const QString& itemId);
     void ensureRatingRequested(const MediaItem& item);
-    void reportVisibleArtworkEvidence();
+    QList<int> priorityRows() const;
+    void reportVisibleArtworkEvidence(const QList<int>& rows);
     void scheduleRatingFetches();
     QCoro::Task<void> fetchRating(QString itemId, int generation);
 
@@ -113,7 +116,9 @@ private:
     QEmbyCore* m_core;
     QList<MediaItem> m_items;
 
-    mutable QHash<QString, QPixmap> m_imageCache;
+    void trimPosterCache();
+    QStringList m_posterOrder;
+    QHash<QString, QPixmap> m_imageCache;
     QHash<QString, QString> m_animationKeys;
     QHash<QString, QPair<QString, QString>> m_imageEvidence;
     
@@ -122,7 +127,7 @@ private:
     mutable QSet<QString> m_failedImageItems;
     QHash<QString, PendingImageRequest> m_pendingImageRequests;
     QStringList m_pendingImageOrder;
-    QStringList m_priorityImageIds;
+    mutable QStringList m_priorityImageIds;
     QSet<QString> m_pendingImageNotifyIds;
     QTimer* m_imageNotifyTimer = nullptr;
     int m_activeImageFetches = 0;

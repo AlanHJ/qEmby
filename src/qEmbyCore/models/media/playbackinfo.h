@@ -99,6 +99,17 @@ Q_DECLARE_METATYPE(MediaStreamInfo)
 
 enum class PlaybackKind { VideoOnDemand, LiveTv, Audio };
 
+struct VideoQuality {
+    int maxHeight = 0;
+    int maxBitrate = 0;
+};
+
+struct VideoTranscodeRequest {
+    VideoQuality quality;
+    QString mediaSourceId;
+    int audioStreamIndex = -1;
+};
+
 struct QEMBYCORE_EXPORT MediaSourceInfo {
     Q_GADGET
     Q_PROPERTY(QString id MEMBER id)
@@ -119,6 +130,7 @@ public:
     long long size = 0;     
     QString directStreamUrl;
     QString transcodingUrl;
+    int defaultAudioStreamIndex = -1;
     QString liveStreamId;
     QString playSessionId;
     QString openToken;

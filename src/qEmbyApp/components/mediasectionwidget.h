@@ -26,6 +26,8 @@ public:
     void setGalleryHeight(int height);
     
     void fitGalleryHeightToCards();
+    
+    void setSectionLayout(int horizontalMargin, int topMargin, int titleSpacing);
     int galleryBottomInset() const;
     void setTileSize(const QSize &size);
 

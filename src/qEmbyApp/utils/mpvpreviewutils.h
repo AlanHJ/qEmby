@@ -14,6 +14,7 @@ struct Request {
     QVariantMap networkOptions;
     double seconds = 0.0;
     std::shared_ptr<std::atomic_bool> cancelled;
+    bool advance = false;
 };
 
 struct Result {
@@ -31,6 +32,7 @@ public:
     Session();
     ~Session();
     Result decode(Request request);
+    void pause();
     void reset();
 
 private:

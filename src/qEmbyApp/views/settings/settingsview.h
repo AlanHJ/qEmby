@@ -5,7 +5,6 @@
 #include <QLabel>
 #include <QList>
 #include <QListWidget>
-#include <QPointer>
 #include <QPropertyAnimation>
 #include <QScrollArea>
 #include <QVBoxLayout>
@@ -29,10 +28,6 @@ private:
     
     void ensurePageAt(int row);
 
-    
-    
-    QScrollArea* wrapInScrollArea(QWidget* page, int row);
-
 private slots:
     
     void onThemeChanged();
@@ -49,8 +44,6 @@ private:
     QList<QPropertyAnimation*> m_scrollAnims;
     QList<int>                 m_scrollTargets;
 
-    
-    QList<QPointer<QWidget>>   m_pages;
 };
 
 #endif 

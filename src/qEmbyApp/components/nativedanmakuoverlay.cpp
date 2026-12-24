@@ -23,8 +23,7 @@ NativeDanmakuOverlay::NativeDanmakuOverlay(MpvWidget *widget, QObject *parent)
         m_widget->setNativeDanmakuOverlay(this);
         m_widget->installEventFilter(this);
         
-        
-        connect(m_widget, &QOpenGLWidget::frameSwapped, this,
+        connect(m_widget, &MpvWidget::surfaceFrameSwapped, this,
                 &NativeDanmakuOverlay::requestNextFrame, Qt::DirectConnection);
     }
 
@@ -57,8 +56,13 @@ NativeDanmakuOverlay::NativeDanmakuOverlay(MpvWidget *widget, QObject *parent)
             return;
         }
         m_schedule = m_layoutWatcher.result();
+        const qreal appliedHoldMs = m_layoutIsReflow ? m_resizeHoldMs : 0.0;
+        m_resizeHoldMs = 0.0;
         if (!m_layoutIsReflow) {
+            m_pendingScroll = m_submittedScroll = {};
+            m_waitingForDraw.clear();
             m_spriteCache.clear();
+            ++m_spriteCacheEpoch;
             m_failedSprites.clear();
             m_spriteDpr = devicePixelRatioF();
         }
@@ -72,6 +76,7 @@ NativeDanmakuOverlay::NativeDanmakuOverlay(MpvWidget *widget, QObject *parent)
                  << "| rows:" << m_schedule.rows << "| allowedRows:" << m_schedule.allowedRows
                  << "| independentTypeLanes:" << true
                  << "| velocityPxPerSecond:" << m_schedule.velocity * 1000.0
+                 << "| resizeHoldMs:" << appliedHoldMs
                  << "| motionReferenceSize:" << m_motionReferenceSize
                  << "| speedScale:" << m_options.speedScale
                  << "| elapsedMs:" << m_layoutClock.elapsed()
@@ -96,7 +101,7 @@ NativeDanmakuOverlay::NativeDanmakuOverlay(MpvWidget *widget, QObject *parent)
     connect(&m_spriteWatcher, &QFutureWatcher<QVector<PreparedSprite>>::finished,
             this, [this]() {
         m_spriteInFlight = false;
-        if (m_spriteGeneration == m_generation) {
+        if (!m_spriteCancelled->load(std::memory_order_relaxed)) {
             if (m_spriteBatchClock.isValid()) {
                 m_maxSpriteBatchMs = std::max(m_maxSpriteBatchMs,
                     m_spriteBatchClock.nsecsElapsed() / 1000000.0);
@@ -174,6 +179,7 @@ NativeDanmakuOverlay::NativeDanmakuOverlay(MpvWidget *widget, QObject *parent)
 
 NativeDanmakuOverlay::~NativeDanmakuOverlay()
 {
+    if (m_spriteCancelled) m_spriteCancelled->store(true, std::memory_order_relaxed);
     if (m_cancelled) {
         m_cancelled->store(true, std::memory_order_relaxed);
     }
@@ -207,24 +213,30 @@ void NativeDanmakuOverlay::setRenderOptions(DanmakuRenderOptions options)
 void NativeDanmakuOverlay::setComments(QList<DanmakuComment> comments)
 {
     m_comments = std::move(comments);
+    m_resizeHoldMs = 0.0;
     m_schedule = {};
     m_activeIndexes.clear();
     m_spriteCache.clear();
+    ++m_spriteCacheEpoch;
     requestScheduleRebuild();
     updatePresentation();
 }
 
 void NativeDanmakuOverlay::clearDanmaku(bool resetMotionReference)
 {
+    if (m_spriteCancelled) m_spriteCancelled->store(true, std::memory_order_relaxed);
+    m_waitingForDraw.clear();
     invalidateWork();
     m_rebuildTimer.stop();
     m_comments.clear();
+    m_resizeHoldMs = 0.0;
     if (resetMotionReference) {
         m_motionReferenceSize = {};
     }
     m_schedule = {};
     m_activeIndexes.clear();
     m_spriteCache.clear();
+    ++m_spriteCacheEpoch;
     m_failedSprites.clear();
     m_scheduleDirty = false;
     m_lastPositionMs = -1.0;
@@ -262,6 +274,7 @@ void NativeDanmakuOverlay::invalidateGraphicsCache()
     
     
     m_spriteCache.clear();
+    ++m_spriteCacheEpoch;
     m_graphicsAvailable = true;
     m_lastPaint.invalidate();
     resetFrameTiming();
@@ -272,19 +285,38 @@ void NativeDanmakuOverlay::invalidateGraphicsCache()
 
 void NativeDanmakuOverlay::setGraphicsAvailable(bool available)
 {
+    if (m_graphicsAvailable == available) return;
     m_graphicsAvailable = available;
     syncFramePump();
 }
 
+void NativeDanmakuOverlay::updateResizeHold(qreal positionMs)
+{
+    
+    
+    if (!m_scheduleDirty || !m_geometryOnly || m_resetReflowTimeline ||
+        m_lastFramePositionMs < 0.0 || m_schedule.velocity <= 0.0) return;
+    const qreal step = (positionMs - m_lastFramePositionMs) / m_clock.speed();
+    const qreal budget = 2.0 * refreshIntervalMs();
+    if (step <= budget || step > 500.0) return;
+    
+    
+    const qreal limit = std::min(150.0, m_schedule.edgePadding / m_schedule.velocity);
+    m_resizeHoldMs = std::max(m_resizeHoldMs, std::min(limit, (step - budget) * m_clock.speed()));
+}
+
 qreal NativeDanmakuOverlay::beginFrame()
 {
+    m_pendingScroll = {};
     if (!shouldAnimate()) {
         return m_frozenFramePositionMs >= 0.0 ? m_frozenFramePositionMs : m_clock.positionMs();
     }
     
     
     const qreal offset = m_frameClock.nextFrameOffsetMs(refreshIntervalMs());
-    return std::max(m_lastFramePositionMs, m_clock.positionMs(offset));
+    const qreal position = std::max(m_lastFramePositionMs, m_clock.positionMs(offset));
+    updateResizeHold(position);
+    return position;
 }
 
 void NativeDanmakuOverlay::paint(QPainter &painter, qreal position)
@@ -300,67 +332,169 @@ void NativeDanmakuOverlay::paint(QPainter &painter, qreal position)
     updateActiveItems(position);
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter.setClipRect(m_schedule.surface.intersected(effectiveSurfaceRect()));
+    const QRectF clip = clipSurface();
+    painter.setClipRect(clip);
     painter.setOpacity(std::clamp(m_options.opacity, 0.0, 1.0));
     for (int index : std::as_const(m_activeIndexes)) {
         const auto &item = m_schedule.items.at(index);
-        const QPixmap *sprite = m_spriteCache.object(item.sprite);
-        if (!sprite) {
-            ++m_spriteMisses;
-            continue;
+        QPointF origin;
+        if (const auto *sprite = visibleSprite(item, position, clip, origin)) {
+            painter.drawPixmap(origin, *sprite);
+            recordSpriteDraw(item.source, true, origin.x());
         }
-        const qreal progress = std::clamp((position - item.startMs) /
-            (item.endMs - item.startMs), 0.0, 1.0);
-        const qreal x = item.xFrom + (item.xTo - item.xFrom) * progress;
-        
-        painter.drawPixmap(QPointF(x, item.y), *sprite);
     }
     painter.restore();
     if (shouldAnimate()) {
-        if (m_lastFramePositionMs >= 0.0) {
-            
-            
-            const qreal step = (position - m_lastFramePositionMs) / m_clock.speed();
-            m_minFrameStepMs = m_minFrameStepMs < 0.0 ? step : std::min(m_minFrameStepMs, step);
-            m_maxFrameStepMs = std::max(m_maxFrameStepMs, step);
-        }
-        m_lastFramePositionMs = position;
-        if (m_lastPaint.isValid()) {
-            const qreal gap = m_lastPaint.nsecsElapsed() / 1000000.0;
-            m_maxFrameGapMs = std::max(m_maxFrameGapMs, gap);
-            if (gap > refreshIntervalMs() * 1.8) {
-                ++m_lateFrames;
-            }
-        }
-        m_lastPaint.start();
-        ++m_frameCount;
-        if (!m_statisticsClock.isValid()) {
-            m_statisticsClock.start();
-        } else if (m_statisticsClock.elapsed() >= 2000) {
-            qDebug() << "[Danmaku][Native] Frame cadence | frames:" << m_frameCount
-                     << "| elapsedMs:" << m_statisticsClock.elapsed()
-                     << "| late:" << m_lateFrames << "| maxGapMs:" << m_maxFrameGapMs
-                     << "| swaps:" << m_swapCount << "| maxSwapGapMs:" << m_maxSwapGapMs
-                     << "| refreshHz:" << 1000.0 / refreshIntervalMs()
-                     << "| minStepMs:" << m_minFrameStepMs << "| maxStepMs:" << m_maxFrameStepMs
-                     << "| maxPhaseErrorMs:" << m_maxPhaseErrorMs
-                     << "| maxGuiTickGapMs:" << m_maxGuiTickGapMs
-                     << "| maxSpriteInstallMs:" << m_maxSpriteInstallMs
-                     << "| maxSpriteBatchMs:" << m_maxSpriteBatchMs
-                     << "| missingSprites:" << m_spriteMisses
-                     << "| active:" << m_activeIndexes.size()
-                     << "| cacheKiB:" << m_spriteCache.totalCost();
-            m_statisticsClock.restart();
-            m_frameCount = m_lateFrames = m_spriteMisses = 0;
-            m_swapCount = 0;
-            m_maxSwapGapMs = 0.0;
-            m_maxGuiTickGapMs = m_maxSpriteInstallMs = 0.0;
-            m_maxSpriteBatchMs = 0.0;
-            m_maxFrameGapMs = 0.0;
-            m_minFrameStepMs = -1.0;
-            m_maxFrameStepMs = m_maxPhaseErrorMs = 0.0;
+        advanceFrameStats(position);
+    }
+}
+
+void NativeDanmakuOverlay::setHudInsets(int top, int bottom)
+{
+    if (m_hudTop == top && m_hudBottom == bottom) return;
+    m_hudTop = top;
+    m_hudBottom = bottom;
+    update();
+}
+
+const QPixmap *NativeDanmakuOverlay::visibleSprite(const NativeDanmakuLayout::Item &item,
+                                                    qreal position, const QRectF &clip, QPointF &origin)
+{
+    
+    
+    if (m_hudTop && item.y < m_hudTop) return nullptr;
+    if (m_hudBottom && m_widget &&
+        item.y + m_schedule.sprites.at(item.sprite).size.height() > m_widget->height() - m_hudBottom)
+        return nullptr;
+    origin = QPointF(item.xAt(position - m_resizeHoldMs), item.y);
+    const auto *sprite = m_spriteCache.object(item.sprite);
+    if (!sprite) ++m_spriteMisses; 
+    if (!clip.intersects(QRectF(origin, m_schedule.sprites.at(item.sprite).size))) return nullptr;
+    if (!sprite) recordSpriteDraw(item.source, false);
+    return sprite;
+}
+
+void NativeDanmakuOverlay::recordSpriteDraw(int source, bool drawn, qreal x)
+{
+    if (!drawn) {
+        if (!m_waitingForDraw.contains(source)) m_waitingForDraw[source].start();
+        return;
+    }
+    if (m_pendingScroll.source < 0 || source == m_submittedScroll.source) {
+        const auto motion = m_schedule.sources.at(source).motion;
+        if (motion == NativeDanmakuLayout::Motion::Scroll || motion == NativeDanmakuLayout::Motion::Reverse)
+            m_pendingScroll = {source, x - m_schedule.surface.left()};
+    }
+    if (m_waitingForDraw.isEmpty()) return;
+    auto firstMiss = m_waitingForDraw.find(source);
+    if (firstMiss != m_waitingForDraw.end()) {
+        m_maxFirstDrawWaitMs = std::max(m_maxFirstDrawWaitMs, firstMiss.value().nsecsElapsed() / 1e6);
+        m_waitingForDraw.erase(firstMiss);
+    }
+}
+
+void NativeDanmakuOverlay::advanceFrameStats(qreal position)
+{
+    if (m_lastFramePositionMs >= 0.0) {
+        
+        const qreal step = (position - m_lastFramePositionMs) / m_clock.speed();
+        m_minFrameStepMs = m_minFrameStepMs < 0.0 ? step : std::min(m_minFrameStepMs, step);
+        m_maxFrameStepMs = std::max(m_maxFrameStepMs, step);
+    }
+    m_lastFramePositionMs = position;
+    if (m_lastPaint.isValid()) {
+        const qreal gap = m_lastPaint.nsecsElapsed() / 1000000.0;
+        m_maxFrameGapMs = std::max(m_maxFrameGapMs, gap);
+        if (gap > refreshIntervalMs() * 1.8) {
+            ++m_lateFrames;
         }
     }
+    m_lastPaint.start();
+    ++m_frameCount;
+    if (!m_statisticsClock.isValid()) {
+        m_statisticsClock.start();
+    } else if (m_statisticsClock.elapsed() >= 2000) {
+        const qreal scrollSpeed = m_scrollElapsedMs > 0.0 ? 1000.0 * m_scrollDistancePx / m_scrollElapsedMs : -1.0;
+        qDebug() << "[Danmaku][Native] Frame cadence | frames:" << m_frameCount
+                 << "| elapsedMs:" << m_statisticsClock.elapsed()
+                 << "| late:" << m_lateFrames << "| maxGapMs:" << m_maxFrameGapMs
+                 << "| swaps:" << m_swapCount << "| maxSwapGapMs:" << m_maxSwapGapMs
+                 << "| scrollPxPerSec:" << scrollSpeed
+                 << "| scrollSampleMs:" << m_scrollElapsedMs << "| maxScrollStepPx:" << m_maxScrollStepPx
+                 << "| refreshHz:" << 1000.0 / refreshIntervalMs()
+                 << "| minStepMs:" << m_minFrameStepMs << "| maxStepMs:" << m_maxFrameStepMs
+                 << "| maxPhaseErrorMs:" << m_maxPhaseErrorMs
+                 << "| maxGuiTickGapMs:" << m_maxGuiTickGapMs
+                 << "| maxSpriteInstallMs:" << m_maxSpriteInstallMs
+                 << "| maxSpriteBatchMs:" << m_maxSpriteBatchMs
+                 << "| missingSprites:" << m_spriteMisses
+                 << "| maxFirstDrawWaitMs:" << m_maxFirstDrawWaitMs << "| awaitingDraw:" << m_waitingForDraw.size()
+                 << "| active:" << m_activeIndexes.size()
+                 << "| cacheKiB:" << m_spriteCache.totalCost();
+        m_statisticsClock.restart();
+        m_frameCount = m_lateFrames = m_spriteMisses = 0;
+        m_maxFirstDrawWaitMs = 0.0;
+        m_swapCount = 0;
+        m_scrollDistancePx = m_scrollElapsedMs = m_maxScrollStepPx = 0.0;
+        m_maxSwapGapMs = 0.0;
+        m_maxGuiTickGapMs = m_maxSpriteInstallMs = 0.0;
+        m_maxSpriteBatchMs = 0.0;
+        m_maxFrameGapMs = 0.0;
+        m_minFrameStepMs = -1.0;
+        m_maxFrameStepMs = m_maxPhaseErrorMs = 0.0;
+    }
+}
+
+
+
+
+bool NativeDanmakuOverlay::collectActiveSprites(qreal positionMs, QVector<SpritePlacement> *out)
+{
+    if (out) {
+        out->clear();
+    }
+    if (!m_videoPresented || !m_visibleRequested || !m_options.enabled || m_schedule.items.isEmpty()) {
+        return false;
+    }
+    if (!qFuzzyCompare(m_spriteDpr, devicePixelRatioF())) {
+        m_spriteDpr = devicePixelRatioF();
+        requestScheduleRebuild();
+        return false;
+    }
+    updateActiveItems(positionMs);
+    const QRectF clip = clipSurface();
+    for (int index : std::as_const(m_activeIndexes)) {
+        const auto &item = m_schedule.items.at(index);
+        QPointF origin;
+        if (visibleSprite(item, positionMs, clip, origin) && out) {
+            out->append({item.sprite, item.source, origin.x(), origin.y()});
+        }
+    }
+    if (shouldAnimate()) {
+        advanceFrameStats(positionMs);
+    }
+    return true;
+}
+
+QImage NativeDanmakuOverlay::spriteImage(int spriteId) const
+{
+    const QPixmap *sprite = m_spriteCache.object(spriteId);
+    return sprite ? sprite->toImage() : QImage();
+}
+
+QRectF NativeDanmakuOverlay::clipSurface() const
+{
+    return m_schedule.surface.intersected(effectiveSurfaceRect());
+}
+
+qreal NativeDanmakuOverlay::contentOpacity() const
+{
+    return std::clamp(m_options.opacity, 0.0, 1.0);
+}
+
+quint64 NativeDanmakuOverlay::spriteCacheEpoch() const
+{
+    return m_spriteCacheEpoch;
 }
 
 bool NativeDanmakuOverlay::eventFilter(QObject *watched, QEvent *event)
@@ -388,6 +522,7 @@ bool NativeDanmakuOverlay::eventFilter(QObject *watched, QEvent *event)
 
 void NativeDanmakuOverlay::requestScheduleRebuild()
 {
+    if (m_spriteCancelled) m_spriteCancelled->store(true, std::memory_order_relaxed);
     invalidateWork();
     m_geometryOnly = false;
     m_resetReflowTimeline = false;
@@ -399,6 +534,7 @@ void NativeDanmakuOverlay::requestScheduleRebuild()
 
 void NativeDanmakuOverlay::requestGeometryReflow(bool resetTimeline)
 {
+    if (resetTimeline) m_resizeHoldMs = 0.0;
     
     
     if ((m_layoutInFlight && !m_layoutIsReflow) || (m_scheduleDirty && !m_geometryOnly)) return;
@@ -409,7 +545,6 @@ void NativeDanmakuOverlay::requestGeometryReflow(bool resetTimeline)
     if (!resetTimeline && !m_scheduleDirty && !m_layoutInFlight &&
         m_schedule.surface == effectiveSurfaceRect()) return;
     invalidateWork();
-    m_cancelled = std::make_shared<std::atomic_bool>(false);
     m_geometryOnly = true;
     m_resetReflowTimeline = m_resetReflowTimeline || resetTimeline ||
                            (m_layoutInFlight && m_layoutResetsTimeline);
@@ -422,6 +557,8 @@ void NativeDanmakuOverlay::startScheduleBuild()
     if (!m_scheduleDirty || !m_visibleRequested || m_layoutInFlight) {
         return;
     }
+    const qreal position = m_resetReflowTimeline ? -1.0 : m_clock.positionMs();
+    if (shouldAnimate()) updateResizeHold(position);
     m_scheduleDirty = false;
     m_layoutInFlight = true;
     m_layoutClock.start();
@@ -437,10 +574,10 @@ void NativeDanmakuOverlay::startScheduleBuild()
     const auto cancelled = m_cancelled;
     if (m_layoutIsReflow) {
         const auto previous = m_schedule;
-        const qreal position = m_resetReflowTimeline ? -1.0 : m_clock.positionMs();
+        const qreal resizeHoldMs = m_resizeHoldMs;
         m_resetReflowTimeline = false;
-        auto future = QtConcurrent::run([previous, surface, position, cancelled]() {
-            return NativeDanmakuLayout::reflow(previous, surface, position, cancelled);
+        auto future = QtConcurrent::run([previous, surface, position, cancelled, resizeHoldMs]() {
+            return NativeDanmakuLayout::reflow(previous, surface, position, cancelled, resizeHoldMs);
         });
         m_layoutWatcher.setFuture(future);
         return;
@@ -468,8 +605,9 @@ void NativeDanmakuOverlay::updatePresentation()
 void NativeDanmakuOverlay::updateActiveItems(qreal position, bool rebuild)
 {
     const auto &items = m_schedule.items;
-    if (rebuild || m_lastPositionMs < 0.0 || position < m_lastPositionMs ||
-        position - m_lastPositionMs > 1500.0) {
+    const bool resetCursor = rebuild || m_lastPositionMs < 0.0 || position < m_lastPositionMs ||
+                             position - m_lastPositionMs > 1500.0;
+    if (resetCursor) {
         m_activeIndexes.clear();
         const auto first = std::lower_bound(items.cbegin(), items.cend(),
             position - m_schedule.maxDurationMs, [](const auto &item, qreal time) {
@@ -484,8 +622,20 @@ void NativeDanmakuOverlay::updateActiveItems(qreal position, bool rebuild)
         ++m_nextIndex;
     }
     m_activeIndexes.erase(std::remove_if(m_activeIndexes.begin(), m_activeIndexes.end(),
-        [&items, position](int index) { return items.at(index).endMs <= position; }),
+        [this, &items, position](int index) {
+            const auto &item = items.at(index);
+            if (item.endMs > position) return false;
+            if (!m_waitingForDraw.isEmpty()) m_waitingForDraw.remove(item.source);
+            return true;
+        }),
         m_activeIndexes.end());
+    if (resetCursor && !m_waitingForDraw.isEmpty()) {
+        QSet<int> active;
+        for (int index : std::as_const(m_activeIndexes)) active.insert(items.at(index).source);
+        m_waitingForDraw.removeIf([&active](QHash<int, QElapsedTimer>::iterator it) {
+            return !active.contains(it.key());
+        });
+    }
     m_lastPositionMs = position;
 }
 
@@ -527,13 +677,15 @@ void NativeDanmakuOverlay::prepareSprites()
     };
     for (auto it = first; it != next; ++it) {
         if (it->endMs > position) select(static_cast<int>(it - items.cbegin()));
-        if (ids.size() >= 8 || batchBytes >= 8.0 * 1024 * 1024) {
+        
+        if (ids.size() >= 4 || batchBytes >= 8.0 * 1024 * 1024) {
             break;
         }
     }
     
     const qreal ahead = position + 2000.0 * m_clock.speed();
-    for (int i = static_cast<int>(next - items.cbegin()); i < items.size() && ids.size() < 8 &&
+    const bool prefetch = ids.isEmpty();
+    for (int i = static_cast<int>(next - items.cbegin()); prefetch && i < items.size() && ids.size() < 8 &&
          batchBytes < 8.0 * 1024 * 1024; ++i) {
         
         
@@ -551,8 +703,10 @@ void NativeDanmakuOverlay::prepareSprites()
         sprites.append(m_schedule.sprites.at(id));
     }
     const qreal dpr = m_spriteDpr;
-    const auto cancelled = m_cancelled;
-    m_spriteGeneration = m_generation;
+    if (!m_spriteCancelled || m_spriteCancelled->load(std::memory_order_relaxed)) {
+        m_spriteCancelled = std::make_shared<std::atomic_bool>(false);
+    }
+    const auto cancelled = m_spriteCancelled;
     m_spriteInFlight = true;
     m_spriteBatchClock.start();
     auto future = QtConcurrent::run([ids, sprites, dpr, cancelled]() {
@@ -577,6 +731,7 @@ void NativeDanmakuOverlay::synchronizePosition(double seconds, bool discontinuit
     if (m_seeking || std::abs(seconds * 1000.0 - previousPosition) > 500.0) {
         
         m_frozenFramePositionMs = -1.0;
+        if (m_scheduleDirty) m_resizeHoldMs = 0.0;
     }
     discontinuity = discontinuity || m_anchorOnNextPosition;
     m_anchorOnNextPosition = false;
@@ -684,7 +839,7 @@ void NativeDanmakuOverlay::refreshVideoGeometry(const QString &property, const Q
     }
 }
 
-QRectF NativeDanmakuOverlay::effectiveSurfaceRect() const
+QRectF NativeDanmakuOverlay::videoRect() const
 {
     const QRectF viewport = m_widget ? QRectF(m_widget->rect()) : QRectF();
     QRectF surface(viewport);
@@ -698,8 +853,14 @@ QRectF NativeDanmakuOverlay::effectiveSurfaceRect() const
             fitted = fit + (fill - fit) * std::clamp(m_panscan, 0.0, 1.0);
         }
         surface = QRectF(QPointF((viewport.width() - fitted.width()) / 2.0,
-                                (viewport.height() - fitted.height()) / 2.0), fitted).intersected(viewport);
+                                (viewport.height() - fitted.height()) / 2.0), fitted);
     }
+    return surface;
+}
+
+QRectF NativeDanmakuOverlay::effectiveSurfaceRect() const
+{
+    auto surface = videoRect().intersected(m_widget ? QRectF(m_widget->rect()) : QRectF());
     if (m_bottomSubtitleProtected) {
         surface.setHeight(surface.height() * 0.85);
     }
@@ -709,6 +870,12 @@ QRectF NativeDanmakuOverlay::effectiveSurfaceRect() const
 bool NativeDanmakuOverlay::shouldAnimate() const
 {
     return m_videoPresented && isActive() && m_clock.isRunning();
+}
+
+bool NativeDanmakuOverlay::isDrivingRepaints() const
+{
+    return shouldAnimate() && m_swapClock.isValid() &&
+           m_swapClock.nsecsElapsed() / 1000000.0 < 2.0 * refreshIntervalMs();
 }
 
 bool NativeDanmakuOverlay::isActive() const
@@ -751,18 +918,30 @@ void NativeDanmakuOverlay::requestNextFrame()
     m_frameClock.frameSwapped(refreshIntervalMs());
     m_maxPhaseErrorMs = std::max(m_maxPhaseErrorMs, std::abs(m_frameClock.phaseErrorMs()));
     if (m_swapClock.isValid()) {
-        m_maxSwapGapMs = std::max(m_maxSwapGapMs, m_swapClock.nsecsElapsed() / 1000000.0);
+        const qreal gap = m_swapClock.nsecsElapsed() / 1000000.0;
+        m_maxSwapGapMs = std::max(m_maxSwapGapMs, gap);
+        
+        
+        if (m_pendingScroll.source >= 0 && m_pendingScroll.source == m_submittedScroll.source) {
+            const qreal distance = std::abs(m_pendingScroll.x - m_submittedScroll.x);
+            m_scrollDistancePx += distance;
+            m_scrollElapsedMs += gap;
+            m_maxScrollStepPx = std::max(m_maxScrollStepPx, distance);
+        }
     }
+    m_submittedScroll = m_pendingScroll;
+    m_pendingScroll = {};
     m_swapClock.start();
     ++m_swapCount;
     
-    
-    update();
+    if (m_widget && !m_widget->isD3D11Renderer()) update();
 }
 
 void NativeDanmakuOverlay::resetFrameTiming()
 {
     m_frameClock.reset();
+    m_pendingScroll = m_submittedScroll = {};
+    m_scrollDistancePx = m_scrollElapsedMs = m_maxScrollStepPx = 0.0;
     m_lastFramePositionMs = -1.0;
     m_minFrameStepMs = -1.0;
     m_maxFrameStepMs = m_maxPhaseErrorMs = 0.0;
@@ -791,6 +970,8 @@ void NativeDanmakuOverlay::syncFramePump()
         m_maxGuiTickGapMs = m_maxSpriteInstallMs = 0.0;
         m_maxSpriteBatchMs = 0.0;
         m_frameCount = m_lateFrames = m_spriteMisses = 0;
+        m_maxFirstDrawWaitMs = 0.0;
+        m_waitingForDraw.clear();
         m_maxFrameGapMs = 0.0;
     }
     if (m_graphicsAvailable && isVisible() && m_visibleRequested && m_options.enabled) {

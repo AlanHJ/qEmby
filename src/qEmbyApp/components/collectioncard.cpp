@@ -23,6 +23,7 @@ CollectionCard::CollectionCard(const QString& itemId,
 {
     setFixedSize(CollectionGrid::CardWidth, CollectionGrid::CardHeight);
     setMouseTracking(true);
+    setAttribute(Qt::WA_Hover);
     setCursor(Qt::OpenHandCursor);
 
     
@@ -224,6 +225,8 @@ void CollectionCard::paintEvent(QPaintEvent* event)
     p.setFont(typeFont);
     p.setPen(typeFg);
     p.drawText(QRect(textLeft, textTop + 20, textWidth, 16), Qt::AlignLeft | Qt::AlignVCenter, typeStr);
+    if (underMouse())
+        m_hoverComet.paint(p, *this, rect(), 12, m_hoverCometColor);
 }
 
 void CollectionCard::mousePressEvent(QMouseEvent* event)

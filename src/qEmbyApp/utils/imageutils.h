@@ -28,8 +28,8 @@ QPixmap outlinedAlphaPixmap(const QPixmap& source, const QColor& color,
                            qreal width);
 
 
-QPixmap scaledCoverPixmap(const QPixmap& source, const QSize& logicalSize,
-                          qreal devicePixelRatio);
+QPixmap cachedRoundedCoverPixmap(const QPixmap& source, const QSize& logicalSize,
+                                 qreal devicePixelRatio, int radius);
 
 
 

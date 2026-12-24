@@ -1,20 +1,26 @@
 #include "moderncombobox.h"
+#include "moderncomboitemdelegate.h"
+#include "fieldpopup.h"
+#include "fontpreviewitemdelegate.h"
+#include "../managers/thememanager.h"
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QDebug>
 #include <QEvent>
 #include <QFontMetrics>
 #include <QFrame>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QListView>
 #include <QListWidget>
 #include <QPainter>
+#include <QPainterPath>
+#include <QRegion>
 #include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStyleOption>
 #include <QStyleOptionComboBox>
-#include <QStyleOptionViewItem>
 #include <QStylePainter>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -22,49 +28,16 @@
 namespace {
 
 constexpr int kArrowWidth = 32;
-
-
-
-
-constexpr int kModernComboMinItemHeight = 36;
+constexpr int kIconSpacing = 8;
+constexpr int kItemIconPathRole = Qt::UserRole + 0x100;
 
 } 
 
 
 
-void CenterAlignDelegate::paint(QPainter *painter,
-                                const QStyleOptionViewItem &option,
-                                const QModelIndex &index) const {
-  QStyleOptionViewItem opt = option;
-  initStyleOption(&opt, index);
-  
-  opt.displayAlignment = Qt::AlignCenter;
-  QStyledItemDelegate::paint(painter, opt, index);
-}
-
-QSize CenterAlignDelegate::sizeHint(const QStyleOptionViewItem &option,
-                                    const QModelIndex &index) const {
-  QSize base = QStyledItemDelegate::sizeHint(option, index);
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  base.setHeight(qMax(base.height(), kModernComboMinItemHeight));
-  return base;
-}
-
-
-
 ModernComboBox::ModernComboBox(QWidget *parent) : QComboBox(parent) {
-  
-  setItemDelegate(new CenterAlignDelegate(this));
+  setItemDelegate(new ModernComboItemDelegate(this, this));
+  setCursor(Qt::PointingHandCursor);
 
   
   setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -79,8 +52,16 @@ ModernComboBox::ModernComboBox(QWidget *parent) : QComboBox(parent) {
               setToolTip({});
             }
           });
+}
 
-  polishPopupView();
+QPalette ModernComboBox::popupItemPalette(QPalette colors) const {
+  
+  if (m_popupSurface || !m_popupTextColor.isValid()) return colors;
+  colors.setColor(QPalette::Text, m_popupTextColor);
+  colors.setColor(QPalette::AlternateBase, m_popupHoverColor);
+  colors.setColor(QPalette::Highlight, m_popupSelectedColor);
+  colors.setColor(QPalette::HighlightedText, m_popupSelectedTextColor);
+  return colors;
 }
 
 void ModernComboBox::setMaxTextWidth(int pixels) {
@@ -88,12 +69,44 @@ void ModernComboBox::setMaxTextWidth(int pixels) {
   updateGeometry();
 }
 
+void ModernComboBox::setPopupSurface(QWidget *surface) {
+  m_popupSurface = surface;
+  update();
+}
+
+void ModernComboBox::setFieldPopupFontPreview(const QString &sample) {
+  m_fieldPopupFontSample = sample;
+}
+
+void ModernComboBox::setItemIconPath(int index, const QString &path) {
+  setItemData(index, path, kItemIconPathRole);
+  setItemIcon(index, path.isEmpty() ? QIcon() : ThemeManager::getAdaptiveIcon(path));
+  connect(ThemeManager::instance(), &ThemeManager::themeChanged, this,
+          &ModernComboBox::refreshItemIcons, Qt::UniqueConnection);
+  updateGeometry();
+}
+
+void ModernComboBox::refreshItemIcons() {
+  for (int index = 0; index < count(); ++index) {
+    const auto path = itemData(index, kItemIconPathRole).toString();
+    if (!path.isEmpty()) {
+      setItemIcon(index, ThemeManager::getAdaptiveIcon(path));
+    }
+  }
+}
+
 QSize ModernComboBox::sizeHint() const {
+  if (isEditable()) {
+    return QComboBox::sizeHint();
+  }
+
   
   QFontMetrics fm(font());
   int maxW = 60; 
+  bool hasIcon = false;
   for (int i = 0; i < count(); ++i) {
     maxW = qMax(maxW, fm.horizontalAdvance(itemText(i)));
+    hasIcon = hasIcon || !itemIcon(i).isNull();
   }
   
   if (m_maxTextWidth > 0) {
@@ -101,7 +114,8 @@ QSize ModernComboBox::sizeHint() const {
   }
   
   
-  int w = maxW + 16 + 16 + 32;
+  int w = maxW + 16 + 16 + kArrowWidth;
+  if (hasIcon) w += iconSize().width() + kIconSpacing;
   int h = QComboBox::sizeHint().height();
   return QSize(w, h);
 }
@@ -109,6 +123,14 @@ QSize ModernComboBox::sizeHint() const {
 QSize ModernComboBox::minimumSizeHint() const { return sizeHint(); }
 
 void ModernComboBox::showPopup() {
+  ensurePolished();
+  
+  
+  
+  if (m_popupSurface || (!isEditable() && qobject_cast<ModernComboItemDelegate *>(itemDelegate()))) {
+    showFieldPopup();
+    return;
+  }
   
   
   
@@ -125,6 +147,105 @@ void ModernComboBox::showPopup() {
   adjustPopupGeometry();
   
   QTimer::singleShot(0, this, &ModernComboBox::adjustPopupGeometry);
+}
+
+void ModernComboBox::configurePopupScrollBar(QFrame *frame, QListView *list) {
+  const auto setting = property("flush-right-scrollbar");
+  if (setting.isValid() && !setting.toBool()) return;
+
+  
+  
+  frame->setProperty("flush-right-scrollbar", true);
+  list->setProperty("flush-right-scrollbar", true);
+  frame->ensurePolished();
+  auto *layout = frame->layout();
+  const auto inset = frame->contentsMargins();
+  const int padding = qMax(0, inset.left() - inset.right());
+  const auto updateInset = [layout, padding](int minimum, int maximum) {
+    layout->setContentsMargins(0, 0, maximum > minimum ? 0 : padding, 0);
+  };
+  auto *bar = list->verticalScrollBar();
+  connect(bar, &QScrollBar::rangeChanged, layout, updateInset);
+  updateInset(bar->minimum(), bar->maximum());
+}
+
+void ModernComboBox::showFieldPopup() {
+  closeEmbeddedPopup();
+  if (count() == 0) return;
+
+  const bool playerSurface = !m_popupSurface.isNull();
+  auto *popup = playerSurface
+      ? new FieldPopup(this, m_popupSurface.data())
+      : new FieldPopup(this, window(), QStringLiteral("modernComboEmbeddedFrame"));
+  m_embeddedPopup = popup;
+  popup->installEventFilter(this);
+  auto *layout = new QVBoxLayout(popup);
+  
+  layout->setContentsMargins(playerSurface ? QMargins(5, 5, 1, 5) : QMargins());
+  auto *list = new QListView(popup);
+  list->setObjectName(playerSurface ? QStringLiteral("playerFieldOptions")
+                                   : QStringLiteral("modernComboEmbeddedList"));
+  layout->addWidget(list);
+  if (!playerSurface) configurePopupScrollBar(popup, list);
+  list->setIconSize(iconSize());
+  list->setFrameShape(QFrame::NoFrame);
+  list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  list->setMouseTracking(true);
+  list->setSelectionMode(QAbstractItemView::SingleSelection);
+  list->setUniformItemSizes(m_fieldPopupFontSample.isEmpty());
+  if (!m_fieldPopupFontSample.isEmpty()) {
+    list->setItemDelegate(new FontPreviewItemDelegate(m_fieldPopupFontSample, list));
+  } else {
+    list->setItemDelegate(new ModernComboItemDelegate(this, list));
+  }
+  list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  list->setModel(model());
+  list->setRootIndex(rootModelIndex());
+  list->setModelColumn(modelColumn());
+
+  if (auto *source = qobject_cast<QListView *>(view())) {
+    for (int row = 0; row < count(); ++row) {
+      if (source->isRowHidden(row)) list->setRowHidden(row, true);
+    }
+  }
+
+  const QModelIndex current = model()->index(currentIndex(), modelColumn(), rootModelIndex());
+  list->setCurrentIndex(current);
+  auto choose = [this, popup](const QModelIndex &index) {
+    if (!popup->isVisible() || !index.isValid() ||
+        !index.flags().testFlag(Qt::ItemIsEnabled) || !index.flags().testFlag(Qt::ItemIsSelectable)) return;
+    const int row = index.row();
+    const QString text = itemText(row);
+    QPointer<ModernComboBox> combo(this);
+    popup->dismiss();
+    if (combo) combo->setCurrentIndex(row);
+    if (combo) emit combo->activated(row);
+    if (combo) emit combo->textActivated(text);
+  };
+  connect(list, &QListView::clicked, this, choose);
+  connect(list, &QListView::activated, this, choose);
+  popup->ensurePolished();
+  list->ensurePolished();
+  list->viewport()->setAutoFillBackground(false);
+  int rows = 0;
+  int rowsHeight = 0;
+  for (int row = 0; row < count() && rows < maxVisibleItems(); ++row) {
+    if (list->isRowHidden(row)) continue;
+    rowsHeight += list->sizeHintForIndex(model()->index(row, modelColumn(), rootModelIndex())).height();
+    ++rows;
+  }
+  if (!rows) {
+    closeEmbeddedPopup();
+    return;
+  }
+  const auto inset = popup->contentsMargins() + layout->contentsMargins();
+  popup->open(rowsHeight + inset.top() + inset.bottom(), list);
+  if (current.isValid()) list->scrollTo(current, QAbstractItemView::PositionAtCenter);
+  update();
+  qDebug() << "[ModernComboBox] Field popup" << "playerSurface" << playerSurface
+           << "rows" << rows << "current" << currentIndex() << "geometry" << popup->geometry()
+           << "inset" << inset << "visible" << popup->isVisible();
 }
 
 void ModernComboBox::adjustPopupGeometry() {
@@ -174,11 +295,12 @@ void ModernComboBox::adjustPopupGeometry() {
 
   if (const QScreen *popupScreen = screen()) {
     const QRect available = popupScreen->availableGeometry();
-    const int aboveY = mapToGlobal(QPoint(0, 0)).y();
-    const int belowY = mapToGlobal(QPoint(0, height())).y();
+    constexpr int gap = 5;
+    const int aboveY = mapToGlobal(QPoint(0, 0)).y() - gap;
+    const int belowY = mapToGlobal(QPoint(0, height())).y() + gap;
     const int aboveSpace = qMax(0, aboveY - available.top());
     const int belowSpace = qMax(0, available.bottom() + 1 - belowY);
-    bool openAbove = original.bottom() < aboveY;
+    bool openAbove = original.bottom() < aboveY + gap;
     if ((openAbove ? aboveSpace : belowSpace) < desiredHeight) {
       openAbove = aboveSpace > belowSpace;
     }
@@ -210,6 +332,13 @@ void ModernComboBox::adjustPopupGeometry() {
              << "before=" << original << "after=" << popupContainer->geometry()
              << "viewportHeight=" << popupView->viewport()->height();
   }
+
+  
+  
+  QPainterPath outline;
+  outline.addRoundedRect(QRectF(popupContainer->rect()), 12, 12);
+  const QRegion mask(outline.toFillPolygon().toPolygon());
+  if (popupContainer->mask() != mask) popupContainer->setMask(mask);
 }
 
 void ModernComboBox::hidePopup() {
@@ -224,6 +353,14 @@ bool ModernComboBox::eventFilter(QObject *watched, QEvent *event) {
 
   
   if (m_embeddedPopup && watched == m_embeddedPopup.data()) {
+    if (qobject_cast<FieldPopup *>(watched)) {
+      if (event->type() == QEvent::Hide) {
+        m_embeddedPopup.clear();
+        QComboBox::hidePopup();
+        update();
+      }
+      return false;
+    }
     
     if (event->type() == QEvent::MouseButtonPress ||
         event->type() == QEvent::MouseButtonDblClick) {
@@ -245,9 +382,6 @@ void ModernComboBox::showEmbeddedPopup() {
     return;
   }
 
-  const bool flushRightScrollBar =
-      property("flush-right-scrollbar").toBool();
-
   
   
   
@@ -262,7 +396,6 @@ void ModernComboBox::showEmbeddedPopup() {
   auto *listFrame = new QFrame(overlay);
   listFrame->setObjectName(QStringLiteral("modernComboEmbeddedFrame"));
   listFrame->setFrameStyle(QFrame::NoFrame);
-  listFrame->setProperty("flush-right-scrollbar", flushRightScrollBar);
 
   auto *frameLayout = new QVBoxLayout(listFrame);
   frameLayout->setContentsMargins(0, 0, 0, 0);
@@ -270,8 +403,11 @@ void ModernComboBox::showEmbeddedPopup() {
 
   auto *listWidget = new QListWidget(listFrame);
   listWidget->setObjectName(QStringLiteral("modernComboEmbeddedList"));
-  listWidget->setProperty("flush-right-scrollbar", flushRightScrollBar);
-  listWidget->setItemDelegate(new CenterAlignDelegate(listWidget));
+  frameLayout->addWidget(listWidget);
+  configurePopupScrollBar(listFrame, listWidget);
+  listWidget->setMouseTracking(true);
+  listWidget->setIconSize(iconSize());
+  listWidget->setItemDelegate(new ModernComboItemDelegate(this, listWidget));
   listWidget->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   listWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   listWidget->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -281,9 +417,10 @@ void ModernComboBox::showEmbeddedPopup() {
 
   
   for (int i = 0; i < count(); ++i) {
-    auto *item = new QListWidgetItem(itemText(i));
+    auto *item = new QListWidgetItem(itemIcon(i), itemText(i));
     item->setData(Qt::UserRole, itemData(i));
-    item->setTextAlignment(Qt::AlignCenter);
+    const auto flags = model()->index(i, modelColumn(), rootModelIndex()).flags();
+    item->setFlags(flags & (Qt::ItemIsEnabled | Qt::ItemIsSelectable));
     listWidget->addItem(item);
   }
 
@@ -292,18 +429,14 @@ void ModernComboBox::showEmbeddedPopup() {
     listWidget->setCurrentRow(currentIndex());
   }
 
-  frameLayout->addWidget(listWidget);
-
   
   constexpr int kMaxVisibleItems = 12;
-  constexpr int kItemPadding = 12; 
-  const QFontMetrics fm(listWidget->font());
-  
-  
-  
-  const int itemH = qMax(fm.height() + kItemPadding, kModernComboMinItemHeight);
-  const int visibleItems = qMin(count(), kMaxVisibleItems);
-  int popupH = itemH * visibleItems + 6; 
+  listFrame->ensurePolished();
+  listWidget->ensurePolished();
+  const int visibleItems = qMin(count(), qMin(kMaxVisibleItems, maxVisibleItems()));
+  int popupH = listFrame->contentsMargins().top() + listFrame->contentsMargins().bottom();
+  for (int row = 0; row < visibleItems; ++row)
+    popupH += listWidget->sizeHintForRow(row);
   int popupW = qMax(width(), 240);
 
   
@@ -347,14 +480,15 @@ void ModernComboBox::showEmbeddedPopup() {
 
   
   
-  connect(listWidget, &QListWidget::itemClicked, this,
-          [this, listWidget](QListWidgetItem *) {
-            const int row = listWidget->currentRow();
-            if (row >= 0 && row < count()) {
-              setCurrentIndex(row);
-            }
-            closeEmbeddedPopup();
-          });
+  const auto choose = [this, listWidget](QListWidgetItem *item) {
+    if (!item || !item->flags().testFlag(Qt::ItemIsEnabled) ||
+        !item->flags().testFlag(Qt::ItemIsSelectable)) return;
+    const int row = listWidget->row(item);
+    if (row < 0 || row >= count()) return;
+    closeEmbeddedPopup();
+    setCurrentIndex(row);
+  };
+  connect(listWidget, &QListWidget::itemClicked, this, choose);
 
   
   auto *escShortcut =
@@ -368,13 +502,7 @@ void ModernComboBox::showEmbeddedPopup() {
       new QShortcut(QKeySequence(Qt::Key_Return), listWidget,
                     nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
   connect(enterShortcut, &QShortcut::activated, this,
-          [this, listWidget]() {
-            const int row = listWidget->currentRow();
-            if (row >= 0 && row < count()) {
-              setCurrentIndex(row);
-            }
-            closeEmbeddedPopup();
-          });
+          [choose, listWidget]() { choose(listWidget->currentItem()); });
 }
 
 void ModernComboBox::closeEmbeddedPopup() {
@@ -382,6 +510,7 @@ void ModernComboBox::closeEmbeddedPopup() {
     m_embeddedPopup->removeEventFilter(this);
     m_embeddedPopup->close();
     m_embeddedPopup = nullptr;
+    update();
   }
 }
 
@@ -393,6 +522,7 @@ void ModernComboBox::polishPopupView() {
     return;
   }
 
+  popupView->setMouseTracking(true);
   popupView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   popupView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
@@ -403,10 +533,19 @@ void ModernComboBox::polishPopupView() {
   
   auto *popupContainer = qobject_cast<QFrame *>(popupView->window());
   if (popupContainer && popupContainer != window()) {
-    popupContainer->setObjectName(QStringLiteral("modernComboPopupContainer"));
-    popupContainer->setAttribute(Qt::WA_TranslucentBackground);
-    popupContainer->ensurePolished();
+    
+    const bool firstOpen = popupContainer->objectName() != QStringLiteral("modernComboPopupContainer");
+    if (firstOpen) popupContainer->setObjectName(QStringLiteral("modernComboPopupContainer"));
+    if (!popupContainer->testAttribute(Qt::WA_TranslucentBackground)) {
+      popupContainer->setWindowFlag(Qt::FramelessWindowHint);
+      popupContainer->setAttribute(Qt::WA_TranslucentBackground);
+    }
     popupContainer->setFrameStyle(QFrame::NoFrame);
+    if (firstOpen && popupContainer->testAttribute(Qt::WA_WState_Polished)) {
+      popupContainer->style()->unpolish(popupContainer);
+      popupContainer->style()->polish(popupContainer);
+    }
+    popupContainer->ensurePolished();
   }
 
   
@@ -414,38 +553,54 @@ void ModernComboBox::polishPopupView() {
   
   popupView->ensurePolished();
   popupView->viewport()->ensurePolished();
+  popupView->viewport()->setAutoFillBackground(false);
   popupView->doItemsLayout();
+  qDebug() << "[ModernComboBox] Popup theme" << ThemeManager::instance()->isDarkMode()
+           << "text" << m_popupTextColor << "selected" << m_popupSelectedColor
+           << "view" << popupView->palette().color(QPalette::Text)
+           << "rows" << count();
 }
 
 
 
-void ModernComboBox::paintEvent(QPaintEvent *) {
+void ModernComboBox::paintEvent(QPaintEvent *event) {
+  if (isEditable()) {
+    QComboBox::paintEvent(event);
+    return;
+  }
+
   QStylePainter painter(this);
 
   QStyleOptionComboBox opt;
   initStyleOption(&opt);
+  if (m_embeddedPopup && m_embeddedPopup->isVisible()) opt.state |= QStyle::State_On;
 
   
   QString text = opt.currentText;
-  opt.currentText = "";
+  const QIcon icon = opt.currentIcon;
+  opt.currentText.clear();
+  opt.currentIcon = QIcon();
 
   
   painter.drawComplexControl(QStyle::CC_ComboBox, opt);
 
   
-  
-  
-  
-  QRect textRect = rect().adjusted(0, 0, -kArrowWidth, 0);
+  QRect textRect = rect().adjusted(m_popupSurface ? 12 : 16, 0, -kArrowWidth, 0);
 
-  
-  if (m_maxTextWidth > 0) {
-    QFontMetrics fm(this->font());
-    text = fm.elidedText(text, Qt::ElideRight, textRect.width() - 8);
+  const QFontMetrics fm(font());
+  const QSize iconExtent = opt.iconSize.boundedTo(textRect.size());
+  const bool hasIcon = !icon.isNull() && !iconExtent.isEmpty();
+  const int iconSpace = hasIcon ? iconExtent.width() + kIconSpacing : 0;
+  text = fm.elidedText(text, Qt::ElideRight, qMax(0, textRect.width() - iconSpace));
+  if (hasIcon) {
+    const int left = textRect.left();
+    const QRect iconRect(left, textRect.top() + (textRect.height() - iconExtent.height()) / 2,
+                         iconExtent.width(), iconExtent.height());
+    icon.paint(&painter, iconRect, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled);
+    textRect.setLeft(left + iconSpace);
   }
 
-  
   painter.setPen(opt.palette.color(QPalette::ButtonText));
   painter.setFont(this->font());
-  painter.drawText(textRect, Qt::AlignCenter | Qt::TextSingleLine, text);
+  painter.drawText(textRect, int(Qt::AlignLeft | Qt::AlignVCenter) | Qt::TextSingleLine, text);
 }

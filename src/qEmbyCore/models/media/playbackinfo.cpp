@@ -82,6 +82,7 @@ MediaSourceInfo MediaSourceInfo::fromJson(const QJsonObject& json) {
     info.container = json["Container"].toString();
     info.directStreamUrl = json["DirectStreamUrl"].toString();
     info.transcodingUrl = json["TranscodingUrl"].toString();
+    info.defaultAudioStreamIndex = json["DefaultAudioStreamIndex"].toInt(-1);
     info.liveStreamId = json["LiveStreamId"].toString();
     info.openToken = json["OpenToken"].toString();
     info.requiresOpening = json["RequiresOpening"].toBool();

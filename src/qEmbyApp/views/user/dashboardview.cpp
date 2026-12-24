@@ -1062,9 +1062,9 @@ QCoro::Task<void> DashboardView::loadDashboardData(CarouselRefreshPolicy carouse
         m_librarySectionsContainer->setVisible(showEachLibrary);
     }
 
-    applyCarouselPreference(true, carouselPolicy);
     launchDashboardTask(loadResumeSection(showResume, generation));
     launchDashboardTask(loadLatestSection(showLatest, generation));
+    applyCarouselPreference(true, carouselPolicy);
     launchDashboardTask(loadRecommendedSection(showRecommended, generation));
     launchDashboardTask(loadCompletedSection(showCompleted, generation));
     launchDashboardTask(loadResourceSection(false, generation));
@@ -1364,7 +1364,7 @@ QCoro::Task<void> DashboardView::loadResumeSection(bool show, int generation)
 
     try {
         QList<MediaItem> rawResumeItems =
-            co_await mediaService->getResumeItems(requestLimit);
+            co_await mediaService->getResumeItems(requestLimit, {}, {}, false);
         if (!guard || !mediaService || m_loadGeneration != generation) {
             co_return;
         }

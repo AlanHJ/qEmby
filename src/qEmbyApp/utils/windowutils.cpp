@@ -1,26 +1,51 @@
 #include "windowutils.h"
+#include "playerpreferenceutils.h"
 
 #include <QDebug>
 #include <QWidget>
 #include <QOpenGLWidget>
+#if defined(QEMBY_MPV_D3D11_RENDER)
+#include <QRhiWidget>
+#endif
 
 #ifdef Q_OS_WIN
+#include <QLibrary>
+#include <QOperatingSystemVersion>
 #include <qt_windows.h>
 #endif
 
 namespace WindowUtils {
 
-void prepareOpenGLComposition(QWidget *window)
+bool useNativeEmbeddedPlayer()
+{
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    
+    
+    
+    static const bool useNative = [] {
+        const auto os = QOperatingSystemVersion::current();
+        return os >= QOperatingSystemVersion::Windows10 && os < QOperatingSystemVersion::Windows11
+            && !GetSystemMetrics(SM_REMOTESESSION)
+            && !PlayerPreferenceUtils::usesD3D11Renderer()
+            && !qEnvironmentVariableIsSet("QT_WIDGETS_NO_CHILD_RHI");
+    }();
+    return useNative;
+#else
+    return false;
+#endif
+}
+
+void preparePlayerComposition(QWidget *window)
 {
 #if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && \
     (QT_VERSION >= QT_VERSION_CHECK(6, 4, 0))
     if (!window || !window->isWindow())
         return;
     const auto anchorName = QStringLiteral("playerCompositionAnchor");
-    if (window->findChild<QOpenGLWidget *>(anchorName, Qt::FindDirectChildrenOnly))
+    if (window->findChild<QWidget *>(anchorName, Qt::FindDirectChildrenOnly))
         return;
     if (window->testAttribute(Qt::WA_WState_Created)) {
-        qWarning() << "[WindowUtils] OpenGL composition preparation was too late"
+        qWarning() << "[WindowUtils] Player composition preparation was too late"
                    << "| windowClass:" << window->metaObject()->className();
         return;
     }
@@ -28,15 +53,59 @@ void prepareOpenGLComposition(QWidget *window)
     
     
     
-    auto *anchor = new QOpenGLWidget(window);
+    QWidget *anchor = nullptr;
+    const bool useD3D11 = PlayerPreferenceUtils::usesD3D11Renderer();
+#if defined(QEMBY_MPV_D3D11_RENDER)
+    if (useD3D11) {
+        auto *rhiAnchor = new QRhiWidget(window);
+        rhiAnchor->setApi(QRhiWidget::Api::Direct3D11);
+        anchor = rhiAnchor;
+    }
+#endif
+    if (!anchor) anchor = new QOpenGLWidget(window);
     anchor->setObjectName(anchorName);
     anchor->setFixedSize(1, 1);
     anchor->setFocusPolicy(Qt::NoFocus);
     anchor->setAttribute(Qt::WA_TransparentForMouseEvents);
     anchor->hide();
-    qInfo() << "[WindowUtils] OpenGL composition prepared before native window creation"
+    qInfo() << "[WindowUtils] Player composition prepared before native window creation"
+            << "| backend:" << (useD3D11 ? "D3D11" : "OpenGL")
             << "| windowClass:" << window->metaObject()->className()
             << "| nativeWindowCreated:" << window->testAttribute(Qt::WA_WState_Created);
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+void suppressNativeFrameBorder(QWidget *window)
+{
+#ifdef Q_OS_WIN
+    if (!window || !window->isWindow() || !window->internalWinId())
+        return;
+
+    using DwmSetWindowAttributePtr = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+    static QLibrary dwmapi(QStringLiteral("dwmapi"));
+    static const auto setAttribute = reinterpret_cast<DwmSetWindowAttributePtr>(
+        dwmapi.resolve("DwmSetWindowAttribute"));
+    if (!setAttribute) {
+        qWarning() << "[WindowUtils] DWM border control unavailable";
+        return;
+    }
+
+    
+    
+    
+    
+    constexpr DWORD borderColorAttribute = 34; 
+    constexpr COLORREF noBorderColor = 0xFFFFFFFE; 
+    const auto handle = reinterpret_cast<HWND>(window->internalWinId());
+    const HRESULT result = setAttribute(handle, borderColorAttribute,
+                                        &noBorderColor, sizeof(noBorderColor));
+    
+    
+    qInfo() << "[WindowUtils] DWM outline suppression | applied:" << SUCCEEDED(result)
+            << "| result:" << QString::number(static_cast<quint32>(result), 16)
+            << "| state:" << window->windowState();
 #else
     Q_UNUSED(window);
 #endif

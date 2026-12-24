@@ -6,6 +6,7 @@
 namespace ConfigKeys {
 
 
+
 inline QString forServer(const QString& serverId, const char* baseKey) {
     return QStringLiteral("server/%1/%2").arg(serverId, baseKey);
 }
@@ -71,8 +72,38 @@ constexpr const char* SidebarHideSearch = "appearance/sidebar_hide_search";
 constexpr const char* SidebarHideHome = "appearance/sidebar_hide_home";
 constexpr const char* SidebarHideFavorites = "appearance/sidebar_hide_favorites";
 constexpr const char* StartupWindowState = "appearance/startup_window_state";
+
+constexpr const char* HomeGeometry = "window/home_geometry";
+constexpr const char* HomeMaximized = "window/home_maximized";
+constexpr const char* HomeCustomWidth = "window/home_width";
+constexpr const char* HomeCustomHeight = "window/home_height";
+constexpr const char* HomeRememberPosition = "window/home_position";
+
+constexpr const char* LegacyPlayerWindowMode = "window/player_mode";
+constexpr const char* LegacyPlayerCustomWidth = "window/player_width";
+constexpr const char* LegacyPlayerCustomHeight = "window/player_height";
+constexpr const char* EmbeddedPlayerMode = "window/embedded_mode";
+constexpr const char* EmbeddedPlayerScalePercent = "window/embedded_scale_percent";
+constexpr const char* EmbeddedPlayerWidth = "window/embedded_width";
+constexpr const char* EmbeddedPlayerHeight = "window/embedded_height";
+constexpr const char* EmbeddedPlayerCustomAspect = "window/embedded_custom_aspect";
+constexpr const char* IndependentPlayerMode = "window/independent_mode";
+constexpr const char* IndependentPlayerScalePercent = "window/independent_scale_percent";
+constexpr const char* IndependentPlayerWidth = "window/independent_width";
+constexpr const char* IndependentPlayerHeight = "window/independent_height";
+constexpr const char* IndependentPlayerCustomAspect = "window/independent_custom_aspect";
+constexpr const char* EmbeddedPlayerGeometry = "window/embedded_geometry";
+constexpr const char* PlayerGeometry = "window/player_geometry";
+constexpr const char* PlayerRememberPosition = "window/player_position";
+constexpr const char* PlayerKeepVideoAspectOnResize = "window/player_keep_video_aspect_on_resize";
+constexpr const char* HomeFullscreen = "window/home_fullscreen";
+constexpr const char* EmbeddedPlayerState = "window/embedded_state";
+constexpr const char* EmbeddedPlayerFullscreenScale = "window/embedded_fullscreen_scale";
+constexpr const char* EmbeddedPlayerResizeOnce = "window/embedded_resize_once";
+constexpr const char* IndependentPlayerState = "window/independent_state";
+constexpr const char* IndependentPlayerFullscreenScale = "window/independent_fullscreen_scale";
+constexpr const char* IndependentPlayerResizeOnce = "window/independent_resize_once";
 constexpr const char* UiAnimations = "appearance/ui_animations";
-constexpr const char* SnapshotNavigation = "appearance/snapshot_navigation";
 constexpr const char* SearchHistoryEnabled = "appearance/search_history_enabled";
 constexpr const char* SearchAutocompleteEnabled = "appearance/search_autocomplete_enabled";
 constexpr const char* ShowRecommended = "library/show_recommended";
@@ -122,6 +153,10 @@ constexpr const char* LibraryTabIndex = "tab/index";
 constexpr const char* CategoryViewMode = "view/mode";
 
 
+constexpr const char* SearchSortIndex = "search/sort/index";
+constexpr const char* SearchSortDescending = "search/sort/descending";
+
+
 
 
 constexpr const char* DataCacheDuration = "cache/data_cache_duration";
@@ -131,12 +166,17 @@ constexpr const char* ImageCacheDuration = "cache/image_cache_duration";
 
 
 constexpr const char* PlayerHwDec = "player/hw_decoding";
+constexpr const char* PlayerHwDecEnabled = "player/hw_decoding_enabled";
+constexpr const char* PlayerHwDecPriority = "player/hw_decoding_priority";
+constexpr const char* PlayerGpuDevice = "player/gpu_device";
 constexpr const char* PlayerVo = "player/video_output";
+constexpr const char* PlayerRenderer = "player/renderer";
 constexpr const char* PlayerVideoSync = "player/video_sync";
 constexpr const char* PlayerDefaultScale = "player/default_scale";
 constexpr const char* PlayerAudioLang = "player/audio_lang";
 constexpr const char* PlayerSubLang = "player/sub_lang";
 constexpr const char* PlayerHideSubtitles = "player/hide_subtitles";
+constexpr const char* PlayerAiKeepSourceSubtitles = "ai/keep_source_subtitles";
 constexpr const char* PlayerPreferredVersion = "player/preferred_version";
 
 constexpr const char* PlayerSelectedMediaSource = "player/selected_media_source";
@@ -146,6 +186,7 @@ constexpr const char* PlayerSelectedSubtitleStream = "player/selected_subtitle_s
 constexpr const char* PlayerVolNormal = "player/vol_normalization";
 constexpr const char* PlayerContinuousPlay = "player/continuous_play";
 constexpr const char* PlayerDefaultSpeed = "player/default_speed";
+constexpr const char* PlayerDefaultQuality = "player/default_quality";
 constexpr const char* PlayerHoverPreviewMode = "player/hover_preview_mode";
 constexpr const char* PlayerSeekStep = "player/seek_step";
 constexpr const char* PlayerLongPressSeek = "player/long_press_seek";
@@ -171,6 +212,10 @@ constexpr const char* PlayerSubtitleOutlineSize =
 constexpr const char* PlayerSubtitleShadowOffset =
     "player/subtitle_shadow_offset";
 constexpr const char* PlayerSubtitleScale = "player/subtitle_scale";
+constexpr const char* PlayerSubtitleAssOverrideEnabled =
+    "player/subtitle_ass_override_enabled";
+constexpr const char* PlayerSubtitleAssOverrideMode =
+    "player/subtitle_ass_override_mode";
 constexpr const char* PlayerLastSubtitleDir = "player/last_subtitle_dir";
 
 constexpr const char* PlayerExternalSubtitle = "player/external_subtitle";

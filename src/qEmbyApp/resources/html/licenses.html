@@ -9,9 +9,16 @@ Source Code: <a href="https://download.qt.io/official_releases/qt/">https://down
   <li>Request Qt source code from The Qt Company or download from above URL</li>
 </ul>
 
-<h3>2. MPV Media Player (LGPL v2.1+)</h3>
+<h3>2. mpv / libmpv</h3>
 <p>Website: <a href="https://mpv.io/">https://mpv.io/</a><br>
-Source Code: <a href="https://github.com/mpv-player/mpv">https://github.com/mpv-player/mpv</a></p>
+Source Code: <a href="https://github.com/mpv-player/mpv">https://github.com/mpv-player/mpv</a><br>
+<a href="https://github.com/mpv-player/mpv/blob/master/Copyright">mpv licenses</a>: GPL v2+ by default, with LGPL v2.1+ available for builds that exclude GPL-only code. The libmpv client API headers are ISC-licensed.</p>
+<ul>
+  <li>Windows: <a href="https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261021">Shinchiro build 20261021</a> uses the GPL configuration of <a href="https://github.com/mpv-player/mpv/tree/e471496c56">mpv</a> and includes <a href="https://github.com/shinchiro/mpv-winbuild-cmake/blob/20261021/packages/ffmpeg.cmake">FFmpeg built with GPL v3+ enabled</a>.</li>
+  <li>macOS: The bundle uses <a href="https://formulae.brew.sh/formula/mpv">Homebrew mpv</a> and <a href="https://formulae.brew.sh/formula/ffmpeg">Homebrew FFmpeg</a>. See the formula pages for their license information.</li>
+  <li>Linux: The AppImage includes the Ubuntu libmpv and FFmpeg libraries and their package copyright notices in <code>usr/share/doc/qemby-bundled/</code>. DEB packages use the system libmpv.</li>
+</ul>
+<p><a href="https://github.com/FFmpeg/FFmpeg/blob/master/LICENSE.md">FFmpeg license and build options</a></p>
 
 <h3>3. QWindowKit (Apache-2.0)</h3>
 <p>Copyright (C) 2023-2025 Stdware Collections<br>
@@ -25,11 +32,108 @@ Source Code: <a href="https://github.com/qcoro/qcoro">https://github.com/qcoro/q
 <h3>5. spdlog (MIT License)</h3>
 <p>Copyright (c) 2016 Gabi Melman<br>
 Source Code: <a href="https://github.com/gabime/spdlog">https://github.com/gabime/spdlog</a></p>
+<h4>{fmt} 11.2.0 (bundled with spdlog)</h4>
+<p>Source Code: <a href="https://github.com/fmtlib/fmt/tree/11.2.0">https://github.com/fmtlib/fmt</a><br>
+<a href="https://github.com/fmtlib/fmt/blob/11.2.0/LICENSE">MIT License with a compiled-code exception</a></p>
+<pre>Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
 
-<hr>
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+&quot;Software&quot;), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--- Optional exception to the license ---
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into a machine-executable object form of such
+source code, you may redistribute such embedded portions in such object form
+without including the above copyright and permission notices.</pre>
+
+<h3>6. whisper.cpp (MIT License)</h3>
+<p>Source Code: <a href="https://github.com/ggml-org/whisper.cpp">https://github.com/ggml-org/whisper.cpp</a><br>
+<a href="https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE">MIT License</a></p>
+<pre>MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+
+<h3>7. Lobe Icons (MIT License)</h3>
+<p>AI provider marks from <a href="https://github.com/lobehub/lobe-icons/tree/05260484d9f4de68f90cc87a634ae68fa4043efd">Lobe Icons</a>, adapted for Qt themes.</p>
+<pre>MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+
+<h3>8. tiny-AES-c (Unlicense)</h3>
+<p>Source Code: <a href="https://github.com/kokke/tiny-AES-c">https://github.com/kokke/tiny-AES-c</a><br>
+<a href="https://github.com/kokke/tiny-AES-c/blob/master/unlicense.txt">Unlicense</a> (the source of qEmby's AES-256 CTR implementation)</p>
+
+<h3>9. AppImage Type 2 runtime (Linux AppImage)</h3>
+<p>Source Code: <a href="https://github.com/AppImage/type2-runtime/tree/20251108">AppImage Type 2 runtime 20251108</a><br>
+<a href="https://github.com/AppImage/type2-runtime/blob/20251108/LICENSE">MIT License and dependency notices</a><br>
+Bundled notices: <code>usr/share/doc/qemby-bundled/AppImage-type2-runtime/</code></p>
+
+<h3>10. Vulkan Runtime (Windows)</h3>
+<p>Bundled notice: <code>licenses/VulkanRT-License.txt</code></p>
+
+<h3>Anime4K 4.0.1 (MIT License)</h3>
+<p>Copyright (c) 2019 bloc97.<br>
+Source Code: <a href="https://github.com/bloc97/Anime4K/tree/v4.0.1">Anime4K v4.0.1</a><br>
+The Anime4K plugin bundles the license alongside its shader resources.</p>
+
 <h3>COMPLETE LICENSE TEXTS</h3>
 <p>For complete license texts, visit:<br>
 LGPL v3: <a href="https://www.gnu.org/licenses/lgpl-3.0.html">https://www.gnu.org/licenses/lgpl-3.0.html</a><br>
 LGPL v2.1: <a href="https://www.gnu.org/licenses/lgpl-2.1.html">https://www.gnu.org/licenses/lgpl-2.1.html</a><br>
+GPL v2: <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.html">https://www.gnu.org/licenses/old-licenses/gpl-2.0.html</a><br>
+GPL v3: <a href="https://www.gnu.org/licenses/gpl-3.0.html">https://www.gnu.org/licenses/gpl-3.0.html</a><br>
 MIT: <a href="https://opensource.org/licenses/MIT">https://opensource.org/licenses/MIT</a><br>
 Apache-2.0: <a href="https://opensource.org/licenses/Apache-2.0">https://opensource.org/licenses/Apache-2.0</a></p>

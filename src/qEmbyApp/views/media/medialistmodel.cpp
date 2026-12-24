@@ -100,15 +100,13 @@ MediaListModel::MediaListModel(int imageMaxWidth, QEmbyCore* core, QObject *pare
             !key.endsWith(QLatin1String(ConfigKeys::ArtworkLayoutMode)) &&
             key != ConfigKeys::DefaultLibraryView &&
             !key.endsWith(QLatin1String(ConfigKeys::LibraryViewMode))) return;
-        QList<int> rows;
-        for (int row = 0; row < m_items.size(); ++row)
-            if (m_priorityImageIds.contains(m_items[row].id)) rows.append(row);
+        const QList<int> rows = priorityRows();
         clearImageCache();
         setPriorityRows(rows);
         if (!m_items.isEmpty()) Q_EMIT dataChanged(index(0, 0), index(m_items.size() - 1, 0), {PosterPixmapRole, ArtworkLayoutRole});
     });
     connect(LibraryArtworkManager::instance(), &LibraryArtworkManager::policyChanged, this, [this]() {
-        reportVisibleArtworkEvidence();
+        reportVisibleArtworkEvidence(priorityRows());
         if (!m_items.isEmpty()) Q_EMIT dataChanged(index(0, 0), index(m_items.size() - 1, 0), {ArtworkLayoutRole});
     }, Qt::QueuedConnection);
     connect(ArtworkManager::instance(), &ArtworkManager::frameChanged, this, [this](const QString& key) {
@@ -207,6 +205,8 @@ void MediaListModel::clearImageCache()
         m_imageRequestsSuspended = wasSuspended;
     }
     m_imageCache.clear();
+    m_posterOrder.clear();
+    m_imageEvidence.clear();
     ArtworkManager::instance()->unsubscribe(this);
     m_animationKeys.clear();
     m_failedImageItems.clear();
@@ -269,13 +269,23 @@ QVariant MediaListModel::data(const QModelIndex &index, int role) const {
         return buildTooltipText(item);
     }
     else if (role == PosterPixmapRole) {
-        if (m_imageCache.contains(item.id)) {
-            return m_imageCache.value(item.id);
-        }
-
         
-        const_cast<MediaListModel*>(this)->ensureImageRequested(item, true);
-        return QVariant(); 
+        
+        const QString id = item.id;
+        if (!m_imageRequestsSuspended && !id.isEmpty() && !m_priorityImageIds.contains(id))
+            m_priorityImageIds.append(id);
+        const auto cached = m_imageCache.constFind(id);
+        if (cached != m_imageCache.cend())
+            return QVariant::fromValue(*cached);
+
+        auto *model = const_cast<MediaListModel*>(this);
+        model->ensureImageRequested(item, true);
+        
+        const auto poster = m_imageCache.constFind(id);
+        if (poster == m_imageCache.cend())
+            return {};
+        model->m_pendingImageNotifyIds.remove(id);
+        return QVariant::fromValue(*poster);
     }
     return QVariant();
 }
@@ -453,6 +463,7 @@ void MediaListModel::setItems(const QList<MediaItem>& newItems) {
         beginResetModel();
         m_items = newItems;
         if (newItems.isEmpty()) {
+            m_priorityImageIds.clear();
             m_artworkSizes.clear();
             clearImageCache();
             ++m_ratingRequestGeneration;
@@ -539,12 +550,9 @@ void MediaListModel::setItems(const QList<MediaItem>& newItems) {
     }
 
     
-    QMutableHashIterator<QString, QPixmap> it(m_imageCache);
-    while (it.hasNext()) {
-        it.next();
-        if (!newIds.contains(it.key())) {
-            it.remove();
-        }
+    for (const auto& id : std::as_const(m_imageCache).keys()) {
+        if (!newIds.contains(id))
+            invalidateItemImageRequest(id);
     }
     for (auto size = m_artworkSizes.begin(); size != m_artworkSizes.end();) {
         if (!newIds.contains(size.key())) size = m_artworkSizes.erase(size);
@@ -563,6 +571,19 @@ void MediaListModel::setItems(const QList<MediaItem>& newItems) {
             ratingIt.remove();
         }
     }
+}
+
+void MediaListModel::appendItems(const QList<MediaItem>& items)
+{
+    if (items.isEmpty()) {
+        return;
+    }
+
+    LibraryArtworkManager::instance()->observeItems(items);
+    const int firstRow = rowCount();
+    beginInsertRows(QModelIndex(), firstRow, firstRow + items.size() - 1);
+    m_items.append(items);
+    endInsertRows();
 }
 
 ArtworkPolicyUtils::State MediaListModel::loadedArtworkState() const
@@ -675,13 +696,24 @@ void MediaListModel::removeItem(const QString& itemId) {
     }
 }
 
-void MediaListModel::reportVisibleArtworkEvidence()
+QList<int> MediaListModel::priorityRows() const
+{
+    QList<int> rows;
+    for (int row = 0; row < m_items.size(); ++row)
+        if (m_priorityImageIds.contains(m_items.at(row).id)) rows.append(row);
+    return rows;
+}
+
+void MediaListModel::reportVisibleArtworkEvidence(const QList<int>& rows)
 {
     auto* manager = LibraryArtworkManager::instance();
     if (!manager->enabled() || !property("artworkPolicyEligible").toBool()) return;
     QList<MediaItem> visible;
-    for (const auto& item : m_items)
-        if (m_priorityImageIds.contains(item.id)) visible.append(item);
+    visible.reserve(rows.size());
+    for (int row : rows) {
+        if (row >= 0 && row < m_items.size() && !m_items.at(row).id.isEmpty())
+            visible.append(m_items.at(row));
+    }
     manager->requestEvidence(visible);
     for (const auto& item : visible) {
         const auto identity = m_imageEvidence.constFind(item.id);
@@ -691,7 +723,35 @@ void MediaListModel::reportVisibleArtworkEvidence()
     }
 }
 
-void MediaListModel::setPriorityRows(const QList<int>& rows)
+void MediaListModel::trimPosterCache()
+{
+    
+    constexpr qint64 budget = 32LL * 1024 * 1024;
+    const QSet<QString> visible(m_priorityImageIds.cbegin(), m_priorityImageIds.cend());
+    qint64 bytes = 0;
+    for (qsizetype i = m_posterOrder.size(); i > 0; --i) {
+        const QString id = m_posterOrder.at(i - 1);
+        if (visible.contains(id))
+            continue;
+        const auto pix = m_imageCache.constFind(id);
+        if (pix == m_imageCache.cend()) {
+            m_posterOrder.removeAt(i - 1);
+            continue;
+        }
+        const qint64 cost = qint64(pix->width()) * pix->height() * pix->depth() / 8;
+        if (bytes + cost <= budget) {
+            bytes += cost;
+            continue;
+        }
+        
+        m_posterOrder.removeAt(i - 1);
+        m_imageCache.remove(id);
+        m_imageEvidence.remove(id);
+        m_animationKeys.remove(id);
+    }
+}
+
+void MediaListModel::setPriorityRows(const QList<int>& rows, bool force)
 {
     QStringList priorityIds;
     priorityIds.reserve(rows.size());
@@ -709,8 +769,17 @@ void MediaListModel::setPriorityRows(const QList<int>& rows)
         priorityIds.append(item.id);
     }
 
+    if (!force && priorityIds == m_priorityImageIds)
+        return;
+    if (priorityIds.isEmpty() != m_priorityImageIds.isEmpty()) {
+        qDebug() << "[MediaListModel] poster visibility changed"
+                 << "| previous=" << m_priorityImageIds.size()
+                 << "| visible=" << priorityIds.size()
+                 << "| cached=" << m_imageCache.size();
+    }
     m_priorityImageIds = priorityIds;
-    reportVisibleArtworkEvidence();
+    trimPosterCache();
+    reportVisibleArtworkEvidence(rows);
     ArtworkManager::instance()->unsubscribe(this);
     for (const auto& id : priorityIds)
         ArtworkManager::instance()->subscribe(m_animationKeys.value(id), this, !m_imageRequestsSuspended);
@@ -728,6 +797,15 @@ void MediaListModel::setPriorityRows(const QList<int>& rows)
     }
 
     scheduleImageFetches();
+}
+
+void MediaListModel::prefetchImages(int firstRow, int count)
+{
+    const int start = qBound(0, firstRow, rowCount());
+    const int end = start + qBound(0, count, rowCount() - start);
+    for (int row = start; row < end; ++row) {
+        ensureImageRequested(m_items.at(row));
+    }
 }
 
 void MediaListModel::ensureImageRequested(const MediaItem& item,
@@ -1032,6 +1110,7 @@ QCoro::Task<void> MediaListModel::executeImageFetch(
         }
 
         
+        safeThis->m_posterOrder.append(itemId);
         safeThis->m_imageCache.insert(itemId, pix);
         safeThis->m_imageEvidence.insert(itemId, {candidate.imageType, candidate.imageTag});
         if (asset.animated) {
@@ -1040,6 +1119,8 @@ QCoro::Task<void> MediaListModel::executeImageFetch(
                 safeThis->m_priorityImageIds.contains(itemId) && !safeThis->m_imageRequestsSuspended);
         }
         safeThis->m_loadingImages.remove(itemId);
+
+        safeThis->trimPosterCache();
 
         
         int currentRow = -1;
@@ -1149,12 +1230,13 @@ bool MediaListModel::isImageRequestCurrent(
 
 void MediaListModel::invalidateItemImageRequest(const QString& itemId)
 {
+    m_priorityImageIds.removeAll(itemId);
     if (m_artworkSizes.remove(itemId)) Q_EMIT artworkEvidenceChanged();
     m_imageEvidence.remove(itemId);
     const QString animation = m_animationKeys.take(itemId);
     if (!m_animationKeys.values().contains(animation))
         ArtworkManager::instance()->subscribe(animation, this, false);
-    m_imageCache.remove(itemId);
+    if (m_imageCache.remove(itemId)) m_posterOrder.removeAll(itemId);
     m_loadingImages.remove(itemId);
     m_failedImageItems.remove(itemId);
     m_pendingImageRequests.remove(itemId);

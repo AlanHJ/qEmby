@@ -1,5 +1,6 @@
 #include "horizontallistviewgallery.h"
 #include "shimmerwidget.h"
+#include "../utils/layoututils.h"
 #include "../utils/textwraputils.h"
 #include "../views/media/medialistmodel.h"
 #include "../managers/libraryartworkmanager.h"
@@ -18,33 +19,8 @@
 #include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QDebug>
-#include <QSet>
 #include <algorithm>
-
-namespace {
-
-bool intersectsVisibleAncestorChain(const QWidget* widget)
-{
-    if (!widget || !widget->isVisible()) {
-        return false;
-    }
-
-    QRect visibleRect = widget->rect();
-    const QWidget* child = widget;
-    const QWidget* parent = child->parentWidget();
-    while (parent) {
-        visibleRect.moveTopLeft(child->mapTo(parent, visibleRect.topLeft()));
-        visibleRect = visibleRect.intersected(parent->rect());
-        if (visibleRect.isEmpty()) {
-            return false;
-        }
-        child = parent;
-        parent = child->parentWidget();
-    }
-    return true;
-}
-
-} 
+#include <utility>
 
 HorizontalListViewGallery::HorizontalListViewGallery(QEmbyCore* core, QWidget* parent)
     : QWidget(parent), m_core(core), m_hScrollAnim(nullptr), m_hScrollTarget(0), m_cardStyle(MediaCardDelegate::Poster)
@@ -202,6 +178,7 @@ HorizontalListViewGallery::~HorizontalListViewGallery()
 
 void HorizontalListViewGallery::setItems(const QList<MediaItem>& items)
 {
+    if (items.isEmpty()) m_pendingScrollItemId.clear();
     if (m_listModel) {
         m_listModel->setItems(items);
         QTimer::singleShot(0, this,
@@ -372,39 +349,58 @@ void HorizontalListViewGallery::setHoverControls(
     }
 }
 
+void HorizontalListViewGallery::prefetchImagesAround(const QString &itemId, int count)
+{
+    const auto items = m_listModel->items();
+    if (count <= 0 || items.isEmpty()) return;
+
+    const auto anchor = std::find_if(items.cbegin(), items.cend(), [&itemId](const MediaItem &item) {
+        return item.id == itemId;
+    });
+    const int anchorRow = anchor == items.cend() ? 0 : int(anchor - items.cbegin());
+    const int firstRow = qBound(0, anchorRow - count / 2, qMax(0, m_listModel->rowCount() - count));
+    m_listModel->resumeImageRequests();
+    m_imageRequestsSuspendedForVisibility = false;
+    m_listModel->prefetchImages(firstRow, count);
+}
+
 void HorizontalListViewGallery::scrollToItemId(const QString &itemId)
 {
-    const QString targetItemId = itemId.trimmed();
-    if (targetItemId.isEmpty() || !m_listView || !m_listModel) {
+    m_pendingScrollItemId = itemId.trimmed();
+    if (isVisible() && !m_pendingScrollItemId.isEmpty()) {
+        QTimer::singleShot(0, this, &HorizontalListViewGallery::scrollToPendingItem);
+    }
+}
+
+void HorizontalListViewGallery::scrollToPendingItem()
+{
+    auto *viewport = m_listView->viewport();
+    if (!viewport->isVisible() || viewport->width() <= 0 || m_pendingScrollItemId.isEmpty()) return;
+
+    const QString targetItemId = std::exchange(m_pendingScrollItemId, QString());
+    m_listView->doItemsLayout();
+    const int rowCount = m_listModel->rowCount();
+    for (int row = 0; row < rowCount; ++row) {
+        const QModelIndex index = m_listModel->index(row, 0);
+        if (m_listModel->getItem(index).id != targetItemId) continue;
+
+        auto *bar = m_listView->horizontalScrollBar();
+        m_hScrollAnim->stop();
+        QScroller::scroller(viewport)->stop();
+        if (row == 0) {
+            bar->setValue(bar->minimum());
+        } else {
+            m_listView->scrollTo(index, QAbstractItemView::PositionAtCenter);
+        }
+
+        qDebug() << "[HorizontalListViewGallery] Scroll to item"
+                 << "| row=" << row << "| viewportWidth=" << viewport->width()
+                 << "| scrollOffset=" << bar->value()
+                 << "| cardFullyVisible=" << viewport->rect().contains(m_listView->visualRect(index));
         return;
     }
 
-    QTimer::singleShot(0, this, [this, targetItemId]() {
-        if (!m_listView || !m_listModel) {
-            return;
-        }
-
-        m_listView->doItemsLayout();
-        const int rowCount = m_listModel->rowCount();
-        for (int row = 0; row < rowCount; ++row) {
-            const QModelIndex index = m_listModel->index(row, 0);
-            const MediaItem item =
-                index.data(MediaListModel::ItemDataRole).value<MediaItem>();
-            if (item.id != targetItemId) {
-                continue;
-            }
-
-            qDebug() << "[HorizontalListViewGallery] Scroll to item"
-                     << "| itemId=" << targetItemId
-                     << "| row=" << row;
-            m_listView->scrollTo(index, QAbstractItemView::PositionAtCenter);
-            return;
-        }
-
-        qDebug() << "[HorizontalListViewGallery] Scroll target not found"
-                 << "| itemId=" << targetItemId
-                 << "| rowCount=" << rowCount;
-    });
+    qDebug() << "[HorizontalListViewGallery] Scroll target not found" << "| rowCount=" << rowCount;
 }
 
 void HorizontalListViewGallery::setHighlightedItemId(const QString &id)
@@ -442,6 +438,9 @@ void HorizontalListViewGallery::setLoading(bool loading)
 void HorizontalListViewGallery::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    if (isVisible() && !m_pendingScrollItemId.isEmpty()) {
+        QTimer::singleShot(0, this, &HorizontalListViewGallery::scrollToPendingItem);
+    }
     updateButtonPositions();
     updateButtonsVisibility();
     updateVisibleImagePriority();
@@ -469,6 +468,7 @@ void HorizontalListViewGallery::showEvent(QShowEvent* event)
         m_imageRequestsSuspendedForVisibility = false;
     }
     QTimer::singleShot(0, this, [this]() {
+        scrollToPendingItem();
         updateVisibleImagePriority();
         if (m_listView && m_listView->viewport()) {
             m_listView->viewport()->update();
@@ -583,38 +583,9 @@ void HorizontalListViewGallery::updateVisibleImagePriority()
         return;
     }
 
-    
-    
-    
-    
-    if (!intersectsVisibleAncestorChain(this)) {
-        m_listModel->setPriorityRows({});
-        return;
-    }
-
-    QWidget* viewport = m_listView->viewport();
-    if (!viewport) {
-        return;
-    }
-
     QStyleOptionViewItem option;
     const QSize cellSize = m_listDelegate->sizeHint(option, QModelIndex());
-    const int stepX = qMax(1, cellSize.width() / 2);
-    const int stepY = qMax(1, cellSize.height() / 2);
-
-    QSet<int> rowSet;
-    const QRect rect = viewport->rect();
-    for (int y = rect.top(); y <= rect.bottom(); y += stepY) {
-        for (int x = rect.left(); x <= rect.right(); x += stepX) {
-            const QModelIndex idx = m_listView->indexAt(QPoint(x, y));
-            if (idx.isValid()) {
-                rowSet.insert(idx.row());
-            }
-        }
-    }
-
-    QList<int> rows = rowSet.values();
-    std::sort(rows.begin(), rows.end());
+    const auto rows = LayoutUtils::visibleItemRows(m_listView, cellSize);
     m_listModel->setPriorityRows(rows);
 }
 

@@ -51,6 +51,11 @@ void PlayerSeekIndicator::setPreviewImage(const QImage &image)
 {
     if (m_previewImage.cacheKey() == image.cacheKey()) return;
     m_previewImage = image;
+    if (!image.isNull() && !m_previewSize.isEmpty()) {
+        m_imageLabel->setPixmap(ImageUtils::containRoundedPixmap(
+            QPixmap::fromImage(image), m_previewSize, 5));
+        return;
+    }
     m_previewSize = QSize();
     if (image.isNull()) m_imageLabel->clear();
     updateIndicatorLayout();

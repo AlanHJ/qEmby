@@ -2,52 +2,45 @@
 #define MODERNSCROLLPANEL_H
 
 #include <QFrame>
-#include <QScrollArea>
-#include <QVBoxLayout>
-#include <QPushButton>
-#include <QVariant>
-#include <QString>
 #include <QList>
-#include <QWheelEvent>
-#include <QPaintEvent>
-#include <QPointer>
-#include <QShowEvent>
+#include <QVariant>
+
+class QLabel;
+class QPushButton;
+class QScrollArea;
+class QVBoxLayout;
 
 class ModernScrollPanel : public QFrame {
     Q_OBJECT
 public:
-    explicit ModernScrollPanel(QWidget *parent = nullptr);
-    ~ModernScrollPanel() override = default;
+    explicit ModernScrollPanel(const QString &title, QWidget *parent);
 
-    
-    void addItem(const QString &text, const QVariant &userData, bool isSelected = false);
-
-    
-    void finalizeLayout(int maxHeight, int maxWidth = 250);
+    void addItem(const QString &text, const QVariant &data, bool selected);
+    void addToggle(const QString &text, const QVariant &data, bool enabled);
+    void addAction(const QString &text, const QVariant &data, const QString &icon);
+    void addSeparator();
+    void placeAbove(QWidget *anchor);
 
 signals:
-    void itemTriggered(const QVariant &userData, const QString &text);
+    void itemTriggered(const QVariant &data, const QString &text);
+    void dismissRequested();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
-    void paintEvent(QPaintEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
 
 private:
-    
-    struct MenuItem {
-        QPushButton* btn;
-        QString fullText;
-    };
+    enum class RowType { Choice, Toggle, Action };
+    void addRow(const QString &text, const QVariant &data, RowType type, bool selected, const QString &icon);
 
-    QVBoxLayout *m_mainLayout;
     QScrollArea *m_scrollArea;
     QWidget *m_container;
-    QVBoxLayout *m_layout;
-
-    QList<MenuItem> m_items;
-    QPointer<QPushButton> m_selectedItem;
-    int m_maxContentWidth; 
+    QVBoxLayout *m_rows;
+    QLabel *m_title;
+    QList<QPushButton *> m_buttons;
+    QPushButton *m_selected = nullptr;
+    int m_rowWidth = 0;
 };
 
-#endif 
+#endif
