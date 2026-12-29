@@ -6,10 +6,18 @@
 #include <QColor>
 #include <QRectF>
 
+class QPainter;
+
 namespace ImageUtils {
 
 
 QPixmap blurredPixmap(const QPixmap& source, qreal radius);
+
+
+void drawGlassPanel(QPainter& painter, const QRectF& rect, qreal radius,
+                    const QColor& tint, const QColor& border,
+                    const QPixmap& backdrop, const QRectF& backdropRect,
+                    qreal backdropOpacity = 1.0);
 
 
 

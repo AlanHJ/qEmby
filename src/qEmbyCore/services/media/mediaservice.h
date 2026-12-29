@@ -156,6 +156,7 @@ public:
     QCoro::Task<QList<MediaItem>> searchMedia(QString searchTerm, QString includeItemTypes = "Movie,Series,BoxSet,Person", QString sortBy = "", QString sortOrder = "Ascending", int limit = 50, QStringList libraryIds = {});
 
     QCoro::Task<MediaItem> getItemDetail(QString itemId);
+    QCoro::Task<MediaItem> getSeriesDetail(QString seriesId);
     QCoro::Task<double> getItemCommunityRating(QString itemId);
     QCoro::Task<QList<MediaItem>> getItemsByIds(
         QStringList itemIds, QString fields = QStringLiteral("Overview"));
@@ -274,6 +275,12 @@ private:
     quint64 m_recommendGeneration = 0;
     QSharedPointer<WatchPreferences> m_recommendPreferences;
     UserViewsCache m_userViewsCache;
+    struct SeriesDetail {
+        MediaItem item;
+        QDateTime expires;
+    };
+    QCache<QString, SeriesDetail> m_seriesDetails{32};
+    QHash<QString, QFuture<MediaItem>> m_seriesRequests;
     QHash<QString, QString> m_additionalPartOwners;
     QHash<QString, QSharedPointer<ApiClient>> m_liveStreams;
     QHash<QString, QSharedPointer<ApiClient>> m_playbackClients;

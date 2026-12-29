@@ -3,6 +3,7 @@
 #include "asssubtitleoverridecombobox.h"
 #include "moderncombobox.h"
 #include "modernswitch.h"
+#include "subtitlefontcombobox.h"
 #include "subtitleoptionslider.h"
 #include "../utils/subtitleoptionutils.h"
 
@@ -11,7 +12,6 @@
 
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -23,47 +23,29 @@
 namespace
 {
 
-ModernComboBox *createSubtitleFontComboBox(QWidget *surface, const QString &sample)
+SubtitleFontComboBox *createSubtitleFontComboBox(QWidget *surface, const QString &sample)
 {
-    auto *combo = new ModernComboBox(surface);
-    combo->setObjectName("playerSubtitleFontCombo");
-    combo->setPopupSurface(surface);
-    combo->setFieldPopupFontPreview(sample);
-    combo->setMaxVisibleItems(7);
-    combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    combo->setMinimumWidth(80);
-    combo->setMaxTextWidth(220);
-    combo->addItem(QCoreApplication::translate("PlayerSubtitleSettingsDialog",
-                                               "Auto"),
-                   SubtitleOptionUtils::defaultFontFamily());
-
-    const QStringList families = SubtitleOptionUtils::availableFontFamilies();
-    for (const QString &family : families) {
-        combo->addItem(family, family);
-        QFont font;
-        font.setFamily(family);
-        combo->setItemData(combo->count() - 1, QVariant::fromValue(font), Qt::FontRole);
-    }
+    auto *combo = new SubtitleFontComboBox(
+        surface,
+        QCoreApplication::translate("PlayerSubtitleSettingsDialog", "Auto"),
+        SubtitleOptionUtils::defaultFontFamily(),
+        sample,
+        surface);
 
     const QString currentFont = SubtitleOptionUtils::normalizeFontFamily(
         ConfigStore::instance()->get<QString>(
             ConfigKeys::PlayerSubtitleFont,
             SubtitleOptionUtils::defaultFontFamily()));
-    if (combo->findData(currentFont) < 0) {
-        combo->addItem(currentFont, currentFont);
-    }
-
-    const int currentIndex = combo->findData(currentFont);
-    if (currentIndex >= 0) {
-        combo->setCurrentIndex(currentIndex);
-    }
+    combo->selectFontFamily(currentFont);
 
     auto *store = ConfigStore::instance();
     QObject::connect(combo,
                      QOverload<int>::of(&QComboBox::currentIndexChanged), combo,
                      [combo, store](int index) {
-                         store->set(ConfigKeys::PlayerSubtitleFont,
-                                    combo->itemData(index).toString());
+                         if (index >= 0) {
+                             store->set(ConfigKeys::PlayerSubtitleFont,
+                                        combo->itemData(index).toString());
+                         }
                      });
     QObject::connect(store, &ConfigStore::valueChanged, combo,
                      [combo](const QString &key, const QVariant &newValue) {
@@ -75,15 +57,7 @@ ModernComboBox *createSubtitleFontComboBox(QWidget *surface, const QString &samp
                          const QString resolvedFont =
                              SubtitleOptionUtils::normalizeFontFamily(
                                  newValue.toString());
-                         if (combo->findData(resolvedFont) < 0) {
-                             combo->addItem(resolvedFont, resolvedFont);
-                         }
-
-                         QSignalBlocker blocker(combo);
-                         const int index = combo->findData(resolvedFont);
-                         if (index >= 0) {
-                             combo->setCurrentIndex(index);
-                         }
+                         combo->selectFontFamily(resolvedFont);
                      });
 
     return combo;

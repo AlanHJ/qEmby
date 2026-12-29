@@ -1,6 +1,7 @@
 #include "downloadmanager.h"
 
 #include "../components/moderntoast.h"
+#include "../utils/mediapathutils.h"
 #include "../utils/mediasourcepreferenceutils.h"
 #include "../../qEmbyCore/config/config_keys.h"
 #include "../../qEmbyCore/config/configstore.h"
@@ -23,7 +24,6 @@
 #include <QNetworkRequest>
 #include "api/useragentmanager.h"
 #include <QPointer>
-#include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
@@ -623,55 +623,12 @@ bool DownloadManager::openDownloadedFile(const QString& recordId) const
 bool DownloadManager::openContainingFolder(const QString& recordId) const
 {
     const auto record = recordById(recordId);
-    if (!record || record->filePath.trimmed().isEmpty()) {
+    if (!record || record->filePath.trimmed().isEmpty())
         return false;
-    }
 
-    const QFileInfo fileInfo(record->filePath);
-    QString directory =
-        fileInfo.exists() ? (fileInfo.isDir() ? fileInfo.absoluteFilePath()
-                                              : fileInfo.absolutePath())
-                          : QFileInfo(record->filePath).absolutePath();
-    if (directory.trimmed().isEmpty()) {
-        return false;
-    }
-
-    qDebug() << "[DownloadManager] Opening containing folder"
-             << "| recordId:" << recordId
-             << "| filePath:" << fileInfo.absoluteFilePath()
-             << "| directory:" << directory;
-
-#if defined(Q_OS_WIN)
-    if (fileInfo.exists() && fileInfo.isFile()) {
-        const bool started = QProcess::startDetached(
-            QStringLiteral("explorer.exe"),
-            {QStringLiteral("/select,"),
-             QDir::toNativeSeparators(fileInfo.absoluteFilePath())});
-        if (started) {
-            return true;
-        }
-
-        qWarning() << "[DownloadManager] Failed to launch Explorer with"
-                      " file selection"
-                   << "| recordId:" << recordId
-                   << "| filePath:" << fileInfo.absoluteFilePath();
-    }
-#elif defined(Q_OS_MACOS)
-    if (fileInfo.exists() && fileInfo.isFile()) {
-        const bool started = QProcess::startDetached(
-            QStringLiteral("open"),
-            {QStringLiteral("-R"), fileInfo.absoluteFilePath()});
-        if (started) {
-            return true;
-        }
-
-        qWarning() << "[DownloadManager] Failed to reveal file in Finder"
-                   << "| recordId:" << recordId
-                   << "| filePath:" << fileInfo.absoluteFilePath();
-    }
-#endif
-
-    return QDesktopServices::openUrl(QUrl::fromLocalFile(directory));
+    const bool opened = MediaPathUtils::openContainingFolder(QFileInfo(record->filePath));
+    qDebug() << "[DownloadManager] Open containing folder" << "recordId=" << recordId << "opened=" << opened;
+    return opened;
 }
 
 bool DownloadManager::removeHistoryRecord(const QString& recordId,

@@ -11,7 +11,6 @@ class QEvent;
 class QMouseEvent;
 class QShowEvent;
 class QResizeEvent;
-class QPaintEvent;
 class QToolButton;
 class QHBoxLayout;
 class QVBoxLayout;
@@ -51,14 +50,15 @@ public slots:
 
 protected:
     void setSurfacePreferredWidth(int width);
+    void setCenteredTitleHint(const QString &text);
     void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
-    void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 
 private:
+    void updateCenteredTitleHint();
     void syncOverlayGeometry();
     void updateSurfaceBounds();
     bool isInsideSurface(const QPoint &pos) const;
@@ -68,6 +68,7 @@ private:
     QHBoxLayout *m_titleBarLayout = nullptr;
     QLabel *m_titleLabel = nullptr;
     ElidedLabel *m_titleHint = nullptr;
+    bool m_centeredTitleHint = false;
     QVBoxLayout *m_contentLayout = nullptr;
     QSize m_surfacePreferredSize;
     bool m_resultEmitted = false;

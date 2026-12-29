@@ -20,6 +20,7 @@ public:
     ~MpvController() override;
 
     mpv_handle *mpv() const { return m_mpv; }
+    qint64 currentEntryId() const { return m_currentEntryId; }
 
     
     bool init();
@@ -119,6 +120,7 @@ private:
     quint64 m_videoSnapshotRequest = 0;
     bool m_discardPlaybackDiagnosticsReply = false;
     bool m_fileOpened = false;
+    qint64 m_currentEntryId = 0;
     QSet<QString> m_supportedOptions;
     QSet<QString> m_mpvConfLockedOptions;
     bool m_useMpvConf = false;

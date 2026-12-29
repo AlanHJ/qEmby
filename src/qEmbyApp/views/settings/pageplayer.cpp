@@ -3,6 +3,7 @@
 #include "../../components/asssubtitleoverridecombobox.h"
 #include "../../components/danmakuserverdialog.h"
 #include "../../components/danmakuoptionslider.h"
+#include "../../components/danmakupreferencecombo.h"
 #include "../../components/moderncombobox.h"
 #include "../../components/hwdecprioritydialog.h"
 #include "../../components/modernswitch.h"
@@ -255,6 +256,12 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       tr("Choose what appears when hovering over the playback progress bar"),
       hoverPreviewCombo, ConfigKeys::PlayerHoverPreviewMode, this, QVariant("time")));
 
+  m_mainLayout->addWidget(new SettingsCard(
+      ":/svg/dark/player-seek-step.svg", tr("Fast Seek (Keyframes)"),
+      tr("Jump to the nearest keyframe when seeking or resuming for faster response; disable for frame-exact seeking (mpv.conf hr-seek takes priority)"),
+      new ModernSwitch(this), ConfigKeys::PlayerFastSeek, this,
+      QVariant(true)));
+
   
   m_mainLayout->addWidget(new SettingsCard(
       ":/svg/dark/player-continuous-play.svg", tr("Continuous Playback"),
@@ -432,11 +439,17 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       ":/svg/dark/window-pop.svg", tr("Independent Player Window"),
       tr("Open video in a separate detached window"), new ModernSwitch(this),
       ConfigKeys::PlayerIndependentWindow, this));
+  auto *entryAnimation = new SettingsCard(
+      ":/svg/dark/appearance-animations.svg", tr("Player Entry Animation"),
+      tr("Slide into the embedded player unless Reduce Animations is on"),
+      new ModernSwitch(this), ConfigKeys::PlayerEntryAnimation, this, false);
+  m_mainLayout->addWidget(entryAnimation);
   auto *embeddedSize = new WindowSizeSettings(WindowUtils::WindowRole::Embedded, this);
   auto *independentSize = new WindowSizeSettings(WindowUtils::WindowRole::Independent, this);
   m_mainLayout->addWidget(embeddedSize);
   m_mainLayout->addWidget(independentSize);
-  const auto showWindowSettings = [embeddedSize, independentSize](bool independent) {
+  const auto showWindowSettings = [entryAnimation, embeddedSize, independentSize](bool independent) {
+    entryAnimation->setVisible(!independent);
     embeddedSize->setVisible(!independent);
     independentSize->setVisible(independent);
   };
@@ -917,6 +930,20 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
       ConfigKeys::forServer(sid, ConfigKeys::DanmakuAutoMatch),
       QVariant(true));
 
+  using Preference = DanmakuPreferenceCombo::Kind;
+  addDanmakuSubPanel(
+      ":/svg/dark/danmaku-auto-match.svg", tr("Auto Match Strategy"),
+      tr("Choose the highest match score or the most known comments among matching sources."),
+      new DanmakuPreferenceCombo(Preference::MatchStrategy, sid, this));
+  addDanmakuSubPanel(
+      ":/svg/dark/danmaku-related.svg", tr("Preferred Danmaku Server"),
+      tr("Prefer this server for matching results. Other enabled servers are used if needed."),
+      new DanmakuPreferenceCombo(Preference::PreferredEndpoint, sid, this));
+  addDanmakuSubPanel(
+      ":/svg/dark/danmaku.svg", tr("Danmaku Search Order"),
+      tr("Sort the search list independently of automatic matching. Unknown counts appear last."),
+      new DanmakuPreferenceCombo(Preference::ResultOrder, sid, this));
+
   addDanmakuSubPanel(
       ":/svg/dark/danmaku-related.svg", tr("Load Related Comments"),
       tr("Include related third-party comment sources when the provider supports it"),
@@ -1385,7 +1412,11 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   externalContent->addWidget(directPanel);
 
   
-  
+  addSectionTitle(tr("Path Mapping"));
+  m_mainLayout->addWidget(new SettingsCard(
+      ":/svg/dark/direct-stream.svg", tr("Prefer Mapped Files in the Built-in Player"),
+      tr("Open original videos from mapped folders or mounted drives. If opening fails, use the original stream."),
+      new ModernSwitch(this), ConfigKeys::PlayerPreferMappedFiles, this, false));
   auto *replaceFrame = new QFrame(this);
   replaceFrame->setObjectName("UrlReplaceFrame");
   auto *replaceOuterLayout = new QHBoxLayout(replaceFrame);
@@ -1434,7 +1465,7 @@ PagePlayer::PagePlayer(QEmbyCore *core, QWidget *parent)
   replaceVLayout->addWidget(replaceLabel);
   replaceVLayout->addWidget(replaceEdit);
   replaceOuterLayout->addLayout(replaceVLayout, 1);
-  externalContent->addWidget(replaceFrame);
+  m_mainLayout->addWidget(replaceFrame);
 
   playerPanel->initExpanded();
   argsPanel->initExpanded();

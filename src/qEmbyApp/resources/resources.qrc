@@ -165,6 +165,7 @@
         <file>svg/dark/window-position.svg</file>
         <file>svg/dark/library.svg</file>
         <file>svg/dark/general.svg</file>
+        <file>svg/dark/plugins.svg</file>
         <file>svg/dark/language.svg</file>
         <file>svg/dark/remember-server.svg</file>
         <file>svg/dark/tray.svg</file>
@@ -278,6 +279,7 @@
         <file>svg/light/window-height.svg</file>
         <file>svg/light/window-position.svg</file>
         <file>svg/light/library.svg</file>
+        <file>svg/light/plugins.svg</file>
         <file>svg/light/folder-heart.svg</file>
         <file>svg/light/now-playing.svg</file>
         <file>svg/light/now-paused.svg</file>
@@ -336,6 +338,7 @@
         <file>svg/light/manage-restart.svg</file>
         <file>svg/light/manage-shutdown.svg</file>
         <file>svg/dark/folder.svg</file>
+        <file>svg/dark/folder-open.svg</file>
         <file>svg/dark/folder-stack.svg</file>
         <file>svg/dark/library-film.svg</file>
         <file>svg/dark/library-music.svg</file>
@@ -343,6 +346,7 @@
         <file>svg/dark/library-playlist.svg</file>
         <file>svg/dark/hard-drive.svg</file>
         <file>svg/light/folder.svg</file>
+        <file>svg/light/folder-open.svg</file>
         <file>svg/light/folder-stack.svg</file>
         <file>svg/light/library-film.svg</file>
         <file>svg/light/library-music.svg</file>
@@ -376,6 +380,11 @@
         <file>svg/light/task-stop.svg</file>
         <file>svg/dark/cloud-sync.svg</file>
         <file>svg/light/cloud-sync.svg</file>
+        <file>svg/dark/calendar.svg</file>
+        <file>svg/light/calendar.svg</file>
+        <file>svg/dark/lock.svg</file>
+        <file>svg/light/lock.svg</file>
+        <file>images/contributors/rainthings.jpg</file>
         <file>html/licenses.html</file>
     </qresource>
 </RCC> 

@@ -33,9 +33,11 @@ public:
     void stop();
     void setUserAgentOverride(const QByteArray &value) { m_userAgentOverride = value; }
     QUrl previewUrl() const;
+    void setSeeking(bool seeking) { m_cache->setSeeking(seeking); }
 
 Q_SIGNALS:
     void upstreamSpeedChanged(qint64 bytesPerSecond);
+    void previewThrottledChanged(bool throttled);
 
 private:
     struct ConnectionState {
@@ -112,6 +114,7 @@ private:
     bool m_sharedCacheEnabled = true;
     bool m_staticVideo = false;
     bool m_openingSeekPending = false;
+    std::optional<HttpRangeUtils::TailHint> m_openingTail;
     bool m_continuousReadRejected = false;
 };
 

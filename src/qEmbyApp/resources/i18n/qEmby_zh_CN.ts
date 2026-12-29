@@ -842,6 +842,14 @@ Error: </source>
         <source>External Links</source>
         <translation>外部链接</translation>
     </message>
+    <message>
+        <source>Open Local Path</source>
+        <translation>打开本地路径</translation>
+    </message>
+    <message>
+        <source>Cannot open the local path. Check the mapping and drive connection.</source>
+        <translation>无法打开本地路径，请检查映射规则和磁盘连接。</translation>
+    </message>
 </context>
 
 <context>
@@ -1403,8 +1411,8 @@ This action cannot be undone.</source>
         <translation>请为“%2”的 %1 图像粘贴一个图片地址。</translation>
     </message>
     <message>
-        <source>https:
-        <translation>https:
+        <source>https://example.com/image.jpg</source>
+        <translation>https://example.com/image.jpg</translation>
     </message>
     <message>
         <source>Save Image</source>
@@ -1539,6 +1547,14 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
     <message>
         <source>Number copied: %1</source>
         <translation>番号已复制：%1</translation>
+    </message>
+    <message>
+        <source>Open Local Path</source>
+        <translation>打开本地路径</translation>
+    </message>
+    <message>
+        <source>Cannot open the local path. Check the mapping and drive connection.</source>
+        <translation>无法打开本地路径，请检查映射规则和磁盘连接。</translation>
     </message>
     <message>
         <source>Seasons</source>
@@ -2391,6 +2407,66 @@ Choose a file, paste an image URL, or drag one onto the preview.</source>
         <source>Active Shaders</source>
         <translation>已应用的着色器</translation>
     </message>
+    <message>
+        <source>General</source>
+        <translation>常规</translation>
+    </message>
+    <message>
+        <source>mpv</source>
+        <translation>mpv 引擎</translation>
+    </message>
+    <message>
+        <source>Danmaku Information</source>
+        <translation>弹幕信息</translation>
+    </message>
+    <message>
+        <source>Copy all danmaku information</source>
+        <translation>复制全部弹幕信息</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>状态</translation>
+    </message>
+    <message>
+        <source>Loaded</source>
+        <translation>已加载</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>显示</translation>
+    </message>
+    <message>
+        <source>Visible</source>
+        <translation>显示</translation>
+    </message>
+    <message>
+        <source>Hidden</source>
+        <translation>已隐藏</translation>
+    </message>
+    <message>
+        <source>Comment Count</source>
+        <translation>弹幕条数</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>来源</translation>
+    </message>
+    <message>
+        <source>Source Title</source>
+        <translation>来源标题</translation>
+    </message>
+    <message>
+        <source>Danmaku Server</source>
+        <translation>弹幕服务器</translation>
+    </message>
+    <message>
+        <source>Provider</source>
+        <translation>来源类型</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>来源 ID</translation>
+    </message>
 </context>
 
 <context>
@@ -3019,6 +3095,14 @@ This will remove the current log and rotated backups. This action cannot be undo
         <translation>时间和预览画面</translation>
     </message>
     <message>
+        <source>Fast Seek (Keyframes)</source>
+        <translation>快速跳转（关键帧）</translation>
+    </message>
+    <message>
+        <source>Jump to the nearest keyframe when seeking or resuming for faster response; disable for frame-exact seeking (mpv.conf hr-seek takes priority)</source>
+        <translation>拖动进度条或续播时优先定位到最近关键帧以加快响应；关闭后按精确时间帧定位（mpv.conf 中的 hr-seek 优先级更高）</translation>
+    </message>
+    <message>
         <source>Hide Subtitles</source>
         <translation>不显示字幕</translation>
     </message>
@@ -3481,6 +3565,10 @@ This will remove the current log and rotated backups. This action cannot be undo
     <message>
         <source>French translation</source>
         <translation>法语翻译</translation>
+    </message>
+    <message>
+        <source>D3D11 zero-copy &amp; Anime4K</source>
+        <translation>D3D11 零拷贝与 Anime4K</translation>
     </message>
     <message>
         <source>Check for Updates</source>
@@ -4226,6 +4314,26 @@ This action cannot be undone.</source>
         <translation>在独立的分离窗口中打开视频</translation>
     </message>
     <message>
+        <source>Player Entry Animation</source>
+        <translation>进入播放页动画</translation>
+    </message>
+    <message>
+        <source>Slide into the embedded player unless Reduce Animations is on</source>
+        <translation>滑动进入嵌入式播放页。开启“降低动画效果”后直接切换。</translation>
+    </message>
+    <message>
+        <source>Path Mapping</source>
+        <translation>路径映射</translation>
+    </message>
+    <message>
+        <source>Prefer Mapped Files in the Built-in Player</source>
+        <translation>内置播放器优先读取映射文件</translation>
+    </message>
+    <message>
+        <source>Open original videos from mapped folders or mounted drives. If opening fails, use the original stream.</source>
+        <translation>播放原画时，从映射的本地目录或挂载盘直接读取视频。打开失败时自动切回原播放流。</translation>
+    </message>
+    <message>
         <source>Keep video aspect ratio when resizing</source>
         <translation>拖动窗口时保持视频宽高比</translation>
     </message>
@@ -4342,8 +4450,8 @@ This action cannot be undone.</source>
         <translation>URL路径替换 每行一条规则：源路径 =&gt; 目标路径</translation>
     </message>
     <message>
-        <source>e.g., http:
-        <translation>例如 http:
+        <source>e.g., http://192.168.2.1:19798/path/ =&gt; W:/mount/</source>
+        <translation>例如 http://192.168.2.1:19798/path/ =&gt; W:/mount/</translation>
     </message>
 </context>
 
@@ -5852,6 +5960,450 @@ This will remove the libraries from the server, but will not delete the actual m
     <message>
         <source>Save</source>
         <translation>保存</translation>
+    </message>
+    <message>
+        <source>Copy path</source>
+        <translation>复制路径</translation>
+    </message>
+    <message>
+        <source>Path copied to clipboard</source>
+        <translation>路径已复制到剪贴板</translation>
+    </message>
+    <message>
+        <source>Release &amp; Ratings</source>
+        <translation>发行与评分</translation>
+    </message>
+    <message>
+        <source>Settings &amp; Locks</source>
+        <translation>设置与锁定</translation>
+    </message>
+    <message>
+        <source>Titles &amp; Identity</source>
+        <translation>标题与标识</translation>
+    </message>
+    <message>
+        <source>Enter title</source>
+        <translation>请输入名称</translation>
+    </message>
+    <message>
+        <source>Original or native title</source>
+        <translation>原始或外文标题</translation>
+    </message>
+    <message>
+        <source>Custom sort key</source>
+        <translation>自定义排序名称</translation>
+    </message>
+    <message>
+        <source>Short promotional tagline</source>
+        <translation>简短宣传语</translation>
+    </message>
+    <message>
+        <source>Enter synopsis or description...</source>
+        <translation>输入内容简介或概述...</translation>
+    </message>
+    <message>
+        <source>Press Enter or comma to add chips</source>
+        <translation>按回车或逗号快速添加标签</translation>
+    </message>
+    <message>
+        <source>Add genres (e.g. Action, Sci-Fi)...</source>
+        <translation>添加类型（例如 动作、科幻）...</translation>
+    </message>
+    <message>
+        <source>Add custom tags...</source>
+        <translation>添加自定义标签...</translation>
+    </message>
+    <message>
+        <source>Add studios or networks...</source>
+        <translation>添加工作室或制片方...</translation>
+    </message>
+    <message>
+        <source>Release &amp; Schedule</source>
+        <translation>发行与时间</translation>
+    </message>
+    <message>
+        <source>e.g. 2024</source>
+        <translation>例如 2024</translation>
+    </message>
+    <message>
+        <source>min</source>
+        <translation>分钟</translation>
+    </message>
+    <message>
+        <source>0</source>
+        <translation>0</translation>
+    </message>
+    <message>
+        <source>Runtime</source>
+        <translation>时长</translation>
+    </message>
+    <message>
+        <source>Not Set</source>
+        <translation>未设置</translation>
+    </message>
+    <message>
+        <source>Continuing</source>
+        <translation>连载中</translation>
+    </message>
+    <message>
+        <source>Ended</source>
+        <translation>已完结</translation>
+    </message>
+    <message>
+        <source>Ratings &amp; Content</source>
+        <translation>评分与分级</translation>
+    </message>
+    <message>
+        <source>0.0 - 10.0</source>
+        <translation>0.0 - 10.0</translation>
+    </message>
+    <message>
+        <source>0 - 100</source>
+        <translation>0 - 100</translation>
+    </message>
+    <message>
+        <source>e.g. PG-13, TV-MA</source>
+        <translation>例如 PG-13、TV-MA</translation>
+    </message>
+    <message>
+        <source>Optional custom rating</source>
+        <translation>可选自定义评分</translation>
+    </message>
+    <message>
+        <source>Album name</source>
+        <translation>专辑名称</translation>
+    </message>
+    <message>
+        <source>Primary album artist</source>
+        <translation>主要专辑艺人</translation>
+    </message>
+    <message>
+        <source>Add artists...</source>
+        <translation>添加艺人...</translation>
+    </message>
+    <message>
+        <source>Add composers...</source>
+        <translation>添加作曲家...</translation>
+    </message>
+    <message>
+        <source>e.g. 1</source>
+        <translation>例如 1</translation>
+    </message>
+    <message>
+        <source>Channel number</source>
+        <translation>频道编号</translation>
+    </message>
+    <message>
+        <source>Separate multiple places with semicolons</source>
+        <translation>多个地点请用分号分隔</translation>
+    </message>
+    <message>
+        <source>Link this item to external metadata databases. Leave a field blank to remove its ID.</source>
+        <translation>将此项目关联到外部元数据库，留空可移除对应标识。</translation>
+    </message>
+    <message>
+        <source>e.g. tt0133093</source>
+        <translation>例如 tt0133093</translation>
+    </message>
+    <message>
+        <source>e.g. 603</source>
+        <translation>例如 603</translation>
+    </message>
+    <message>
+        <source>e.g. 81189</source>
+        <translation>例如 81189</translation>
+    </message>
+    <message>
+        <source>Other Provider IDs</source>
+        <translation>其他外部标识</translation>
+    </message>
+    <message>
+        <source>Override the server default language and country when refreshing metadata for this item.</source>
+        <translation>为此项目刷新元数据时覆盖服务端默认语言和国家/地区设置。</translation>
+    </message>
+    <message>
+        <source>Metadata Protection</source>
+        <translation>元数据保护</translation>
+    </message>
+    <message>
+        <source>Prevent future automatic metadata refreshes from overwriting this item.</source>
+        <translation>启用后，后续自动刷新元数据将不会覆盖此项目的内容。</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>全选</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>清空</translation>
+    </message>
+    <message>
+        <source>Full metadata lock is enabled. Individual field selections below are still preserved.</source>
+        <translation>已启用全局元数据锁定；下方的单项字段锁定配置仍会一并保留。</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <source>Choose preset rating</source>
+        <translation>选择预设分级</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>Changes reverted</source>
+        <translation>已还原所有更改</translation>
+    </message>
+    <message>
+        <source>Server Default</source>
+        <translation>跟随服务器默认</translation>
+    </message>
+    <message>
+        <source>English (en)</source>
+        <translation>英语 (en)</translation>
+    </message>
+    <message>
+        <source>Chinese Simplified (zh-CN)</source>
+        <translation>简体中文 (zh-CN)</translation>
+    </message>
+    <message>
+        <source>Chinese Traditional (zh-TW)</source>
+        <translation>繁体中文 (zh-TW)</translation>
+    </message>
+    <message>
+        <source>Chinese Hong Kong (zh-HK)</source>
+        <translation>中文（中国香港）(zh-HK)</translation>
+    </message>
+    <message>
+        <source>Japanese (ja)</source>
+        <translation>日语 (ja)</translation>
+    </message>
+    <message>
+        <source>Korean (ko)</source>
+        <translation>韩语 (ko)</translation>
+    </message>
+    <message>
+        <source>French (fr)</source>
+        <translation>法语 (fr)</translation>
+    </message>
+    <message>
+        <source>German (de)</source>
+        <translation>德语 (de)</translation>
+    </message>
+    <message>
+        <source>Spanish (es)</source>
+        <translation>西班牙语 (es)</translation>
+    </message>
+    <message>
+        <source>Russian (ru)</source>
+        <translation>俄语 (ru)</translation>
+    </message>
+    <message>
+        <source>Portuguese (pt)</source>
+        <translation>葡萄牙语 (pt)</translation>
+    </message>
+    <message>
+        <source>Italian (it)</source>
+        <translation>意大利语 (it)</translation>
+    </message>
+    <message>
+        <source>United States (US)</source>
+        <translation>美国 (US)</translation>
+    </message>
+    <message>
+        <source>China (CN)</source>
+        <translation>中国 (CN)</translation>
+    </message>
+    <message>
+        <source>Taiwan (TW)</source>
+        <translation>中国台湾 (TW)</translation>
+    </message>
+    <message>
+        <source>Hong Kong (HK)</source>
+        <translation>中国香港 (HK)</translation>
+    </message>
+    <message>
+        <source>Japan (JP)</source>
+        <translation>日本 (JP)</translation>
+    </message>
+    <message>
+        <source>South Korea (KR)</source>
+        <translation>韩国 (KR)</translation>
+    </message>
+    <message>
+        <source>United Kingdom (GB)</source>
+        <translation>英国 (GB)</translation>
+    </message>
+    <message>
+        <source>France (FR)</source>
+        <translation>法国 (FR)</translation>
+    </message>
+    <message>
+        <source>Germany (DE)</source>
+        <translation>德国 (DE)</translation>
+    </message>
+    <message>
+        <source>Movie</source>
+        <translation>电影</translation>
+    </message>
+    <message>
+        <source>Series</source>
+        <translation>剧集</translation>
+    </message>
+    <message>
+        <source>Season</source>
+        <translation>季</translation>
+    </message>
+    <message>
+        <source>Episode</source>
+        <translation>单集</translation>
+    </message>
+    <message>
+        <source>Person</source>
+        <translation>人物</translation>
+    </message>
+    <message>
+        <source>Artist</source>
+        <translation>艺人</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>Music Video</source>
+        <translation>音乐视频</translation>
+    </message>
+    <message>
+        <source>Collection</source>
+        <translation>合集</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <translation>视频</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>频道</translation>
+    </message>
+    <message>
+        <source>Item</source>
+        <translation>项目</translation>
+    </message>
+    <message>
+        <source>Untitled</source>
+        <translation>未命名</translation>
+    </message>
+    <message>
+        <source>Season %1</source>
+        <translation>第 %1 季</translation>
+    </message>
+    <message>
+        <source>Locked</source>
+        <translation>已锁定</translation>
+    </message>
+    <message>
+        <source>%1 locked</source>
+        <translation>已锁 %1 项</translation>
+    </message>
+    <message>
+        <source>%1 chars</source>
+        <translation>%1 字</translation>
+    </message>
+    <message>
+        <source>%1 / %2 locked</source>
+        <translation>已锁定 %1 / %2 项</translation>
+    </message>
+    <message>
+        <source>Name cannot be empty</source>
+        <translation>名称不能为空</translation>
+    </message>
+    <message>
+        <source>Invalid date format in Release &amp; Ratings</source>
+        <translation>“发行与评分”中的日期格式无效</translation>
+    </message>
+    <message>
+        <source>Edit display title, sorting name, tagline, and synopsis.</source>
+        <translation>编辑显示标题、排序名称、宣传语与内容概述。</translation>
+    </message>
+    <message>
+        <source>Press Enter or comma to add chips, or Backspace to remove the last item.</source>
+        <translation>按回车或逗号快速添加标签，空输入时按退格键可删除最后一项。</translation>
+    </message>
+    <message>
+        <source>Configure release dates, runtime, parental rating, and scores.</source>
+        <translation>配置发行时间、时长、家长分级与各项评分。</translation>
+    </message>
+    <message>
+        <source>Override metadata language and country, or lock fields against automatic refreshes.</source>
+        <translation>覆盖元数据刮削语言与国家/地区，或锁定字段防止自动刷新覆盖。</translation>
+    </message>
+    <message>
+        <source>Revert Changes</source>
+        <translation>还原更改</translation>
+    </message>
+</context>
+
+<context>
+    <name>MetadataTagEditor</name>
+    <message>
+        <source>Clear all</source>
+        <translation>清空全部</translation>
+    </message>
+    <message>
+        <source>Type and press Enter to add</source>
+        <translation>输入后按回车添加</translation>
+    </message>
+    <message>
+        <source>Add more...</source>
+        <translation>继续添加...</translation>
+    </message>
+    <message>
+        <source>Remove "%1"</source>
+        <translation>移除“%1”</translation>
+    </message>
+</context>
+
+<context>
+    <name>OptionalDateEdit</name>
+    <message>
+        <source>yyyy-MM-dd</source>
+        <translation>yyyy-MM-dd</translation>
+    </message>
+    <message>
+        <source>yyyy-MM-dd HH:mm:ss</source>
+        <translation>yyyy-MM-dd HH:mm:ss</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>清除</translation>
+    </message>
+    <message>
+        <source>Choose date</source>
+        <translation>选择日期</translation>
+    </message>
+    <message>
+        <source>Choose date and time</source>
+        <translation>选择日期和时间</translation>
+    </message>
+    <message>
+        <source>Time</source>
+        <translation>时间</translation>
+    </message>
+    <message>
+        <source>Today</source>
+        <translation>今天</translation>
+    </message>
+    <message>
+        <source>Now</source>
+        <translation>此刻</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>确定</translation>
     </message>
 </context>
 
@@ -8852,6 +9404,10 @@ Comments: %4</source>
         <translation>没有可用弹幕</translation>
     </message>
     <message>
+        <source>Danmaku server rate limit reached. Try again in %1 s.</source>
+        <translation>弹幕服务器已限流，请在 %1 秒后重试。</translation>
+    </message>
+    <message>
         <source>Failed to load danmaku</source>
         <translation>加载弹幕失败</translation>
     </message>
@@ -8875,6 +9431,14 @@ Comments: %4</source>
 
 <context>
     <name>PlayerDanmakuIdentifyDialog</name>
+    <message>
+        <source>Clear search</source>
+        <translation>清空搜索词</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>清空筛选词</translation>
+    </message>
     <message>
         <source>In use</source>
         <translation>使用中</translation>
@@ -9108,12 +9672,12 @@ Comments: %4</source>
         <translation>选择一个弹幕来源以查看详情。</translation>
     </message>
     <message>
-        <source>Cancel</source>
-        <translation>取消</translation>
-    </message>
-    <message>
         <source>Load Danmaku</source>
         <translation>加载弹幕</translation>
+    </message>
+    <message>
+        <source>Loading danmaku...</source>
+        <translation>正在加载弹幕…</translation>
     </message>
     <message>
         <source>Searching...</source>
@@ -9166,6 +9730,22 @@ Comments: %4</source>
     <message>
         <source>No results match &quot;%1&quot; (%2 total)</source>
         <translation>没有匹配「%1」的结果（共 %2 条）</translation>
+    </message>
+    <message>
+        <source>Auto Match</source>
+        <translation>自动匹配</translation>
+    </message>
+    <message>
+        <source>Choose and load a matching result from this list now</source>
+        <translation>按当前策略从可见结果中选择并加载弹幕</translation>
+    </message>
+    <message>
+        <source>Match on play</source>
+        <translation>播放时自动匹配</translation>
+    </message>
+    <message>
+        <source>No reliable match in the current results</source>
+        <translation>当前结果中没有可靠匹配</translation>
     </message>
 </context>
 
@@ -9942,6 +10522,30 @@ Address: %2</source>
     <message>
         <source>Fast</source>
         <translation>快</translation>
+    </message>
+    <message>
+        <source>Auto Match Strategy</source>
+        <translation>自动匹配策略</translation>
+    </message>
+    <message>
+        <source>Choose the highest match score or the most known comments among matching sources.</source>
+        <translation>在匹配的来源中选择评分最高或已知弹幕数最多的结果。</translation>
+    </message>
+    <message>
+        <source>Preferred Danmaku Server</source>
+        <translation>首选弹幕服务器</translation>
+    </message>
+    <message>
+        <source>Prefer this server for matching results. Other enabled servers are used if needed.</source>
+        <translation>优先使用该服务器的合格结果，未匹配时再选择其他已启用的服务器。</translation>
+    </message>
+    <message>
+        <source>Danmaku Search Order</source>
+        <translation>弹幕搜索结果排序</translation>
+    </message>
+    <message>
+        <source>Sort the search list independently of automatic matching. Unknown counts appear last.</source>
+        <translation>列表排序与自动匹配策略相互独立。按弹幕数排序时，数量未知的结果排在最后。</translation>
     </message>
 </context>
 
@@ -11163,6 +11767,17 @@ This cannot be undone.</source>
     </message>
 </context>
 <context>
+    <name>PlayerFloatingDialog</name>
+    <message>
+        <source>Changes are saved automatically.</source>
+        <translation>更改会自动保存。</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+</context>
+<context>
     <name>SubtitleOptionSlider</name>
     <message>
         <source>%1 – %2</source>
@@ -11350,8 +11965,8 @@ This cannot be undone.</source>
         <translation>本地离线翻译（Hy-MT）</translation>
     </message>
     <message>
-        <source>Enter a local llama-server URL, for example http:
-        <translation>请输入本机 llama-server 地址，例如 http:
+        <source>Enter a local llama-server URL, for example http://127.0.0.1:8080/v1.</source>
+        <translation>请输入本机 llama-server 地址，例如 http://127.0.0.1:8080/v1。</translation>
     </message>
     <message>
         <source>Enter a valid API base URL.</source>
@@ -12761,10 +13376,37 @@ This cannot be undone.</source>
     </message>
 </context>
 <context>
+    <name>PlayerInfoDialog</name>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>已复制</translation>
+    </message>
+    <message>
+        <source>Copy all information</source>
+        <translation>复制全部信息</translation>
+    </message>
+    <message>
+        <source>No information available</source>
+        <translation>暂无信息</translation>
+    </message>
+</context>
+<context>
     <name>MpvInfoDialog</name>
     <message>
         <source>mpv Information</source>
         <translation>mpv 信息</translation>
+    </message>
+    <message>
+        <source>Copy all mpv information</source>
+        <translation>复制全部 mpv 信息</translation>
+    </message>
+    <message>
+        <source>Collecting playback information...</source>
+        <translation>正在获取播放信息...</translation>
     </message>
 </context>
 <context>
@@ -12947,6 +13589,49 @@ This cannot be undone.</source>
     <message>
         <source>Restore the last position when the display is available</source>
         <translation>原显示器可用时，恢复上次的窗口位置</translation>
+    </message>
+</context>
+<context>
+    <name>DanmakuPreferenceCombo</name>
+    <message>
+        <source>Result order</source>
+        <translation>列表排序</translation>
+    </message>
+    <message>
+        <source>Relevance</source>
+        <translation>相关度</translation>
+    </message>
+    <message>
+        <source>Highest score</source>
+        <translation>评分最高</translation>
+    </message>
+    <message>
+        <source>Lowest score</source>
+        <translation>评分最低</translation>
+    </message>
+    <message>
+        <source>Most comments</source>
+        <translation>弹幕最多</translation>
+    </message>
+    <message>
+        <source>Fewest comments</source>
+        <translation>弹幕最少</translation>
+    </message>
+    <message>
+        <source>Auto match by</source>
+        <translation>自动匹配策略</translation>
+    </message>
+    <message>
+        <source>Preferred danmaku server</source>
+        <translation>首选弹幕服务器</translation>
+    </message>
+    <message>
+        <source>Any source</source>
+        <translation>不限来源</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
     </message>
 </context>
 </TS>

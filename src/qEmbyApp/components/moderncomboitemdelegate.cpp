@@ -11,7 +11,8 @@ ModernComboItemDelegate::ModernComboItemDelegate(ModernComboBox *combo, QObject 
 QSize ModernComboItemDelegate::sizeHint(const QStyleOptionViewItem &option,
                                         const QModelIndex &index) const {
   QSize size = QStyledItemDelegate::sizeHint(option, index);
-  size.setHeight(qMax(36, size.height()));
+  const int rowHeight = m_combo && m_combo->isCompact() ? 30 : 36;
+  size.setHeight(qMax(rowHeight, size.height()));
   return size;
 }
 

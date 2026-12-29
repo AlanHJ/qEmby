@@ -592,6 +592,10 @@ Erreur : </translation>
         <source>External Links</source>
         <translation>Liens externes</translation>
     </message>
+    <message>
+        <source>Open Local Path</source>
+        <translation>Ouvrir le chemin local</translation>
+    </message>
 </context>
 
 <context>
@@ -1241,6 +1245,14 @@ Sélectionnez un fichier, collez URL d'une image ou faites-en glisser une.</tran
     <message>
         <source>Number copied: %1</source>
         <translation>Nombre de copies：%1</translation>
+    </message>
+    <message>
+        <source>Open Local Path</source>
+        <translation>Ouvrir le chemin local</translation>
+    </message>
+    <message>
+        <source>Cannot open the local path. Check the mapping and drive connection.</source>
+        <translation>Impossible d&apos;ouvrir le chemin local. Vérifiez le mappage et la connexion du lecteur.</translation>
     </message>
     <message>
         <source>Seasons</source>
@@ -1902,6 +1914,66 @@ Sélectionnez un fichier, collez URL d'une image ou faites-en glisser une.</tran
         <source>Active Shaders</source>
         <translation>Shaders actifs</translation>
     </message>
+    <message>
+        <source>General</source>
+        <translation>Général</translation>
+    </message>
+    <message>
+        <source>mpv</source>
+        <translation>Moteur mpv</translation>
+    </message>
+    <message>
+        <source>Danmaku Information</source>
+        <translation>Informations sur les danmakus</translation>
+    </message>
+    <message>
+        <source>Copy all danmaku information</source>
+        <translation>Copier toutes les informations sur les danmakus</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>Statut</translation>
+    </message>
+    <message>
+        <source>Loaded</source>
+        <translation>Chargé</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>Affichage</translation>
+    </message>
+    <message>
+        <source>Visible</source>
+        <translation>Visible</translation>
+    </message>
+    <message>
+        <source>Hidden</source>
+        <translation>Masqué</translation>
+    </message>
+    <message>
+        <source>Comment Count</source>
+        <translation>Nombre de commentaires</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>Source Title</source>
+        <translation>Titre de la source</translation>
+    </message>
+    <message>
+        <source>Danmaku Server</source>
+        <translation>Serveur danmaku</translation>
+    </message>
+    <message>
+        <source>Provider</source>
+        <translation>Fournisseur</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>ID de la source</translation>
+    </message>
 </context>
 
 <context>
@@ -2508,6 +2580,10 @@ Cette opération supprimera le fichier journal actuel ainsi que les sauvegardes 
     <message>
         <source>French translation</source>
         <translation>Traduction française</translation>
+    </message>
+    <message>
+        <source>D3D11 zero-copy &amp; Anime4K</source>
+        <translation>Zéro-copie D3D11 et Anime4K</translation>
     </message>
 </context>
 
@@ -9966,10 +10042,37 @@ Adresse: %2</translation>
     </message>
 </context>
 <context>
+    <name>PlayerInfoDialog</name>
+    <message>
+        <source>Copy</source>
+        <translation>Copier</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Copié</translation>
+    </message>
+    <message>
+        <source>Copy all information</source>
+        <translation>Copier toutes les informations</translation>
+    </message>
+    <message>
+        <source>No information available</source>
+        <translation>Aucune information disponible</translation>
+    </message>
+</context>
+<context>
     <name>MpvInfoDialog</name>
     <message>
         <source>mpv Information</source>
         <translation>Informations mpv</translation>
+    </message>
+    <message>
+        <source>Copy all mpv information</source>
+        <translation>Copier toutes les informations mpv</translation>
+    </message>
+    <message>
+        <source>Collecting playback information...</source>
+        <translation>Récupération des informations de lecture...</translation>
     </message>
 </context>
 <context>
@@ -10152,6 +10255,17 @@ Adresse: %2</translation>
     <message>
         <source>Restore the last position when the display is available</source>
         <translation>Restaurer la dernière position si l’écran est disponible</translation>
+    </message>
+</context>
+<context>
+    <name>PlayerFloatingDialog</name>
+    <message>
+        <source>Changes are saved automatically.</source>
+        <translation>Les modifications sont enregistrées automatiquement.</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Fermer</translation>
     </message>
 </context>
 </TS>

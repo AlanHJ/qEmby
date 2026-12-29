@@ -5,6 +5,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QPainter>
+#include <QStyle>
 #include <QStyleOption>
 #include <QEasingCurve>
 
@@ -38,10 +39,16 @@ QWidget* ModernToast::getMainWindow() {
     return bestWin;
 }
 
-
-void ModernToast::showMessage(const QString &msg, int durationMs) {
+void ModernToast::showMessage(const QString &msg, int durationMs, Appearance appearance) {
     if (!s_instance) {
         s_instance = new ModernToast(getMainWindow());
+    }
+
+    const bool player = appearance == Appearance::Player;
+    if (s_instance->property("darkPlayerContext").toBool() != player) {
+        s_instance->setProperty("darkPlayerContext", player);
+        s_instance->style()->unpolish(s_instance.data());
+        s_instance->style()->polish(s_instance.data());
     }
     s_instance->showWithAnimation(msg, durationMs);
 }

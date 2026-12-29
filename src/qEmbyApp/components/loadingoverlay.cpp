@@ -317,17 +317,11 @@ void LoadingOverlay::paintEvent(QPaintEvent*) {
         return;
     }
 
-    
-    
-    if (m_isImmersive) {
-        p.fillRect(rect(), QColor(0, 0, 0, 60));
-    } else {
-        QColor overlayColor = m_overlayBgColor;
-        if (m_subtleOverlay) {
-            overlayColor.setAlpha(qMax(8, qRound(overlayColor.alpha() * 0.35)));
-        }
-        p.fillRect(rect(), overlayColor);
+    QColor overlayColor = m_overlayBgColor;
+    if (m_subtleOverlay && !m_isImmersive) {
+        overlayColor.setAlpha(qMax(8, qRound(overlayColor.alpha() * 0.35)));
     }
+    p.fillRect(rect(), overlayColor);
 
     p.translate(width() / 2.0, height() / 2.0);
 
@@ -373,21 +367,17 @@ void LoadingOverlay::paintEvent(QPaintEvent*) {
 
     QRectF ringRect(-radius, -radius, radius * 2, radius * 2);
 
-    
-    QColor currentTrackColor = m_isImmersive ? QColor(255, 255, 255, 30) : m_trackColor;
-    QColor currentSweepColor = m_isImmersive ? QColor(255, 255, 255, 255) : m_sweepColor;
-
-    QPen trackPen(currentTrackColor);
+    QPen trackPen(m_trackColor);
     trackPen.setWidthF(thickness);
     p.setPen(trackPen);
     p.drawEllipse(ringRect);
 
     
     QConicalGradient grad(0, 0, -m_angle);
-    QColor sweepFull = currentSweepColor;
-    QColor sweepMed = currentSweepColor;
-    sweepMed.setAlpha(static_cast<int>(currentSweepColor.alpha() * 0.7));
-    QColor sweepZero = currentSweepColor;
+    QColor sweepFull = m_sweepColor;
+    QColor sweepMed = m_sweepColor;
+    sweepMed.setAlpha(static_cast<int>(m_sweepColor.alpha() * 0.7));
+    QColor sweepZero = m_sweepColor;
     sweepZero.setAlpha(0);
 
     grad.setColorAt(0.0, sweepFull);

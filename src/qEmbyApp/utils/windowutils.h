@@ -7,15 +7,25 @@
 namespace WindowUtils {
 
 
-inline bool usesDarkPlayerContext(const QWidget *widget)
+enum class PlayerContext { Application, SharedDialog, Playback };
+
+inline PlayerContext playerContext(const QWidget *widget)
 {
+    auto context = PlayerContext::Application;
     for (auto *parent = widget; parent; parent = parent->parentWidget()) {
+
+        if (parent->inherits("PlayerView")) return PlayerContext::Playback;
         if (parent->property("playerDialogSurface").toBool()
             || parent->objectName() == QLatin1String("playerFileDialog")) {
-            return true;
+            context = PlayerContext::SharedDialog;
         }
     }
-    return false;
+    return context;
+}
+
+inline bool usesDarkPlayerContext(const QWidget *widget)
+{
+    return playerContext(widget) != PlayerContext::Application;
 }
 
 

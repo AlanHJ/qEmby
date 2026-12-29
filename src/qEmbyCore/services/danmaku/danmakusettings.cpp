@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QUrl>
 #include <QUuid>
+#include <algorithm>
 #include <utility>
 
 namespace
@@ -452,6 +453,13 @@ void DanmakuSettings::saveServers(QString serverId, QList<DanmakuServerDefinitio
     store->set(settingKey(serverId, ConfigKeys::DanmakuServers),
                QString::fromUtf8(QJsonDocument(toJsonArray(servers)).toJson(QJsonDocument::Compact)));
     store->set(settingKey(serverId, ConfigKeys::DanmakuSelectedServer), selectedServerId);
+    const auto preferredKey = settingKey(serverId, ConfigKeys::DanmakuPreferredEndpoint);
+    const auto preferred = store->get<QString>(preferredKey);
+    if (!preferred.isEmpty() && std::none_of(servers.cbegin(), servers.cend(), [&preferred](const auto &server) {
+            return server.enabled && server.isValid() && server.id == preferred;
+        })) {
+        store->set(preferredKey, QString());
+    }
 
     DanmakuServerDefinition selected = servers.isEmpty() ? makeBuiltInOfficialDandanplayServer() : servers.first();
     if (!selectedServerId.trimmed().isEmpty())
@@ -474,4 +482,17 @@ void DanmakuSettings::saveServers(QString serverId, QList<DanmakuServerDefinitio
     store->set(settingKey(serverId, ConfigKeys::DanmakuProviderBaseUrl), selected.baseUrl);
     store->set(settingKey(serverId, ConfigKeys::DanmakuProviderAppId), selected.appId);
     store->set(settingKey(serverId, ConfigKeys::DanmakuProviderAppSecret), selected.appSecret);
+}
+
+DanmakuMatchPreferences::DanmakuMatchPreferences(const QString &serverId)
+{
+    const auto *store = ConfigStore::instance();
+    mostComments = store->get<QString>(settingKey(serverId, ConfigKeys::DanmakuMatchStrategy)) == QLatin1String("comments");
+    preferredEndpoint = store->get<QString>(settingKey(serverId, ConfigKeys::DanmakuPreferredEndpoint));
+    sourceMode = store->get<QString>(settingKey(serverId, ConfigKeys::DanmakuSourceMode), QStringLiteral("prefer-local"));
+}
+
+QString DanmakuMatchPreferences::cacheKey() const
+{
+    return sourceMode + (mostComments ? QStringLiteral("|comments|") : QStringLiteral("|score|")) + preferredEndpoint;
 }

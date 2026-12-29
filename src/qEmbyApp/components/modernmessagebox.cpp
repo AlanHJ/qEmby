@@ -1,6 +1,7 @@
 #include "modernmessagebox.h"
 #include "modernswitch.h"
 #include "../managers/thememanager.h"
+#include "../utils/windowutils.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -19,7 +20,10 @@ constexpr int kMessageTextVerticalSlack = 18;
 
 } 
 
-ModernMessageBox::ModernMessageBox(QWidget *parent) : ModernDialogBase(parent) {}
+ModernMessageBox::ModernMessageBox(QWidget *parent) : ModernDialogBase(parent) {
+    if (WindowUtils::playerContext(parent) == WindowUtils::PlayerContext::Playback)
+        setProperty("playerDialogSurface", true);
+}
 
 bool ModernMessageBox::question(QWidget *parent, const QString &title, const QString &text, const QString &yesText, const QString &noText, ButtonType yesType, IconType iconType) {
     ModernMessageBox box(parent);
@@ -86,27 +90,26 @@ void ModernMessageBox::setupUi(const QString &title,
         iconLabel->setFixedSize(40, 40);
 
         QString iconPath;
-        QColor iconColor;
         
         if (iconType == Question || iconType == Info) {
             iconPath = QStringLiteral(":/svg/light/question.svg");
-            iconColor = ThemeManager::instance()->isDarkMode()
-                            ? QColor(QStringLiteral("#93C5FD"))
-                            : QColor(QStringLiteral("#2563EB"));
+            iconLabel->setObjectName(QStringLiteral("dialog-question-icon"));
         } else if (iconType == Warning) {
             iconPath = QStringLiteral(":/svg/light/warning.svg");
-            iconColor = ThemeManager::instance()->isDarkMode()
-                            ? QColor(QStringLiteral("#FCD34D"))
-                            : QColor(QStringLiteral("#D97706"));
+            iconLabel->setObjectName(QStringLiteral("dialog-warning-icon"));
         } else if (iconType == Error) {
             iconPath = QStringLiteral(":/svg/light/error.svg");
-            iconColor = ThemeManager::instance()->isDarkMode()
-                            ? QColor(QStringLiteral("#FCA5A5"))
-                            : QColor(QStringLiteral("#DC2626"));
+            iconLabel->setObjectName(QStringLiteral("dialog-error-icon"));
         }
 
-        iconLabel->setPixmap(
-            ThemeManager::getAdaptiveIcon(iconPath, iconColor).pixmap(40, 40));
+        const auto refreshIcon = [iconLabel, iconPath] {
+            iconLabel->ensurePolished();
+            const auto color = iconLabel->palette().color(iconLabel->foregroundRole());
+            iconLabel->setPixmap(ThemeManager::getAdaptiveIcon(iconPath, color).pixmap(
+                iconLabel->size(), iconLabel->devicePixelRatioF()));
+        };
+        connect(ThemeManager::instance(), &ThemeManager::themeChanged, iconLabel, refreshIcon);
+        refreshIcon();
 
         auto *iconVLayout = new QVBoxLayout();
         iconVLayout->addWidget(iconLabel);

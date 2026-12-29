@@ -16,12 +16,6 @@ constexpr int kHandleRightPadding = 1;
 constexpr int kHandleMinHeight = 28;
 constexpr int kTrackVerticalPadding = 3;
 
-
-
-
-constexpr int kHandleAlphaNormal = 115;
-constexpr int kHandleAlphaActive = 178;
-
 }  
 
 ModernMenuScrollBar::ModernMenuScrollBar(Qt::Orientation orientation, QWidget *parent)
@@ -108,9 +102,8 @@ void ModernMenuScrollBar::paintEvent(QPaintEvent *event) {
     painter.setPen(Qt::NoPen);
 
     const bool active = isSliderDown() || m_hovered;
-    const QColor handleColor(255, 255, 255, active ? kHandleAlphaActive : kHandleAlphaNormal);
-
-    painter.setBrush(handleColor);
+    const auto &handleColor = active ? m_activeHandleColor : m_handleColor;
+    painter.setBrush(handleColor.isValid() ? handleColor : palette().color(QPalette::WindowText));
     
     const qreal radius = r.width() / 2.0;
     painter.drawRoundedRect(QRectF(r), radius, radius);

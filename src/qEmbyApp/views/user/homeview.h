@@ -132,7 +132,7 @@ private:
     void triggerSearch(const QString& query, const QStringList& libraryIds);
 
     
-    void pushView(QWidget* view);
+    void pushView(QWidget* view, bool animate = true);
     void resetToView(QWidget* view, bool animate = true);
 
     QWidget* createDetailView(const QString& itemId, const QString& itemName = "", const MediaItem& seedItem = {});
@@ -142,9 +142,8 @@ private:
     QWidget* createPersonView(const QString& personId, const QString& personName = "");
     QWidget* createSearchView(const QString& query, const QStringList& libraryIds);
     QWidget* createFilteredView(const QString& filterType, const QString& filterValue);
-    PlayerView* createPlayerShell(const QString& mediaId, const QString& title);
+    PlayerView* pushPlayerView(const QString& mediaId, const QString& title);
     void prepareEmbeddedPlayer(quint64 intent, const QString& id, const QString& title, QElapsedTimer elapsed);
-    QWidget* createPlayerView(const QString& mediaId, const QString& title, const QString& streamUrl, long long startPositionTicks, const QVariant &extraData);
     QWidget* createSettingsView();
     QWidget* createManageView(); 
     

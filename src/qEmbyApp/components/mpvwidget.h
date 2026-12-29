@@ -62,15 +62,20 @@ public:
     enum class SourceKind { Unknown, VideoOnDemand, Live, Transcode };
     Q_ENUM(SourceKind)
     void loadMedia(const QString &url, const QString &serverId = QString(),
-                   SourceKind kind = SourceKind::Unknown, double startSeconds = 0.0);
+                   SourceKind kind = SourceKind::Unknown, double startSeconds = 0.0,
+                   const QString &mappedFile = {});
     bool startPositionInLoadCommand() const { return m_startPositionInLoadCommand; }
+    bool usingMappedFile() const { return !m_mappedFile.isEmpty(); }
+    bool matchesOpeningEntry() const;
     void setHttpHeaders(QMap<QString, QString> headers) { m_httpHeaders = std::move(headers); }
     void setTlsPolicy(QUrl origin, bool ignoreErrors) { m_tlsOrigin = std::move(origin); m_ignoreTlsErrors = ignoreErrors; }
+    enum class SeekAccuracy { Configured, Exact };
     void play();
     void resumeAfterContextRestore();
     void pause();
     void stop();
-    void seek(double positionInSeconds);
+    void seek(double positionInSeconds, SeekAccuracy accuracy = SeekAccuracy::Configured);
+    void seekRelative(double deltaSeconds);
 
     MpvController* controller() const { return m_controller; }
     void setNativeDanmakuOverlay(NativeDanmakuOverlay *overlay);
@@ -88,10 +93,13 @@ signals:
     void durationChanged(double duration);
     void playbackStateChanged(bool isPaused);
     void endOfFile(const QString &reason);
+    void mappedOpenFailed(const QString &originalUrl, double startSeconds);
     void videoPresentationChanged(bool presented);
     void videoOutputSizeChanged(QSize size);
     void networkSpeedChanged(qint64 bytesPerSecond);
     void relayActiveChanged(bool active);
+    void previewThrottledChanged(bool throttled);
+    void cacheUnderrun(bool repeated);
     void previewSourceChanged(const QString &url, const QVariantMap &networkOptions);
     void errorOccurred(const QString &errorMsg);
     void surfaceFrameSwapped();
@@ -120,7 +128,9 @@ private:
     void handleCachePause(bool paused);
     void stopStreamRelay();
     void refreshRelayUserAgent();
-    void setCacheWait(int seconds);
+    void setCacheWait(double seconds);
+    void recordSeekPlayable();
+    void issueSeek(double seconds, const QString &flags);
     void applyUserAgentConfig(const UserAgentConfig &config);
     void publishPreviewSource();
 #if defined(QEMBY_MPV_D3D11_RENDER)
@@ -188,6 +198,7 @@ private:
     QUrl m_tlsOrigin;
     bool m_ignoreTlsErrors = false;
     bool m_usingStreamRelay = false;
+    QString m_mappedFile;
     qint64 m_nativeOpeningId = 0;
     double m_requestedStartSeconds = 0.0;
     bool m_startPositionInLoadCommand = false;
@@ -257,10 +268,20 @@ private:
     bool m_nativeCompositeActive = false;
     bool m_nativeCompositeFailed = false;
     bool m_mediaLoaded = false;
-    static constexpr int InitialCacheWaitSeconds = 3;
+    static constexpr int InitialCacheWaitSeconds = 1;
+    static constexpr double MappedCacheWaitSeconds = 0.5;
+    static constexpr int UnderrunWaitSeconds = 3;
     bool m_adaptiveCacheRecovery = false;
-    int m_activeCacheWait = InitialCacheWaitSeconds;
-    int m_lastUnderrunTarget = InitialCacheWaitSeconds;
+    bool m_mappedCacheRecovery = false;
+    bool m_cachePaused = false;
+    bool m_playbackPaused = true;
+    double m_activeCacheWait = InitialCacheWaitSeconds;
+    int m_lastUnderrunTarget = UnderrunWaitSeconds;
+    QElapsedTimer m_seekClock;
+    QElapsedTimer m_pendingSeekClock;
+    QElapsedTimer m_commandSeekClock;
+    quint64 m_seekProbeScope = 0;
+    qint64 m_restartMs = -1;
     QElapsedTimer m_cachePlaybackClock;
     QElapsedTimer m_lastUnderrun;
     bool m_videoOutputAvailable = false;
@@ -285,7 +306,6 @@ private:
     bool m_d3dSurfaceFailureReported = false;
     QTimer m_uiRefreshTimer;                           
     QElapsedTimer m_paceVsyncClock;                    
-    bool m_playbackPaused = true;
     bool m_playbackBuffering = false;
     
     QElapsedTimer m_perfClock;
@@ -333,6 +353,9 @@ private:
     QString m_currentServerId;
     QString m_defaultUserAgent;
     bool m_customUserAgentApplied = false;
+    QString m_pendingSeekMode;
+    QString m_activeSeekMode;
+    bool m_expectInitialStartSeek = false;
 };
 
 #endif 

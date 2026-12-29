@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QByteArray>
 #include <QThread>
+#include <cmath>
 #include <mpv/client.h>
 #include <mpv/render.h>
 
@@ -28,6 +29,9 @@ struct Session::State
     QVariantMap networkOptions;
     bool ready = false;
     bool playing = false;
+    QImage confirmedImage;
+    double confirmedPosition = -1.0;
+    bool interruptedSeek = false;
     QElapsedTimer lastFrame;
     uint64_t serial = 0;
 };
@@ -54,13 +58,16 @@ Result Session::decode(Request request)
     if (!request.cancelled || request.cancelled->load() || request.url.isEmpty()) return {};
     const bool reuse = m_state && m_state->ready && m_state->url == request.url &&
                        m_state->networkOptions == request.networkOptions;
-    if (request.advance && !reuse) return {{}, MPV_ERROR_UNINITIALIZED, QStringLiteral("advance")};
+    const bool warmup = request.kind == RequestKind::Warmup;
+    const bool advance = request.kind == RequestKind::Advance;
+    if (warmup && reuse) return {{}, 0, QStringLiteral("warmup-reused"), true};
+    if (advance && !reuse) return {{}, MPV_ERROR_UNINITIALIZED, QStringLiteral("advance")};
     if (!reuse) {
         reset();
         m_state = std::make_unique<State>();
     }
     State &state = *m_state;
-    state.ready = request.advance;
+    state.ready = advance;
     auto &mpv = state.mpv;
     auto &render = state.render;
     auto &needsUpdate = state.needsUpdate;
@@ -70,7 +77,7 @@ Result Session::decode(Request request)
         mpv.reset(mpv_create());
         if (!mpv) return {{}, MPV_ERROR_NOMEM, QStringLiteral("create")};
 
-        const QVariantMap options{
+        QVariantMap options{
             {"config", "no"}, {"load-scripts", "no"}, {"terminal", "no"},
             {"vo", "libmpv"}, {"ao", "null"}, {"audio", "no"},
             {"sid", "no"}, {"secondary-sid", "no"}, {"hwdec", "no"},
@@ -80,9 +87,11 @@ Result Session::decode(Request request)
             {"demuxer-seekable-cache", "yes"},
             {"demuxer-max-bytes", "16MiB"}, {"demuxer-max-back-bytes", "16MiB"},
             {"network-timeout", "8"},
-            {"vd-lavc-threads", "1"}, {"hr-seek", "yes"},
-            {"start", QString::number(request.seconds, 'f', 3)}
+            {"vd-lavc-threads", "1"}, {"hr-seek", "no"}
         };
+        if (!warmup) {
+            options.insert(QStringLiteral("start"), QString::number(request.seconds, 'f', 3));
+        }
         for (auto it = options.cbegin(); it != options.cend(); ++it) {
             const int error = MpvOptionUtils::setOption(mpv.get(), it.key(), it.value());
             if (error < 0) return {{}, error, QStringLiteral("option:") + it.key()};
@@ -127,7 +136,7 @@ Result Session::decode(Request request)
         {MPV_RENDER_PARAM_INVALID, nullptr}
     };
 
-    if (reuse && !request.advance) {
+    if (reuse && !advance) {
         
         
         while (mpv_wait_event(mpv.get(), 0)->event_id != MPV_EVENT_NONE) {}
@@ -142,7 +151,7 @@ Result Session::decode(Request request)
         return {};
     }
     const uint64_t serial = ++state.serial;
-    if (request.advance) {
+    if (advance) {
         if (!state.playing) {
             int paused = 0;
             error = mpv_set_property(mpv.get(), "pause", MPV_FORMAT_FLAG, &paused);
@@ -150,7 +159,7 @@ Result Session::decode(Request request)
         }
     } else if (reuse) {
         const QByteArray seconds = QByteArray::number(request.seconds, 'f', 3);
-        const char *seek[] = {"seek", seconds.constData(), "absolute+exact", nullptr};
+        const char *seek[] = {"seek", seconds.constData(), "absolute+keyframes", nullptr};
         error = mpv_command_async(mpv.get(), serial, seek);
     } else {
         const QByteArray url = request.url.toUtf8();
@@ -161,14 +170,26 @@ Result Session::decode(Request request)
 
     QElapsedTimer deadline;
     deadline.start();
+    QElapsedTimer commandClock;
+    QElapsedTimer restartClock;
     bool loaded = reuse;
-    bool seekStarted = !reuse || request.advance;
-    bool commandCompleted = request.advance;
-    bool playbackRestarted = request.advance;
+    bool seekStarted = !reuse || advance;
+    bool commandCompleted = advance;
+    bool playbackRestarted = advance;
     bool frameReady = false;
+    double actualPosition = -1.0;
+    const auto readSettledPosition = [&]() {
+        int seeking = 1;
+        double position = -1.0;
+        if (mpv_get_property(mpv.get(), "seeking", MPV_FORMAT_FLAG, &seeking) < 0 || seeking ||
+            mpv_get_property(mpv.get(), "time-pos", MPV_FORMAT_DOUBLE, &position) < 0 ||
+            !std::isfinite(position) || position < 0.0) return false;
+        actualPosition = position;
+        return true;
+    };
     qint64 nextEofCheck = 250;
     while (!request.cancelled->load() && deadline.elapsed() < 12000) {
-        if (request.advance && deadline.elapsed() >= nextEofCheck) {
+        if (advance && deadline.elapsed() >= nextEofCheck) {
             int eof = 0;
             if (mpv_get_property(mpv.get(), "eof-reached", MPV_FORMAT_FLAG, &eof) >= 0 && eof)
                 return {{}, 0, QStringLiteral("eof"), reuse};
@@ -180,14 +201,19 @@ Result Session::decode(Request request)
             if (event->event_id == MPV_EVENT_COMMAND_REPLY && event->reply_userdata == serial) {
                 if (event->error < 0) return {{}, event->error, QStringLiteral("command-reply"), reuse};
                 commandCompleted = true;
+                commandClock.start();
             }
             if (event->event_id == MPV_EVENT_SEEK) {
                 seekStarted = true;
                 playbackRestarted = false;
                 frameReady = false;
+                restartClock.invalidate();
             }
-            if (event->event_id == MPV_EVENT_PLAYBACK_RESTART && seekStarted)
+            if (event->event_id == MPV_EVENT_PLAYBACK_RESTART && seekStarted &&
+                (commandCompleted || !reuse)) {
                 playbackRestarted = true;
+                restartClock.start();
+            }
             if (event->event_id == MPV_EVENT_END_FILE) {
                 const auto *end = static_cast<mpv_event_end_file *>(event->data);
                 return {{}, end && end->error < 0 ? end->error : MPV_ERROR_NOTHING_TO_PLAY,
@@ -196,12 +222,20 @@ Result Session::decode(Request request)
             if (event->event_id == MPV_EVENT_SHUTDOWN)
                 return {{}, MPV_ERROR_NOTHING_TO_PLAY, QStringLiteral("shutdown"), reuse};
         }
+        if (warmup) {
+            if (loaded && commandCompleted) {
+                state.ready = true;
+                return {{}, 0, QStringLiteral("warmup"), false};
+            }
+            QThread::msleep(5);
+            continue;
+        }
         if (needsUpdate.exchange(false)) {
             const uint64_t flags = mpv_render_context_update(render.get());
             if (flags & MPV_RENDER_UPDATE_FRAME) {
                 
                 
-                if (request.advance && state.lastFrame.elapsed() < 100) {
+                if (advance && state.lastFrame.elapsed() < 100) {
                     int skip = 1;
                     mpv_render_param skipParams[] = {
                         {MPV_RENDER_PARAM_SKIP_RENDERING, &skip},
@@ -217,30 +251,75 @@ Result Session::decode(Request request)
                 if (error < 0) return {{}, error, QStringLiteral("frame-info"), reuse};
                 error = mpv_render_context_render(render.get(), renderParams);
                 if (error < 0) return {{}, error, QStringLiteral("render"), reuse};
-                
-                
-                if (seekStarted && (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) &&
-                    !(info.flags & (MPV_RENDER_FRAME_INFO_REDRAW | MPV_RENDER_FRAME_INFO_REPEAT))) {
-                    frameReady = true;
-                }
+                const bool fresh = (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) &&
+                    !(info.flags & (MPV_RENDER_FRAME_INFO_REDRAW | MPV_RENDER_FRAME_INFO_REPEAT));
+                if (seekStarted && fresh) frameReady = true;
             }
         }
-        if (loaded && commandCompleted && playbackRestarted && frameReady) {
+
+
+        const bool settled = loaded && commandCompleted && playbackRestarted;
+        const bool checkRedraw = reuse && !advance && !frameReady && settled &&
+            restartClock.isValid() && restartClock.elapsed() >= 35;
+        const bool checkNoop = reuse && !advance && !seekStarted && commandCompleted &&
+            commandClock.isValid() && commandClock.elapsed() >= 100 && !state.interruptedSeek;
+        constexpr double uncertainSeekToleranceSeconds = 15.0;
+        if ((checkRedraw || checkNoop) && !state.confirmedImage.isNull() && readSettledPosition() &&
+            std::abs(actualPosition - state.confirmedPosition) < 0.05 &&
+            std::abs(request.seconds - actualPosition) <= uncertainSeekToleranceSeconds) {
+            state.ready = true;
+            state.interruptedSeek = false;
+            state.lastFrame.start();
+            return {state.confirmedImage, 0, QStringLiteral("confirmed-redraw"), true, actualPosition};
+        }
+        if (checkRedraw && restartClock.elapsed() >= 350) {
+            state.ready = true;
+            return {{}, MPV_ERROR_GENERIC, QStringLiteral("unconfirmed-redraw"), reuse, actualPosition};
+        }
+        if (reuse && !advance && !seekStarted && commandCompleted &&
+            commandClock.elapsed() >= 350 && readSettledPosition()) {
+            state.ready = true;
+            state.interruptedSeek = true;
+            return {{}, MPV_ERROR_GENERIC, QStringLiteral("unconfirmed-seek"), true, actualPosition};
+        }
+        if (settled && frameReady && !advance && !readSettledPosition()) {
+
+
+            if (restartClock.isValid() && restartClock.elapsed() >= 350) {
+                state.ready = true;
+                state.interruptedSeek = true;
+                return {{}, MPV_ERROR_GENERIC, QStringLiteral("unconfirmed-position"), reuse};
+            }
+        } else if (settled && frameReady) {
+
+
+            if (!advance && state.interruptedSeek &&
+                std::abs(request.seconds - actualPosition) > uncertainSeekToleranceSeconds) {
+                state.ready = true;
+                return {{}, MPV_ERROR_GENERIC, QStringLiteral("position-mismatch"), true, actualPosition};
+            }
             
             for (int y = 0; y < image.height(); ++y) {
                 uchar *row = image.scanLine(y);
                 for (int x = 0; x < image.width(); ++x) row[x * 4 + 3] = 255;
             }
             state.ready = true;
+            if (!advance) {
+                state.interruptedSeek = false;
+                state.confirmedImage = image;
+                state.confirmedPosition = actualPosition;
+            }
             state.lastFrame.start();
-            return {image, 0, QStringLiteral("frame"), reuse};
+            return {image, 0, QStringLiteral("frame"), reuse, actualPosition};
         }
         QThread::msleep(5);
     }
     if (request.cancelled->load()) {
         
         
-        state.ready = loaded && commandCompleted && seekStarted;
+
+        state.ready = loaded;
+        if (!advance && !warmup) state.interruptedSeek = true;
         return {};
     }
     return {{}, MPV_ERROR_GENERIC, QStringLiteral("timeout"), reuse};

@@ -1,4 +1,5 @@
 #include "danmakucachestore.h"
+#include "danmakusettings.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -20,6 +21,9 @@ QJsonObject candidateToJson(const DanmakuMatchCandidate &candidate)
     obj["endpointId"] = candidate.endpointId;
     obj["endpointName"] = candidate.endpointName;
     obj["targetId"] = candidate.targetId;
+    obj["workId"] = candidate.workId;
+    obj["partNumber"] = candidate.partNumber;
+    obj["inferredEpisode"] = candidate.inferredEpisode;
     obj["title"] = candidate.title;
     obj["subtitle"] = candidate.subtitle;
     obj["seasonNumber"] = candidate.seasonNumber;
@@ -39,6 +43,9 @@ DanmakuMatchCandidate candidateFromJson(const QJsonObject &obj)
     candidate.endpointId = obj["endpointId"].toString();
     candidate.endpointName = obj["endpointName"].toString();
     candidate.targetId = obj["targetId"].toString();
+    candidate.workId = obj["workId"].toString();
+    candidate.partNumber = obj["partNumber"].toInt(-1);
+    candidate.inferredEpisode = obj["inferredEpisode"].toBool();
     candidate.title = obj["title"].toString();
     candidate.subtitle = obj["subtitle"].toString();
     candidate.seasonNumber = obj["seasonNumber"].toInt(-1);
@@ -127,22 +134,30 @@ bool DanmakuCacheStore::loadMatch(const DanmakuMediaContext &context,
     const qint64 cachedMediaFileSize =
         entry.value("mediaFileSize").toVariant().toLongLong();
     const QDateTime cachedMediaModifiedAt = QDateTime::fromString(
-        entry.value("mediaModifiedAt").toString(), Qt::ISODate);
+        entry.value("mediaModifiedAt").toString(), Qt::ISODateWithMs);
     if (context.fileSize > 0 && cachedMediaFileSize > 0 &&
         context.fileSize != cachedMediaFileSize) {
         return false;
     }
     if (context.mediaModifiedAt.isValid() && cachedMediaModifiedAt.isValid() &&
-        context.mediaModifiedAt != cachedMediaModifiedAt) {
+        context.mediaModifiedAt != cachedMediaModifiedAt &&
+        (entry.value("mediaModifiedAt").toString().contains(QLatin1Char('.')) ||
+         context.mediaModifiedAt.toSecsSinceEpoch() != cachedMediaModifiedAt.toSecsSinceEpoch())) {
         return false;
     }
     if (!isManual) {
+        if (context.isEpisode() &&
+            (entry.value("seriesId").toString() != context.seriesId ||
+             entry.value("season").toInt(-1) != context.seasonNumber ||
+             entry.value("episode").toInt(-1) != context.episodeNumber ||
+             entry.value("part").toInt(-1) != context.partNumber)) return false;
         const int algorithmVersion = entry.value("algorithmVersion").toInt(0);
         const QDateTime updatedAt = QDateTime::fromString(
             entry.value("updatedAt").toString(), Qt::ISODate);
         const qint64 maximumAgeSeconds =
             static_cast<qint64>(automaticMaxAgeHours) * 3600;
         if (algorithmVersion != CurrentMatchAlgorithmVersion ||
+            entry.value("preferences").toString() != DanmakuMatchPreferences(context.serverId).cacheKey() ||
             !updatedAt.isValid() || automaticMaxAgeHours <= 0 ||
             updatedAt.secsTo(QDateTime::currentDateTimeUtc()) >
                 maximumAgeSeconds) {
@@ -171,8 +186,15 @@ void DanmakuCacheStore::saveMatch(const DanmakuMediaContext &context,
     entry["candidate"] = candidateToJson(candidate);
     entry["manualOverride"] = manualOverride;
     entry["algorithmVersion"] = CurrentMatchAlgorithmVersion;
+    if (!manualOverride) entry["preferences"] = candidate.selectionKey;
+    if (context.isEpisode()) {
+        entry["seriesId"] = context.seriesId;
+        entry["season"] = context.seasonNumber;
+        entry["episode"] = context.episodeNumber;
+        entry["part"] = context.partNumber;
+    }
     entry["mediaFileSize"] = QString::number(context.fileSize);
-    entry["mediaModifiedAt"] = context.mediaModifiedAt.toString(Qt::ISODate);
+    entry["mediaModifiedAt"] = context.mediaModifiedAt.toUTC().toString(Qt::ISODateWithMs);
     entry["updatedAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     QSaveFile file(filePath);
     if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
@@ -211,7 +233,7 @@ bool DanmakuCacheStore::loadFingerprint(const DanmakuMediaContext &context,
         entry.value("fileSize").toVariant().toLongLong();
     const QString cachedHash = entry.value("fileHash").toString().trimmed();
     const QDateTime cachedMediaModifiedAt = QDateTime::fromString(
-        entry.value("mediaModifiedAt").toString(), Qt::ISODate);
+        entry.value("mediaModifiedAt").toString(), Qt::ISODateWithMs);
     if (cachedSize != context.fileSize || cachedHash.size() != 32 ||
         !updatedAt.isValid() || maxAgeHours <= 0 ||
         updatedAt.secsTo(QDateTime::currentDateTimeUtc()) >
@@ -219,7 +241,9 @@ bool DanmakuCacheStore::loadFingerprint(const DanmakuMediaContext &context,
         return false;
     }
     if (context.mediaModifiedAt.isValid() && cachedMediaModifiedAt.isValid() &&
-        context.mediaModifiedAt != cachedMediaModifiedAt) {
+        context.mediaModifiedAt != cachedMediaModifiedAt &&
+        (entry.value("mediaModifiedAt").toString().contains(QLatin1Char('.')) ||
+         context.mediaModifiedAt.toSecsSinceEpoch() != cachedMediaModifiedAt.toSecsSinceEpoch())) {
         return false;
     }
     *fileHash = cachedHash;
@@ -239,7 +263,7 @@ void DanmakuCacheStore::saveFingerprint(const DanmakuMediaContext &context,
     entry["fileSize"] = QString::number(context.fileSize);
     entry["fileHash"] = normalizedHash;
     entry["updatedAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
-    entry["mediaModifiedAt"] = context.mediaModifiedAt.toString(Qt::ISODate);
+    entry["mediaModifiedAt"] = context.mediaModifiedAt.toUTC().toString(Qt::ISODateWithMs);
     QSaveFile file(filePath);
     if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
@@ -247,16 +271,24 @@ void DanmakuCacheStore::saveFingerprint(const DanmakuMediaContext &context,
     }
 }
 
-QList<DanmakuComment> DanmakuCacheStore::loadComments(const QString &provider,
-                                                      const QString &cacheScope,
-                                                      const QString &targetId,
-                                                      int maxAgeHours) const
+void DanmakuCacheStore::applyCommentHint(DanmakuMatchCandidate &candidate, const QString &scope,
+                                          int maxAgeHours, bool readCount) const
 {
-    QList<DanmakuComment> comments;
-    QFile file(commentsFilePath(provider, cacheScope, targetId));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return comments;
+    const auto path = commentsFilePath(candidate.provider, scope, candidate.targetId);
+    const QFileInfo file(path);
+    if (maxAgeHours <= 0 || !file.exists() || file.size() <= 0 ||
+        file.lastModified().secsTo(QDateTime::currentDateTimeUtc()) > qint64(maxAgeHours) * 3600) return;
+    candidate.commentsCached = true;
+    if (readCount && candidate.commentCount <= 0 && !candidate.confirmedEmpty) {
+        candidate.commentCount = int(readComments(path, maxAgeHours).size());
+        candidate.commentsCached = candidate.commentCount > 0;
     }
+}
+
+QJsonArray DanmakuCacheStore::readComments(const QString &path, int maxAgeHours) const
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
 
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
     const QJsonObject root = doc.object();
@@ -265,10 +297,18 @@ QList<DanmakuComment> DanmakuCacheStore::loadComments(const QString &provider,
     if (!fetchedAt.isValid() ||
         fetchedAt.secsTo(QDateTime::currentDateTimeUtc()) >
             static_cast<qint64>(maxAgeHours) * 3600) {
-        return comments;
+        return {};
     }
+    return root.value("comments").toArray();
+}
 
-    const QJsonArray arr = root.value("comments").toArray();
+QList<DanmakuComment> DanmakuCacheStore::loadComments(const QString &provider,
+                                                      const QString &cacheScope,
+                                                      const QString &targetId,
+                                                      int maxAgeHours) const
+{
+    QList<DanmakuComment> comments;
+    const auto arr = readComments(commentsFilePath(provider, cacheScope, targetId), maxAgeHours);
     comments.reserve(arr.size());
     for (const QJsonValue &value : arr) {
         const DanmakuComment comment = commentFromJson(value.toObject());
@@ -301,9 +341,10 @@ void DanmakuCacheStore::saveComments(const QString &provider,
     root["fetchedAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     root["comments"] = arr;
 
-    QFile file(filePath);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    QSaveFile file(filePath);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        file.commit();
     }
 }
 
@@ -338,13 +379,72 @@ QString DanmakuCacheStore::saveAssFile(const QString &assKey,
         return {};
     }
 
-    QFile file(filePath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        return {};
-    }
-
-    file.write(content.toUtf8());
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return {};
+    const auto data = content.toUtf8();
+    if (file.write(data) != data.size() || !file.commit()) return {};
     return filePath;
+}
+
+QString DanmakuCacheStore::seriesFilePath(const DanmakuMediaContext &context) const
+{
+    const QJsonArray key{context.serverId, context.userId, context.seriesId, context.seasonNumber, context.partNumber};
+    const QByteArray bytes = QJsonDocument(key).toJson(QJsonDocument::Compact);
+    return baseDirPath() + QStringLiteral("/series/") +
+        QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()) +
+        QStringLiteral(".json");
+}
+
+bool DanmakuCacheStore::loadSeriesMatch(const DanmakuMediaContext &context, DanmakuMatchCandidate *work,
+                                       int *offset, bool *manual) const
+{
+    if (!context.isEpisode() || context.seriesId.isEmpty() || context.seasonNumber <= 0 ||
+        context.episodeNumber <= 0) return false;
+    QFile file(seriesFilePath(context));
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const auto obj = QJsonDocument::fromJson(file.readAll()).object();
+    const auto updated = QDateTime::fromString(obj.value("updatedAt").toString(), Qt::ISODateWithMs);
+    *manual = obj.value("manual").toBool();
+    if (!updated.isValid() || (!*manual && (obj.value("algorithm").toInt() != CurrentMatchAlgorithmVersion ||
+        obj.value("preferences").toString() != DanmakuMatchPreferences(context.serverId).cacheKey() ||
+        updated.addSecs(AutomaticMatchMaxAgeHours * 3600) < QDateTime::currentDateTimeUtc()))) return false;
+    *work = candidateFromJson(obj.value("work").toObject());
+    *offset = obj.value("offset").toInt();
+    return !work->endpointId.isEmpty() && !work->subtitle.isEmpty() && !work->workId.isEmpty();
+}
+
+void DanmakuCacheStore::saveSeriesMatch(const DanmakuMediaContext &context,
+                                       const DanmakuMatchCandidate &candidate, bool manual) const
+{
+    if (!context.isEpisode() || context.seriesId.isEmpty() || context.seasonNumber <= 0 ||
+        context.episodeNumber <= 0 || candidate.episodeNumber <= 0 || candidate.workId.isEmpty() ||
+        candidate.subtitle.isEmpty() || candidate.endpointId.isEmpty() || candidate.seasonNumber == 0 ||
+        (candidate.seasonNumber > 0 && candidate.seasonNumber != context.seasonNumber) ||
+        (candidate.partNumber > 0 && context.partNumber != candidate.partNumber)) return;
+    const int offset = candidate.episodeNumber - context.episodeNumber;
+    if (offset != 0 && candidate.episodeNumber != context.absoluteEpisodeNumber &&
+        !(manual && context.seasonNumber > 1 && candidate.seasonNumber < 0 &&
+          offset > 0 && !candidate.inferredEpisode)) return;
+    DanmakuMatchCandidate previous;
+    int oldOffset = 0;
+    bool wasManual = false;
+    if (!manual && loadSeriesMatch(context, &previous, &oldOffset, &wasManual) &&
+        (wasManual || (candidate.isSeriesMatch() && previous.endpointId == candidate.endpointId &&
+                       previous.workId == candidate.workId && oldOffset == offset))) return;
+    const QString path = seriesFilePath(context);
+    if (!ensureParentDir(path)) return;
+    QJsonObject work = candidateToJson(candidate);
+
+    work.remove("targetId");
+    work.remove("title");
+    const QJsonObject obj{{"algorithm", CurrentMatchAlgorithmVersion}, {"preferences", candidate.selectionKey},
+                          {"work", work}, {"offset", offset},
+                          {"manual", manual}, {"updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+    QSaveFile file(path);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
 }
 
 void DanmakuCacheStore::clearAll() const

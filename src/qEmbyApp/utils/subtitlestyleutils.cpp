@@ -52,6 +52,27 @@ bool isSubtitleStyleKey(const QString &key)
            key == QLatin1String(ConfigKeys::PlayerSubtitleAssOverrideMode);
 }
 
+bool matchesSelection(const QVariantList &tracks, int primaryId, int secondaryId)
+{
+    int selected = 0;
+    bool primary = false, secondary = false;
+    for (const auto &value : tracks) {
+        const auto track = value.toMap();
+        if (track.value(QStringLiteral("type")).toString() != QLatin1String("sub")) continue;
+        if (!track.value(QStringLiteral("selected")).toBool()) continue;
+        ++selected;
+        const int id = track.value(QStringLiteral("id")).toInt();
+
+
+        const int order = track.value(QStringLiteral("main-selection"), secondaryId > 0 ? -1 : 0).toInt();
+        if (order == 0 && id > 0 && id == primaryId) primary = true;
+        else if (order == 1 && id > 0 && id == secondaryId) secondary = true;
+        else return false;
+    }
+    return primary == (primaryId > 0) && secondary == (secondaryId > 0) &&
+           selected == int(primary) + int(secondary);
+}
+
 bool isAssTrack(const QVariantList &tracks, int trackId)
 {
     if (trackId <= 0) {

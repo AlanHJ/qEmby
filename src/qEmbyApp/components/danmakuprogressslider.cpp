@@ -32,7 +32,8 @@ void DanmakuProgressSlider::updateHoverPosition(const QPoint &globalPosition)
     const QPoint localPosition = mapFromGlobal(globalPosition);
     const int padding = std::max(normalHandleRadius(), activeHandleRadius());
     if (!isVisible() || !isEnabled() || m_durationSeconds <= 0.0 ||
-        maximum() <= minimum() || width() <= 2 * padding || !rect().contains(localPosition)) {
+        maximum() <= minimum() || width() <= 2 * padding ||
+        (!isSliderDown() && !rect().contains(localPosition))) {
         clearHoverPosition();
         return;
     }
@@ -64,7 +65,8 @@ bool DanmakuProgressSlider::event(QEvent *event)
         }
     } else if (event->type() == QEvent::Leave || event->type() == QEvent::Hide ||
                (event->type() == QEvent::EnabledChange && !isEnabled())) {
-        clearHoverPosition();
+        if (event->type() != QEvent::Leave || !isSliderDown())
+            clearHoverPosition();
     }
     return ModernSlider::event(event);
 }
@@ -98,6 +100,7 @@ void DanmakuProgressSlider::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && isSliderDown()) {
         setSliderDown(false);
+        updateHoverPosition(event->globalPosition().toPoint());
         update();
         event->accept();
     } else {

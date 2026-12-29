@@ -1,9 +1,13 @@
 #include "subtitleoptionutils.h"
 
+#include <QDebug>
+#include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QtGlobal>
+#include <utility>
 
 namespace SubtitleOptionUtils {
 
@@ -153,38 +157,54 @@ QString normalizeFontFamily(QString value)
 
 QStringList availableFontFamilies()
 {
-    QFontDatabase fontDatabase;
-    QStringList families = fontDatabase.families();
-    families.removeAll(QString());
-    families.removeDuplicates();
-    families.sort(Qt::CaseInsensitive);
+    static const QStringList cachedFamilies = []() {
+        QElapsedTimer timer;
+        timer.start();
 
-    const QStringList preferredFamilies = {
-        QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("Microsoft YaHei"),
-        QStringLiteral("Segoe UI"),
-        QStringLiteral("PingFang SC"),
-        QStringLiteral("Source Han Sans SC"),
-        QStringLiteral("Noto Sans CJK SC"),
-        QStringLiteral("Arial"),
-        QStringLiteral("Tahoma"),
-        QStringLiteral("Helvetica"),
-        QStringLiteral("Times New Roman")};
+        QStringList families = QFontDatabase::families();
+        families.removeAll(QString());
+        families.removeDuplicates();
+        families.sort(Qt::CaseInsensitive);
 
-    QStringList orderedFamilies;
-    for (const QString &family : preferredFamilies) {
-        if (families.contains(family) && !orderedFamilies.contains(family)) {
-            orderedFamilies.append(family);
+        const QSet<QString> availableSet(families.cbegin(), families.cend());
+        const QStringList preferredFamilies = {
+            QStringLiteral("Microsoft YaHei UI"),
+            QStringLiteral("Microsoft YaHei"),
+            QStringLiteral("Segoe UI"),
+            QStringLiteral("PingFang SC"),
+            QStringLiteral("Source Han Sans SC"),
+            QStringLiteral("Noto Sans CJK SC"),
+            QStringLiteral("Arial"),
+            QStringLiteral("Tahoma"),
+            QStringLiteral("Helvetica"),
+            QStringLiteral("Times New Roman")};
+
+        QStringList orderedFamilies;
+        orderedFamilies.reserve(families.size());
+        QSet<QString> seen;
+        seen.reserve(families.size());
+
+        for (const QString &family : preferredFamilies) {
+            if (availableSet.contains(family) && !seen.contains(family)) {
+                orderedFamilies.append(family);
+                seen.insert(family);
+            }
         }
-    }
 
-    for (const QString &family : families) {
-        if (!orderedFamilies.contains(family)) {
-            orderedFamilies.append(family);
+        for (const QString &family : std::as_const(families)) {
+            if (!seen.contains(family)) {
+                orderedFamilies.append(family);
+                seen.insert(family);
+            }
         }
-    }
 
-    return orderedFamilies;
+        qDebug().noquote() << "[SubtitleOptionUtils] Cached system font families"
+                           << "| count=" << orderedFamilies.size()
+                           << "| elapsedMs=" << timer.elapsed();
+        return orderedFamilies;
+    }();
+
+    return cachedFamilies;
 }
 
 QString defaultAssOverrideMode()

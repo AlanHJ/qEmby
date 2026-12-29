@@ -130,7 +130,7 @@ QSize PlayerStatisticsOverlay::sizeHint() const
         totalHeight -= m_rowSpacing;
     }
 
-    return QSize(targetWidth, qMax(0, static_cast<int>(std::ceil(totalHeight))));
+    return QSize(targetWidth, hadVisibleLine ? static_cast<int>(std::ceil(totalHeight)) : 0);
 }
 
 QSize PlayerStatisticsOverlay::minimumSizeHint() const

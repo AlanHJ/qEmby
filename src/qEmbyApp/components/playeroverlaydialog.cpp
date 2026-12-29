@@ -7,7 +7,6 @@
 #include <QIcon>
 #include <QLabel>
 #include <QMouseEvent>
-#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
@@ -28,7 +27,7 @@ constexpr int kMinimumSurfaceHeight = 180;
 PlayerOverlayDialog::PlayerOverlayDialog(QWidget *parent, bool scrollContent)
     : QWidget(parent)
 {
-    setAttribute(Qt::WA_StyledBackground, false);
+    setAttribute(Qt::WA_StyledBackground);
     setAttribute(Qt::WA_DeleteOnClose, true);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
@@ -144,6 +143,28 @@ void PlayerOverlayDialog::showAutoSaveHint()
     m_titleHint->show();
 }
 
+void PlayerOverlayDialog::setCenteredTitleHint(const QString &text)
+{
+    if (!m_centeredTitleHint) {
+        m_centeredTitleHint = true;
+        m_titleBarLayout->removeWidget(m_titleHint);
+        m_titleHint->setAlignment(Qt::AlignCenter);
+        updateCenteredTitleHint();
+    }
+    m_titleHint->setFullText(text);
+    m_titleHint->setVisible(!text.isEmpty());
+}
+
+void PlayerOverlayDialog::updateCenteredTitleHint()
+{
+
+    const int left = m_titleBarLayout->contentsMargins().left() + m_titleLabel->sizeHint().width();
+    const int right = m_titleBarLayout->sizeHint().width() - left;
+    const int inset = qMax(left, right) + 10;
+    m_titleHint->setGeometry(inset, 0, qMax(0, m_titleBarWidget->width() - 2 * inset),
+                             m_titleBarWidget->height());
+}
+
 QToolButton *PlayerOverlayDialog::createSettingResetButton(const QString &settingName, QWidget *parent)
 {
     auto *button = new QToolButton(parent);
@@ -230,15 +251,6 @@ void PlayerOverlayDialog::resizeEvent(QResizeEvent *event)
     updateSurfaceBounds();
 }
 
-void PlayerOverlayDialog::paintEvent(QPaintEvent *event)
-{
-    QWidget::paintEvent(event);
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.fillRect(rect(), QColor(2, 6, 23, 118));
-}
-
 void PlayerOverlayDialog::mousePressEvent(QMouseEvent *event)
 {
     
@@ -263,6 +275,11 @@ bool PlayerOverlayDialog::eventFilter(QObject *watched, QEvent *event)
     {
         switch (event->type())
         {
+        case QEvent::Show:
+        case QEvent::Resize:
+        case QEvent::LayoutRequest:
+            if (m_centeredTitleHint) updateCenteredTitleHint();
+            break;
         case QEvent::MouseButtonPress:
         {
             auto *me = static_cast<QMouseEvent *>(event);
@@ -389,7 +406,11 @@ void PlayerOverlayDialog::updateSurfaceBounds()
         m_surface->ensurePolished();
         const int titleHeight = qMax(m_titleBarWidget->sizeHint().height(), m_titleBarWidget->minimumHeight());
         const QMargins margins = m_surface->contentsMargins();
-        targetSize.setHeight(titleHeight + m_contentLayout->sizeHint().height() + margins.top() + margins.bottom());
+        const int contentWidth = qMax(0, qMin(targetSize.width(), availableWidth) - margins.left() - margins.right());
+        const int contentHeight = m_contentLayout->hasHeightForWidth() && contentWidth > 0
+            ? m_contentLayout->heightForWidth(contentWidth)
+            : m_contentLayout->sizeHint().height();
+        targetSize.setHeight(titleHeight + contentHeight + margins.top() + margins.bottom());
     }
 
     targetSize = targetSize.boundedTo(QSize(availableWidth, availableHeight));

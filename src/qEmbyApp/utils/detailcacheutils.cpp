@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -12,6 +13,9 @@
 #include <QJsonValue>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
+#include <utility>
 
 namespace {
 
@@ -388,13 +392,10 @@ void applySectionsFromJson(DetailCacheUtils::DetailCacheEntry &entry,
   }
 }
 
-QByteArray normalizedItemBytes(const MediaItem &item) {
-  return QJsonDocument(itemToJson(item)).toJson(QJsonDocument::Compact);
-}
-
-QByteArray normalizedSectionsBytes(
-    const DetailCacheUtils::DetailCacheEntry &entry) {
-  return QJsonDocument(sectionsToJson(entry)).toJson(QJsonDocument::Compact);
+QString jsonFingerprint(const QJsonObject &object) {
+  const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+  return QString::fromLatin1(
+      QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 
 QString detailCacheRoot(QStandardPaths::StandardLocation location) {
@@ -461,43 +462,49 @@ QString imageCacheFilePath(const QString &serverId, const QString &userId,
 }
 
 QString fingerprint(const MediaItem &item) {
-  return QString::fromLatin1(
-      QCryptographicHash::hash(normalizedItemBytes(item),
-                               QCryptographicHash::Sha256)
-          .toHex());
+  return jsonFingerprint(itemToJson(item));
 }
 
 QString sectionsFingerprint(const DetailCacheEntry &entry) {
-  return QString::fromLatin1(
-      QCryptographicHash::hash(normalizedSectionsBytes(entry),
-                               QCryptographicHash::Sha256)
-          .toHex());
+  return jsonFingerprint(sectionsToJson(entry));
 }
 
-std::optional<DetailCacheEntry> load(const QString &serverId,
-                                     const QString &userId,
-                                     const QString &itemId) {
-  QString filePath = cacheFilePath(serverId, userId, itemId);
+namespace {
+QJsonObject readDocument(const QString &serverId, const QString &userId,
+                         const QString &itemId, QString &filePath) {
+  filePath = cacheFilePath(serverId, userId, itemId);
   QFile file(filePath);
   if (!file.open(QIODevice::ReadOnly)) {
     const QString legacyFilePath =
         cacheFilePathForRoot(detailCacheRoot(QStandardPaths::AppDataLocation),
                              serverId, userId, itemId);
     if (legacyFilePath == filePath)
-      return std::nullopt;
+      return {};
     file.setFileName(legacyFilePath);
     if (!file.open(QIODevice::ReadOnly))
-      return std::nullopt;
+      return {};
     filePath = legacyFilePath;
   }
 
   QJsonParseError parseError{};
   const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
   if (parseError.error != QJsonParseError::NoError || !doc.isObject())
-    return std::nullopt;
+    return {};
 
   const QJsonObject root = doc.object();
-  if (root.value(QStringLiteral("version")).toInt() != kCacheVersion)
+  if (root.value(QStringLiteral("version")).toInt() != kCacheVersion ||
+      root.value(QStringLiteral("item")).toObject().value(QStringLiteral("Id")).toString() != itemId)
+    return {};
+  return root;
+}
+}
+
+std::optional<DetailCacheEntry> load(const QString &serverId,
+                                     const QString &userId,
+                                     const QString &itemId) {
+  QString filePath;
+  const auto root = readDocument(serverId, userId, itemId, filePath);
+  if (root.isEmpty())
     return std::nullopt;
 
   const QJsonObject itemObject = root.value(QStringLiteral("item")).toObject();
@@ -528,48 +535,105 @@ bool save(const QString &serverId, const QString &userId,
   return save(serverId, userId, entry, errorString);
 }
 
-bool save(const QString &serverId, const QString &userId,
-          const DetailCacheEntry &entry, QString *errorString) {
-  const MediaItem &item = entry.item;
-  if (item.id.trimmed().isEmpty()) {
+namespace {
+bool writeDocument(const QString &serverId, const QString &userId,
+                   const DetailCacheEntry &entry, QString *errorString,
+                   const QJsonObject &previous, const QString &reason) {
+  const auto &itemId = entry.item.id;
+  if (itemId.trimmed().isEmpty()) {
     if (errorString)
       *errorString = QStringLiteral("empty item id");
     return false;
   }
 
-  const QString filePath = cacheFilePath(serverId, userId, item.id);
-  const QFileInfo fileInfo(filePath);
-  if (!QDir().mkpath(fileInfo.absolutePath())) {
+  const QJsonObject item = itemToJson(entry.item);
+  QJsonObject sections = sectionsToJson(entry);
+  if (!previous.isEmpty()) {
+
+    const auto old = previous.value(QStringLiteral("sections")).toObject();
+    const auto retain = [&sections, &old](const QString &flag, const QString &field) {
+      if (!sections.contains(flag) && old.value(flag).toBool()) {
+        sections.insert(flag, true);
+        sections.insert(field, old.value(field));
+      }
+    };
+    if (!entry.hasPlayableItem && old.value(QStringLiteral("playableItemFromServer")).toBool() &&
+        old.value(QStringLiteral("hasPlayableItem")).toBool()) {
+      retain(QStringLiteral("hasPlayableItem"), QStringLiteral("playableItem"));
+      sections.insert(QStringLiteral("playableItemFromServer"), true);
+    }
+    if (!entry.hasSeasonEpisodes && old.value(QStringLiteral("hasSeasonEpisodes")).toBool()) {
+      retain(QStringLiteral("hasSeasonEpisodes"), QStringLiteral("seasonEpisodes"));
+      sections.insert(QStringLiteral("seasonId"), old.value(QStringLiteral("seasonId")));
+      sections.insert(QStringLiteral("seasonIndex"), old.value(QStringLiteral("seasonIndex")));
+    }
+    retain(QStringLiteral("hasSeasons"), QStringLiteral("seasons"));
+    retain(QStringLiteral("hasSimilarItems"), QStringLiteral("similarItems"));
+    retain(QStringLiteral("hasCollections"), QStringLiteral("collections"));
+    retain(QStringLiteral("hasAdditionalParts"), QStringLiteral("additionalParts"));
+  }
+
+  const QString itemFp = jsonFingerprint(item);
+  const QString sectionsFp = jsonFingerprint(sections);
+  if (previous.value(QStringLiteral("fingerprint")).toString() == itemFp &&
+      previous.value(QStringLiteral("sectionsFingerprint")).toString() == sectionsFp) {
+    qDebug() << "[DetailCache] Snapshot unchanged" << "reason=" << reason;
+    return true;
+  }
+
+  const QString filePath = cacheFilePath(serverId, userId, itemId);
+  if (!QDir().mkpath(QFileInfo(filePath).absolutePath())) {
     if (errorString)
       *errorString = QStringLiteral("failed to create cache directory");
     return false;
   }
-
   QJsonObject root;
   root.insert(QStringLiteral("version"), kCacheVersion);
   root.insert(QStringLiteral("savedAtMs"),
               QString::number(QDateTime::currentMSecsSinceEpoch()));
-  root.insert(QStringLiteral("fingerprint"), fingerprint(item));
-  root.insert(QStringLiteral("sectionsFingerprint"),
-              sectionsFingerprint(entry));
-  root.insert(QStringLiteral("item"), itemToJson(item));
-  root.insert(QStringLiteral("sections"), sectionsToJson(entry));
+  root.insert(QStringLiteral("fingerprint"), itemFp);
+  root.insert(QStringLiteral("sectionsFingerprint"), sectionsFp);
+  root.insert(QStringLiteral("item"), item);
+  root.insert(QStringLiteral("sections"), sections);
 
   QSaveFile file(filePath);
-  if (!file.open(QIODevice::WriteOnly)) {
+  const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+  if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+      !file.commit()) {
     if (errorString)
       *errorString = file.errorString();
     return false;
   }
-
-  file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-  if (!file.commit()) {
-    if (errorString)
-      *errorString = file.errorString();
-    return false;
-  }
-
+  qDebug() << "[DetailCache] Snapshot saved" << "reason=" << reason
+           << "fingerprint=" << itemFp.left(12) << "sections=" << sectionsFp.left(12);
   return true;
+}
+}
+
+bool save(const QString &serverId, const QString &userId,
+          const DetailCacheEntry &entry, QString *errorString) {
+  return writeDocument(serverId, userId, entry, errorString, {}, {});
+}
+
+void saveSnapshotAsync(QString serverId, QString userId, DetailCacheEntry entry,
+                       QString reason) {
+  if (serverId.isEmpty() || userId.isEmpty() || entry.item.id.isEmpty())
+    return;
+
+
+
+  static QThreadPool writer;
+  writer.setMaxThreadCount(1);
+  (void)QtConcurrent::run(&writer,
+      [serverId = std::move(serverId), userId = std::move(userId),
+       entry = std::move(entry), reason = std::move(reason)]() {
+        QString path;
+        const auto previous = readDocument(serverId, userId, entry.item.id, path);
+        QString error;
+        if (!writeDocument(serverId, userId, entry, &error, previous, reason))
+          qWarning() << "[DetailCache] Snapshot save failed" << "reason=" << reason
+                     << "error=" << error;
+      });
 }
 
 std::optional<QImage> loadImage(const QString &serverId, const QString &userId,

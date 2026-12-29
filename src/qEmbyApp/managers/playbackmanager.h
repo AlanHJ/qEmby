@@ -4,6 +4,9 @@
 #include <QObject>
 #include <QPointer>
 #include <QElapsedTimer>
+#include <QPromise>
+#include <QSharedPointer>
+#include <models/media/mediaitem.h>
 #include <models/media/playbackinfo.h>
 #include <QVariant>
 #include <QSet>
@@ -15,7 +18,6 @@ class QProcess;
 class PlayerWindow;
 class QTimer;
 class MpvHttpStreamRelay;
-struct MediaItem;
 
 
 
@@ -35,7 +37,11 @@ public:
     bool isCurrentVideoIntent(quint64 generation) const { return generation == m_playIntent; }
     quint64 videoIntent() const { return m_playIntent; }
     void prefetchCard(const MediaItem& item);
-    bool applyCachedSource(MediaItem& item) const;
+    QCoro::Task<bool> awaitInFlightPrefetch(QString itemId);
+    bool applyCachedSource(MediaItem& item, bool allowMappedUnprobed = false) const;
+    bool prefersMappedInternalDirectPlay() const;
+    bool prefersExternalQuickPlay() const;
+    void rememberPlayedSource(const MediaItem& item);
     bool prepareEmbeddedCard(quint64 intent, const MediaItem& item, QElapsedTimer elapsed);
     void abandonEmbeddedCard(quint64 intent);
     void finishEmbeddedCard(quint64 intent, const QString& id = {}, const QString& title = {},
@@ -89,16 +95,34 @@ private:
                                   const QString& streamUrl, long long startPositionTicks,
                                   const QVariant& extraData);
 
-    bool prefersExternalQuickPlay() const;
     void closeIndependentWindow();
     QCoro::Task<void> fetchCardSource(QString id, quint64 generation);
     void clearCardSource();
+    void cacheCardSource(const MediaItem& item, bool played);
+    bool hasCachedCardSource(const QString& id) const;
     static constexpr int CardCacheLifetimeMs = 30000;
-    QString m_cachedCardId;
+    struct CardKey {
+        QString itemId, serverId, userId;
+        bool operator==(const CardKey &) const = default;
+    };
+    CardKey cardKey(const QString &itemId) const;
+    CardKey m_cachedKey;
+    QString m_cachedPath;
     MediaSourceInfo m_cachedSource;
     QElapsedTimer m_cardAge;
     quint64 m_cardGeneration = 0;
-    bool m_prefetching = false;
+    struct PendingPrefetch {
+        CardKey key;
+        QPromise<bool> promise;
+        bool finished = false;
+        void complete(bool cached = false) {
+            if (finished) return;
+            finished = true;
+            promise.addResult(cached);
+            promise.finish();
+        }
+    };
+    QSharedPointer<PendingPrefetch> m_pendingPrefetch;
     quint64 m_preparingCard = 0;
 
     

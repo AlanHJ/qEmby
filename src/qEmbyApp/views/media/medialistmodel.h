@@ -84,6 +84,7 @@ private:
     };
 
     QString buildTooltipText(const MediaItem &item) const;
+    void replaceItem(int row, const MediaItem& item);
     void ensureImageRequested(const MediaItem& item,
                               bool highPriority = false);
     void enqueueImageFetch(const QString& itemId,

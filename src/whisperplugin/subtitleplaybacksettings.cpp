@@ -1,11 +1,11 @@
 #include "subtitleplaybacksettings.h"
 #include "aisubtitleconfig.h"
 #include "subtitlecolorpicker.h"
+#include "../qEmbyApp/utils/playerfiledialogutils.h"
 
 #include <QAbstractButton>
 #include <QButtonGroup>
 #include <QComboBox>
-#include <QFileDialog>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -387,13 +387,18 @@ QWidget *SubtitlePlaybackSettings::createHistoryPage()
     m_ranges->setColumnCount(3);
     m_ranges->setHeaderLabels({tr("Time range"), tr("Subtitle configuration"), QString()});
     m_ranges->setRootIsDecorated(false);
+    m_ranges->setIndentation(0);
+    m_ranges->setUniformRowHeights(true);
+    m_ranges->viewport()->setAutoFillBackground(false);
     m_ranges->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_ranges->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_ranges->header()->setHighlightSections(false);
+    m_ranges->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_ranges->header()->setStretchLastSection(false);
     m_ranges->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_ranges->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_ranges->header()->setSectionResizeMode(2, QHeaderView::Fixed);
-    m_ranges->header()->resizeSection(2, 34);
+    m_ranges->header()->resizeSection(2, 38);
     layout->addWidget(m_ranges, 1);
 
     m_confirmDeleteTimer = new QTimer(this);
@@ -530,10 +535,11 @@ void SubtitlePlaybackSettings::exportSelected()
     QString baseName = m_mediaTitle.trimmed();
     baseName.replace(QRegularExpression(QStringLiteral(R"([\\/:*?"<>|]+)")), QStringLiteral("_"));
     if (baseName.isEmpty()) baseName = QStringLiteral("ai-subtitles");
-    const QString path = QFileDialog::getSaveFileName(
-        this, tr("Export Offline Subtitles"), baseName + QStringLiteral(".srt"),
-        tr("SubRip Subtitle (*.srt);;All Files (*)"));
-    if (path.isEmpty()) return;
+    const QPointer<SubtitlePlaybackSettings> guard(this);
+    const QString path = PlayerFileDialogUtils::selectFiles(
+        this, PlayerFileDialogUtils::Action::Save, tr("Export Offline Subtitles"),
+        baseName + QStringLiteral(".srt"), tr("SubRip Subtitle (*.srt);;All Files (*)")).value(0);
+    if (!guard || path.isEmpty()) return;
     QSaveFile file(path);
     const QByteArray bytes = srt.toUtf8();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {

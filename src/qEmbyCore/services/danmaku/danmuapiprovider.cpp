@@ -1,8 +1,11 @@
 #include "danmuapiprovider.h"
 
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
+#include <QPointer>
+#include "danmakumatchpolicy.h"
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -20,12 +23,6 @@
 namespace {
 
 constexpr int kDanmuApiRequestTimeoutMs = 20000;
-
-struct SearchHint {
-    QString subject;
-    int seasonNumber = -1;
-    int episodeNumber = -1;
-};
 
 NetworkRequestOptions requestOptions()
 {
@@ -125,162 +122,19 @@ QString buildUrl(const DanmakuProviderConfig &config,
     return url.toString();
 }
 
-QString normalizedTitle(QString value)
-{
-    value = value.trimmed().toLower();
-    value.remove(QRegularExpression(QStringLiteral(R"([^\p{L}\p{N}]+)")));
-    return value;
-}
-
-double titleScore(const QString &lhs, const QString &rhs)
-{
-    const QString left = normalizedTitle(lhs);
-    const QString right = normalizedTitle(rhs);
-    if (left.isEmpty() || right.isEmpty()) {
-        return 0.0;
-    }
-    if (left == right) {
-        return 1.0;
-    }
-    if (left.contains(right) || right.contains(left)) {
-        return 0.82;
-    }
-    if (left.size() < 2 || right.size() < 2) {
-        return 0.0;
-    }
-
-    QSet<QString> leftPairs;
-    QSet<QString> rightPairs;
-    for (int i = 0; i + 1 < left.size(); ++i) {
-        leftPairs.insert(left.mid(i, 2));
-    }
-    for (int i = 0; i + 1 < right.size(); ++i) {
-        rightPairs.insert(right.mid(i, 2));
-    }
-    int common = 0;
-    for (const QString &pair : std::as_const(leftPairs)) {
-        if (rightPairs.contains(pair)) {
-            ++common;
-        }
-    }
-    return (2.0 * common) / (leftPairs.size() + rightPairs.size());
-}
-
-int extractSeasonNumber(const QString &text)
-{
-    static const QList<QRegularExpression> patterns = {
-        QRegularExpression(
-            QStringLiteral(R"((?:^|[^A-Za-z0-9])S\s*0*(\d{1,2})(?:[^A-Za-z0-9]|$))"),
-            QRegularExpression::CaseInsensitiveOption),
-        QRegularExpression(
-            QStringLiteral(R"(第\s*0*(\d{1,2})\s*[季部期])")),
-        QRegularExpression(
-            QStringLiteral(R"((?:Season\s*|)(\d{1,2})(?:st|nd|rd|th)?\s*(?:Season|期))"),
-            QRegularExpression::CaseInsensitiveOption)};
-    for (const QRegularExpression &pattern : patterns) {
-        const QRegularExpressionMatch match = pattern.match(text);
-        if (match.hasMatch()) {
-            return match.captured(1).toInt();
-        }
-    }
-    return 0;
-}
-
-int extractEpisodeNumber(const QString &text)
-{
-    static const QList<QRegularExpression> patterns = {
-        QRegularExpression(
-            QStringLiteral(R"((?:^|[^A-Za-z0-9])S\s*0*\d{1,2}\s*E\s*0*(\d{1,4})(?:[^A-Za-z0-9]|$))"),
-            QRegularExpression::CaseInsensitiveOption),
-        QRegularExpression(
-            QStringLiteral(R"(第\s*0*(\d{1,4})\s*[话話集期])")),
-        QRegularExpression(
-            QStringLiteral(R"((?:^|[^A-Za-z0-9])(?:EP?|Episode)\s*[._-]?\s*0*(\d{1,4})(?:[^A-Za-z0-9]|$))"),
-            QRegularExpression::CaseInsensitiveOption)};
-    for (const QRegularExpression &pattern : patterns) {
-        const QRegularExpressionMatch match = pattern.match(text);
-        if (match.hasMatch()) {
-            return match.captured(1).toInt();
-        }
-    }
-    bool ok = false;
-    const int number = text.trimmed().toInt(&ok);
-    return ok ? number : 0;
-}
-
-SearchHint parseSearchHint(const QString &input,
-                           const DanmakuMediaContext &context)
-{
-    SearchHint hint;
-    hint.subject = input.trimmed();
-    hint.seasonNumber = context.seasonNumber;
-    hint.episodeNumber = context.episodeNumber;
-
-    static const QList<QRegularExpression> patterns = {
-        QRegularExpression(
-            QStringLiteral(R"((?:^|[\s._-])S\s*0*(\d{1,2})\s*E\s*0*(\d{1,4})(?=$|[\s._-]))"),
-            QRegularExpression::CaseInsensitiveOption),
-        QRegularExpression(
-            QStringLiteral(R"(第\s*0*(\d{1,2})\s*季\s*第?\s*0*(\d{1,4})\s*[话話集期])"))};
-    for (const QRegularExpression &pattern : patterns) {
-        const QRegularExpressionMatch match = pattern.match(hint.subject);
-        if (!match.hasMatch()) {
-            continue;
-        }
-        hint.seasonNumber = match.captured(1).toInt();
-        hint.episodeNumber = match.captured(2).toInt();
-        hint.subject.remove(match.capturedStart(), match.capturedLength());
-        hint.subject = hint.subject.trimmed();
-        break;
-    }
-    if (hint.subject.isEmpty()) {
-        hint.subject = context.isEpisode() ? context.seriesName.trimmed()
-                                           : context.title.trimmed();
-    }
-    return hint;
-}
-
-double candidateScore(const DanmakuMediaContext &context,
-                      const DanmakuMatchCandidate &candidate,
-                      const QString &query)
-{
-    const QString subject =
-        context.isEpisode() ? context.seriesName : context.title;
-    const QString candidateSubject = candidate.subtitle.isEmpty()
-                                         ? candidate.title
-                                         : candidate.subtitle;
-    double score = titleScore(subject, candidateSubject) * 55.0;
-    score += titleScore(query, candidateSubject) * 20.0;
-    score += titleScore(context.title, candidate.title) * 8.0;
-    if (context.isEpisode() && context.episodeNumber > 0 &&
-        candidate.episodeNumber == context.episodeNumber) {
-        score += 24.0;
-    }
-    if (context.isEpisode() && context.seasonNumber > 0) {
-        if (candidate.seasonNumber == context.seasonNumber) {
-            score += 24.0;
-        } else if (candidate.seasonNumber > 0) {
-            score -= 35.0;
-        } else if (context.seasonNumber == 1) {
-            score += 5.0;
-        }
-    }
-    return score;
-}
-
 QList<DanmakuMatchCandidate> parseEpisodeSearchResponse(
     const QJsonObject &response,
     const DanmakuMediaContext &context,
-    const QString &query,
     int requestedEpisode)
 {
     QList<DanmakuMatchCandidate> candidates;
+    const DanmakuMatchPolicy policy(context);
     const QJsonArray animes = response.value(QStringLiteral("animes")).toArray();
     for (const QJsonValue &animeValue : animes) {
         const QJsonObject anime = animeValue.toObject();
         const QString animeTitle =
             stringField(anime, {"animeTitle", "title", "name"});
-        const int animeSeason = extractSeasonNumber(animeTitle);
+        const int animeSeason = intField(anime, {"seasonNumber"});
         const QJsonArray episodes =
             anime.value(QStringLiteral("episodes")).toArray();
         for (const QJsonValue &episodeValue : episodes) {
@@ -293,16 +147,14 @@ QList<DanmakuMatchCandidate> parseEpisodeSearchResponse(
                 episode, {"episodeTitle", "title", "name"});
             candidate.subtitle = animeTitle;
             candidate.seasonNumber = animeSeason;
-            candidate.episodeNumber = intField(
-                episode, {"episodeNumber", "episode", "sort"}, -1);
-            if (candidate.episodeNumber <= 0) {
-                candidate.episodeNumber = extractEpisodeNumber(candidate.title);
-            }
-            if (candidate.episodeNumber <= 0 && requestedEpisode > 0) {
-                candidate.episodeNumber = requestedEpisode;
-            }
+            candidate.workId = stringField(anime, {"animeId", "bangumiId"});
+            candidate.durationMs = intField(episode, {"durationMs"}, 0);
+            candidate.commentCount = intField(episode, {"commentCount", "danmakuCount"}, 0);
+            candidate.episodeNumber = intField(episode, {"episodeNumber", "episode"});
+            if (context.isEpisode() && candidate.episodeNumber <= 0)
+                candidate.episodeNumber = intField(episode, {"sort"});
             candidate.matchReason = QStringLiteral("search");
-            candidate.score = candidateScore(context, candidate, query);
+            policy.evaluate(candidate, episodes.size() == 1 ? requestedEpisode : -1);
             if (candidate.isValid()) {
                 candidates.append(candidate);
             }
@@ -313,10 +165,10 @@ QList<DanmakuMatchCandidate> parseEpisodeSearchResponse(
 
 QList<DanmakuMatchCandidate> parseMatchResponse(
     const QJsonObject &response,
-    const DanmakuMediaContext &context,
-    const QString &fileName)
+    const DanmakuMediaContext &context)
 {
     QList<DanmakuMatchCandidate> candidates;
+    const DanmakuMatchPolicy policy(context);
     const bool matched = response.value(QStringLiteral("isMatched")).toBool();
     const QJsonArray matches = response.value(QStringLiteral("matches")).toArray();
     for (const QJsonValue &value : matches) {
@@ -329,14 +181,16 @@ QList<DanmakuMatchCandidate> parseMatchResponse(
             match, {"episodeTitle", "title", "name"});
         candidate.subtitle = stringField(
             match, {"animeTitle", "animeName"});
-        candidate.seasonNumber = extractSeasonNumber(candidate.subtitle);
-        candidate.episodeNumber = extractEpisodeNumber(candidate.title);
+        candidate.workId = stringField(match, {"animeId", "bangumiId"});
+        candidate.seasonNumber = intField(match, {"seasonNumber"});
+        candidate.episodeNumber = intField(match, {"episodeNumber", "episode"});
+        if (context.isEpisode() && candidate.episodeNumber <= 0)
+            candidate.episodeNumber = intField(match, {"sort"});
+        candidate.durationMs = intField(match, {"durationMs"}, 0);
+        candidate.commentCount = intField(match, {"commentCount", "danmakuCount"}, 0);
         candidate.matchReason = matched ? QStringLiteral("filename")
                                         : QStringLiteral("match-candidate");
-        candidate.score = candidateScore(context, candidate, fileName);
-        if (matched) {
-            candidate.score += 10.0;
-        }
+        policy.evaluate(candidate);
         if (candidate.isValid()) {
             candidates.append(candidate);
         }
@@ -350,7 +204,8 @@ QList<DanmakuMatchCandidate> deduplicate(
     QHash<QString, DanmakuMatchCandidate> best;
     for (const DanmakuMatchCandidate &candidate : input) {
         const auto existing = best.constFind(candidate.targetId);
-        if (existing == best.constEnd() || candidate.score > existing->score) {
+        if (existing == best.constEnd() || (candidate.plausible != existing->plausible ? candidate.plausible
+                                                       : candidate.score > existing->score)) {
             best.insert(candidate.targetId, candidate);
         }
     }
@@ -425,31 +280,30 @@ DanmuApiProvider::DanmuApiProvider(NetworkManager *networkManager)
 {
 }
 
+void DanmuApiProvider::clearSearchCache()
+{
+
+    m_searchCache = QSharedPointer<SearchCache>::create(8);
+}
+
 QCoro::Task<QList<DanmakuMatchCandidate>> DanmuApiProvider::searchCandidates(
     DanmakuMediaContext context,
     DanmakuProviderConfig config,
     QString manualKeyword) const
 {
+    QPointer<NetworkManager> network(m_networkManager);
+    const auto searches = m_searchCache;
+    const bool cancellable = !config.searchLifetime.isNull();
+    const auto stopped = [network, cancellable, lifetime = config.searchLifetime] {
+        return !network || (cancellable && !lifetime);
+    };
     QList<DanmakuMatchCandidate> allCandidates;
-    if (!m_networkManager || config.baseUrl.trimmed().isEmpty()) {
+    if (!network || config.baseUrl.trimmed().isEmpty()) {
         co_return allCandidates;
     }
 
     const bool manual = !manualKeyword.trimmed().isEmpty();
-    const SearchHint hint = parseSearchHint(
-        manual ? manualKeyword
-               : (context.isEpisode() ? context.seriesName : context.title),
-        context);
-    DanmakuMediaContext searchContext = context;
-    if (searchContext.isEpisode()) {
-        searchContext.seriesName = hint.subject;
-        searchContext.seasonNumber = hint.seasonNumber;
-        searchContext.episodeNumber = hint.episodeNumber;
-    } else if (manual) {
-        searchContext.title = hint.subject;
-        searchContext.originalTitle.clear();
-    }
-
+    const auto searchContext = DanmakuMatchPolicy(context).searchContext(manualKeyword);
     QString fileName = context.fileName.trimmed();
     if (fileName.isEmpty() && !context.path.trimmed().isEmpty()) {
         fileName = QFileInfo(context.path.trimmed()).completeBaseName().trimmed();
@@ -461,12 +315,14 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmuApiProvider::searchCandidates(
             const QMap<QString, QString> headers = requestHeaders();
             const QJsonObject payload{
                 {QStringLiteral("fileName"), fileName}};
-            const NetworkRequestOptions options = requestOptions();
-            const QJsonObject response = co_await m_networkManager->post(
+            auto options = requestOptions();
+            options.cancellationContext = config.searchLifetime;
+            if (stopped()) co_return allCandidates;
+            const QJsonObject response = co_await network->post(
                 url, headers, payload, options);
             ensureSuccessfulResponse(response, QStringLiteral("match"));
             const QList<DanmakuMatchCandidate> matchCandidates =
-                parseMatchResponse(response, context, fileName);
+                parseMatchResponse(response, context);
             allCandidates.append(matchCandidates);
             qDebug().noquote()
                 << "[Danmaku][DanmuApi] Filename match"
@@ -475,14 +331,13 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmuApiProvider::searchCandidates(
                 << "| matched:"
                 << response.value(QStringLiteral("isMatched")).toBool()
                 << "| count:" << matchCandidates.size();
-            const double directMatchThreshold =
-                context.isEpisode() ? 72.0 : 62.0;
             if (response.value(QStringLiteral("isMatched")).toBool() &&
-                !matchCandidates.isEmpty() &&
-                matchCandidates.first().score >= directMatchThreshold) {
+                !DanmakuMatchPreferences(context.serverId).mostComments &&
+                DanmakuMatchPolicy(context).select(matchCandidates).isValid()) {
                 co_return deduplicate(allCandidates);
             }
         } catch (const std::exception &e) {
+            if (stopped()) co_return allCandidates;
             qWarning().noquote()
                 << "[Danmaku][DanmuApi] Filename match failed"
                 << "| endpointId:" << config.endpointId
@@ -491,16 +346,19 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmuApiProvider::searchCandidates(
         }
     }
 
-    QString querySubject = hint.subject;
+    QString querySubject = context.seriesLookup ? context.seriesName :
+        (searchContext.isEpisode() ? searchContext.seriesName : searchContext.title);
+    if (searchContext.isEpisode() && searchContext.partNumber > 0 && DanmakuTitle(querySubject).part < 0)
+        querySubject += QStringLiteral(" Part %1").arg(searchContext.partNumber);
     if (searchContext.isEpisode() &&
-        (hint.seasonNumber == 0 || hint.seasonNumber > 1) &&
-        extractSeasonNumber(querySubject) <= 0) {
-        querySubject += QStringLiteral(" S%1").arg(hint.seasonNumber, 2, 10,
+        (searchContext.seasonNumber == 0 || searchContext.seasonNumber > 1) &&
+        DanmakuTitle(querySubject).season < 0) {
+        querySubject += QStringLiteral(" S%1").arg(searchContext.seasonNumber, 2, 10,
                                                    QChar('0'));
     }
     QString episodeParameter;
-    if (searchContext.isEpisode() && hint.episodeNumber > 0) {
-        episodeParameter = QString::number(hint.episodeNumber);
+    if (searchContext.isEpisode() && searchContext.episodeNumber > 0) {
+        episodeParameter = QString::number(searchContext.episodeNumber);
     } else if (!searchContext.isEpisode()) {
         episodeParameter = QStringLiteral("movie");
     }
@@ -513,10 +371,24 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmuApiProvider::searchCandidates(
             {QStringLiteral("episode"), episodeParameter}};
         const QString url = buildUrl(config, path, queryItems);
         const QMap<QString, QString> headers = requestHeaders();
-        const NetworkRequestOptions options = requestOptions();
-        response = co_await m_networkManager->get(
-            url, headers, options);
-        ensureSuccessfulResponse(response, QStringLiteral("episode search"));
+        auto options = requestOptions();
+        options.cancellationContext = config.searchLifetime;
+        if (context.seriesLookup) options.timeoutMs = context.seriesLookupTimeoutMs;
+        if (stopped()) co_return allCandidates;
+
+
+        const bool cacheable = config.cacheHours > 0 && !context.seriesLookup;
+        const auto key = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
+        if (const auto *entry = searches->object(key); cacheable && entry && !entry->expires.hasExpired()) {
+            response = entry->response;
+            qDebug() << "[Danmaku][DanmuApi] Reusing recent episode search";
+        } else {
+            response = co_await network->get(url, headers, options);
+            if (stopped()) co_return allCandidates;
+            ensureSuccessfulResponse(response, QStringLiteral("episode search"));
+            if (cacheable && !response.value(QStringLiteral("animes")).toArray().isEmpty())
+                searches->insert(key, new SearchEntry{response, QDeadlineTimer(30000)});
+        }
     } catch (const std::exception &e) {
         if (allCandidates.isEmpty()) {
             throw;
@@ -529,38 +401,30 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmuApiProvider::searchCandidates(
         co_return deduplicate(allCandidates);
     }
     QList<DanmakuMatchCandidate> searchCandidates = parseEpisodeSearchResponse(
-        response, searchContext, hint.subject, hint.episodeNumber);
-    searchCandidates.erase(
-        std::remove_if(
-            searchCandidates.begin(), searchCandidates.end(),
-            [&searchContext](const DanmakuMatchCandidate &candidate) {
-                if (!searchContext.isEpisode()) {
-                    return false;
-                }
-                if (searchContext.episodeNumber > 0 &&
-                    candidate.episodeNumber > 0 &&
-                    candidate.episodeNumber != searchContext.episodeNumber) {
-                    return true;
-                }
-                if (searchContext.seasonNumber > 0 &&
-                    candidate.seasonNumber > 0 &&
-                    candidate.seasonNumber != searchContext.seasonNumber) {
-                    return true;
-                }
-                
-                
-                
-                return false;
-            }),
-        searchCandidates.end());
+        response, searchContext, searchContext.episodeNumber);
     allCandidates.append(searchCandidates);
+    if (!manual && context.isEpisode() && context.absoluteEpisodeNumber > 0 &&
+        !DanmakuMatchPolicy(context).select(allCandidates).isValid() && !stopped()) {
+        try {
+            const QList<QPair<QString, QString>> absoluteQuery{
+                {QStringLiteral("anime"), context.seriesName},
+                {QStringLiteral("episode"), QString::number(context.absoluteEpisodeNumber)}};
+            auto options = requestOptions();
+            options.cancellationContext = config.searchLifetime;
+            const auto extra = co_await network->get(buildUrl(config, path, absoluteQuery), requestHeaders(), options);
+            ensureSuccessfulResponse(extra, QStringLiteral("absolute episode search"));
+            allCandidates.append(parseEpisodeSearchResponse(extra, context, context.absoluteEpisodeNumber));
+        } catch (const std::exception &) {
+            if (!stopped()) qDebug() << "[Danmaku][DanmuApi] Absolute episode lookup unavailable";
+        }
+    }
 
     qDebug().noquote()
         << "[Danmaku][DanmuApi] Metadata search"
         << "| endpointId:" << config.endpointId
         << "| mediaId:" << context.mediaId
-        << "| season:" << hint.seasonNumber
-        << "| episode:" << hint.episodeNumber
+        << "| season:" << searchContext.seasonNumber
+        << "| episode:" << searchContext.episodeNumber
         << "| movieMode:" << !searchContext.isEpisode()
         << "| count:" << searchCandidates.size();
     co_return deduplicate(allCandidates);

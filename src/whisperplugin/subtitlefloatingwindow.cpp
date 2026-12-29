@@ -7,6 +7,7 @@
 #include <QCursor>
 #include <QFont>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QGlyphRun>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -42,24 +43,34 @@ SubtitleFloatingWindow::SubtitleFloatingWindow(QWidget *parent, const QEmbyPlugi
     layout->setSpacing(0);
     m_toolbar->setObjectName(QStringLiteral("aiSubtitleFloatingToolbar"));
     m_toolbar->setAttribute(Qt::WA_StyledBackground);
+    m_toolbar->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     auto *tools = new QHBoxLayout(m_toolbar);
-    tools->setContentsMargins(4, 3, 4, 3);
+    tools->setContentsMargins(6, 4, 6, 4);
     tools->setSpacing(3);
+    const auto addSeparator = [tools, this] {
+        tools->addSpacing(3);
+        auto *line = new QFrame(m_toolbar);
+        line->setObjectName(QStringLiteral("aiSubtitleFloatingSeparator"));
+        line->setFixedSize(1, 14);
+        tools->addWidget(line, 0, Qt::AlignVCenter);
+        tools->addSpacing(3);
+    };
     const auto addButton = [&ui, tools, this](const QString &label, const QString &icon, QPushButton *button = nullptr) {
         if (!button) button = ui.createButton(m_toolbar, {});
         button->setObjectName(QStringLiteral("aiSubtitleFloatingButton"));
         button->setProperty("toolbarIcon", icon);
         button->setIconSize(QSize(15, 15));
-        button->setFixedSize(26, 24);
+        button->setFixedSize(26, 26);
         button->setFocusPolicy(Qt::NoFocus);
         button->setCursor(Qt::PointingHandCursor);
         button->setAccessibleName(label);
         button->setToolTip(label);
-        tools->addWidget(button);
+        tools->addWidget(button, 0, Qt::AlignVCenter);
         return button;
     };
     auto *smaller = addButton(tr("Decrease subtitle size"), QStringLiteral(":/svg/dark/minus.svg"));
     auto *larger = addButton(tr("Increase subtitle size"), QStringLiteral(":/svg/dark/plus.svg"));
+    addSeparator();
     const auto addFontStyle = [this, addButton](QPushButton *button, const QString &label,
                                                bool SubtitleAppearance::*member) {
         addButton(label, {}, button);
@@ -81,23 +92,27 @@ SubtitleFloatingWindow::SubtitleFloatingWindow(QWidget *parent, const QEmbyPlugi
     colorButton->setObjectName(QStringLiteral("aiSubtitleFloatingButton"));
     colorButton->setToolTip(tr("Text color"));
     colorButton->setAccessibleName(tr("Text color"));
-    colorButton->setFixedSize(26, 24);
+    colorButton->setFixedSize(26, 26);
     colorButton->setFocusPolicy(Qt::NoFocus);
     colorButton->setCursor(Qt::PointingHandCursor);
-    tools->addWidget(m_textColor);
-    tools->addStretch();
+    tools->addWidget(m_textColor, 0, Qt::AlignVCenter);
+    addSeparator();
     addButton(tr("Keep the floating window on top"), QStringLiteral(":/svg/dark/pin.svg"), m_pin);
     m_pin->setCheckable(true);
     auto *settings = addButton(tr("Floating subtitle settings"), QStringLiteral(":/svg/dark/settings.svg"));
     auto *embed = addButton(tr("Switch to subtitles inside the video"), QStringLiteral(":/svg/dark/window-player.svg"));
     auto *lock = ui.createButton(m_toolbar, tr("Lock"));
     addButton(tr("Lock the floating window. Unlock it in AI Subtitle Settings."), {}, lock);
-    lock->setFixedWidth(qMax(38, lock->sizeHint().width()));
+    lock->setProperty("textAction", true);
+    lock->setMinimumSize(0, 26);
+    lock->setMaximumSize(QWIDGETSIZE_MAX, 26);
+    lock->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     refreshToolbarIcons();
-    layout->addWidget(m_toolbar);
+    layout->addWidget(m_toolbar, 0, Qt::AlignHCenter);
     layout->addStretch(1);
     layout->addWidget(m_grip, 0, Qt::AlignRight);
     const auto margins = layout->contentsMargins();
+    m_toolbar->ensurePolished();
     setMinimumWidth(qMax(minimumWidth(), m_toolbar->sizeHint().width() + margins.left() + margins.right()));
     updateControls();
 
@@ -245,12 +260,13 @@ void SubtitleFloatingWindow::paintEvent(QPaintEvent *)
     
     background.setAlpha(m_text.isEmpty() ? 1 : qMax(m_appearance.locked ? 0 : 1,
         qRound(m_appearance.backgroundOpacity * 255.0 / 100.0)));
-    painter.setPen(Qt::NoPen);
+    const bool showFrameHint = !m_appearance.locked && (m_hovered || m_colorPickerOpen);
+    painter.setPen(showFrameHint ? QPen(QColor(186, 207, 234, 52), 1.0) : Qt::NoPen);
     painter.setBrush(background);
-    painter.drawRoundedRect(rect(), 8, 8);
+    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
     if (m_text.isEmpty()) return;
 
-    const int top = m_appearance.locked ? 8 : m_toolbar->sizeHint().height() + 9;
+    const int top = m_appearance.locked ? 8 : m_toolbar->sizeHint().height() + 10;
     const QRectF area = QRectF(rect()).adjusted(16, top, -16, m_appearance.locked ? -8 : -16);
     QTextLayout layout(QString(), subtitleFont(), this);
     const qreal height = layoutSubtitle(layout, area.width());
@@ -321,7 +337,7 @@ qreal SubtitleFloatingWindow::layoutSubtitle(QTextLayout &layout, qreal width) c
 
 void SubtitleFloatingWindow::updateMinimumHeight()
 {
-    const int toolbarSpace = m_appearance.locked ? 0 : m_toolbar->sizeHint().height() + 12;
+    const int toolbarSpace = m_appearance.locked ? 0 : m_toolbar->sizeHint().height() + 14;
     const QFontMetrics metrics(subtitleFont(), this);
     QTextLayout layout(QString(), subtitleFont(), this);
     const int textHeight = qCeil(layoutSubtitle(layout, qMax(1, width() - 32)));
@@ -353,6 +369,7 @@ void SubtitleFloatingWindow::updateControls()
     const bool showControls = !m_appearance.locked && (m_hovered || m_colorPickerOpen);
     m_toolbar->setVisible(showControls);
     m_grip->setVisible(showControls);
+    update();
 }
 
 void SubtitleFloatingWindow::mousePressEvent(QMouseEvent *event)

@@ -1,6 +1,7 @@
 #include "playermediaswitcherpanel.h"
 
 #include "horizontallistviewgallery.h"
+#include "loadingspinner.h"
 #include "../utils/mediaitemutils.h"
 #include "../utils/mediapartutils.h"
 
@@ -9,12 +10,8 @@
 #include <QDebug>
 #include <QEvent>
 #include <QHBoxLayout>
-#include <QHideEvent>
 #include <QLabel>
-#include <QPainter>
 #include <QPushButton>
-#include <QShowEvent>
-#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -28,49 +25,7 @@ constexpr int kSeasonGalleryHeight = kSeasonCardHeight + 2;
 constexpr int kLandscapeCardWidth = 154;
 constexpr int kLandscapeCardHeight = 110;
 constexpr int kLandscapeGalleryHeight = kLandscapeCardHeight + 2;
-constexpr int kSpinnerSize = 20;
 constexpr int kErrorPanelMinimumHeight = 120;
-
-class SpinnerPainter : public QWidget {
-public:
-    explicit SpinnerPainter(QWidget *parent = nullptr)
-        : QWidget(parent) {
-        setFixedSize(kSpinnerSize, kSpinnerSize);
-        setAttribute(Qt::WA_TranslucentBackground);
-    }
-
-    void setAngle(qreal angle) {
-        m_angle = angle;
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-
-        const qreal penWidth = 2.0;
-        const qreal margin = penWidth / 2.0;
-        const QRectF arcRect(margin, margin,
-                             width() - penWidth, height() - penWidth);
-
-        
-        QPen trackPen(QColor(255, 255, 255, 30), penWidth);
-        trackPen.setCapStyle(Qt::RoundCap);
-        p.setPen(trackPen);
-        p.drawArc(arcRect, 0, 360 * 16);
-
-        
-        QPen sweepPen(QColor(96, 165, 250, 230), penWidth);
-        sweepPen.setCapStyle(Qt::RoundCap);
-        p.setPen(sweepPen);
-        const int startAngle = static_cast<int>(m_angle * 16);
-        p.drawArc(arcRect, startAngle, 90 * 16);
-    }
-
-private:
-    qreal m_angle = 0.0;
-};
 
 } 
 
@@ -97,9 +52,9 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     m_statusLayout->setSpacing(4);
     m_statusLayout->addStretch(1);
 
-    auto *spinner = new SpinnerPainter(statusRow);
-    m_spinnerWidget = spinner;
-    m_statusLayout->addWidget(spinner, 0, Qt::AlignVCenter);
+    m_spinnerWidget = new LoadingSpinner(statusRow);
+    m_spinnerWidget->setObjectName("playerMediaSwitcherSpinner");
+    m_statusLayout->addWidget(m_spinnerWidget, 0, Qt::AlignVCenter);
 
     m_statusLabel = new QLabel(statusRow);
     m_statusLabel->setObjectName("playerMediaSwitcherStatus");
@@ -108,15 +63,6 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     m_statusLayout->addWidget(m_statusLabel, 0, Qt::AlignVCenter);
     m_statusLayout->addStretch(1);
     layout->addWidget(statusRow);
-
-    m_spinnerTimer = new QTimer(this);
-    m_spinnerTimer->setInterval(16); 
-    connect(m_spinnerTimer, &QTimer::timeout, this, [this, spinner]() {
-        m_spinnerAngle -= 4.0; 
-        if (m_spinnerAngle < -360.0)
-            m_spinnerAngle += 360.0;
-        spinner->setAngle(m_spinnerAngle);
-    });
 
     m_retryButton = new QPushButton(tr("Retry"), this);
     m_retryButton->setObjectName("playerMediaSwitcherRetry");
@@ -201,7 +147,6 @@ PlayerMediaSwitcherPanel::PlayerMediaSwitcherPanel(QEmbyCore *core,
     connect(m_episodeGallery, &HorizontalListViewGallery::playRequested, this,
             &PlayerMediaSwitcherPanel::onPlayableItemClicked);
 
-    
     
     m_uiReady = true;
     hide();
@@ -382,13 +327,7 @@ void PlayerMediaSwitcherPanel::applySeriesMode() {
     m_statusLabel->setAlignment(content ? (Qt::AlignLeft | Qt::AlignVCenter) : Qt::AlignCenter);
     m_retryButton->setVisible(m_displayState == DisplayState::Error);
 
-    
     m_spinnerWidget->setVisible(loading);
-    if (loading && isVisible()) {
-        m_spinnerTimer->start();
-    } else {
-        m_spinnerTimer->stop();
-    }
 
     m_movieGallery->setVisible(content && !m_isSeriesMode && !hasStatus && !m_movieItems.isEmpty());
     m_moviesLabel->setVisible(content && !m_isSeriesMode && m_parts.size() > 1 && !m_movieItems.isEmpty());
@@ -413,17 +352,6 @@ bool PlayerMediaSwitcherPanel::event(QEvent *event) {
         Q_EMIT preferredHeightChanged();
     }
     return handled;
-}
-
-void PlayerMediaSwitcherPanel::showEvent(QShowEvent *event) {
-    QFrame::showEvent(event);
-    if (!m_uiReady) return;
-    if (m_displayState == DisplayState::Loading) m_spinnerTimer->start();
-}
-
-void PlayerMediaSwitcherPanel::hideEvent(QHideEvent *event) {
-    if (m_uiReady) m_spinnerTimer->stop();
-    QFrame::hideEvent(event);
 }
 
 void PlayerMediaSwitcherPanel::populateMovieGallery() {

@@ -5,6 +5,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QTimer>
+#include <utility>
 
 namespace {
 constexpr int maxUpstreamRequests = 3;
@@ -39,10 +40,35 @@ std::shared_ptr<const HttpRangeCache::Block> HttpRangeCache::block(const QString
 void HttpRangeCache::acquire(const QString &key, QNetworkRequest request, qint64 first,
                             QObject *consumer, bool preview, bool allowUnvalidatedStaticRange)
 {
+    if (consumer && !preview && m_pendingSeekDemand) {
+        m_pendingSeekDemand = false;
+
+
+
+        if (!m_alternating) {
+            constexpr qint64 staleRegionBytes = 4 * HttpRangeUtils::BlockBytes;
+            const auto keys = m_jobs.keys();
+            for (const auto &other : keys) {
+                const auto pending = m_jobs.value(other);
+                if (other != key && pending && pending->consumers.isEmpty() &&
+                    (pending->prefetch || pending->preview) &&
+                    qAbs(pending->block->first - first) >= staleRegionBytes)
+                    cancelDetachedFill(other);
+            }
+        }
+    }
     auto job = m_jobs.value(key);
     if (job) {
+        if (consumer && !preview && job->preview) {
+            ++m_previewPromotions;
+            if (!job->reply) job->request = request;
+            qDebug() << "[HttpRangeCache] Preview promoted | offset:" << first
+                     << "| inFlight:" << bool(job->reply) << "| received:" << job->block->data.size()
+                     << "| ageMs:" << m_clock.elapsed() - job->queuedAtMs;
+        }
         if (job->consumers.isEmpty() || !preview) job->preview = preview;
         job->consumers.insert(consumer, preview);
+        if (!preview) job->discardOnRelease = false;
         if (!preview && job->prefetch) {
             ++m_prefetchJoins;
             job->prefetch = false;
@@ -129,7 +155,8 @@ void HttpRangeCache::dispatch()
         int nextPriority = 3;
         for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it) {
             const auto &job = it.value();
-            if (job->reply || (job->previewOnly() && (previews >= 1 || m_previewDelay->isActive()))) continue;
+            if (job->reply || (job->previewOnly() &&
+                (m_seeking || previews >= 1 || m_previewDelay->isActive()))) continue;
             if (!job->hasPlaybackDemand() &&
                 (active >= maxUpstreamRequests || active - playbackDemands >= maxUpstreamRequests - 1))
                 continue;
@@ -335,6 +362,24 @@ void HttpRangeCache::fail(const QString &key, bool fallback, const QString &reas
     if (hasConsumers) emit blockFailed(key, fallback, reason);
 }
 
+void HttpRangeCache::recordPlaybackOffset(qint64 offset)
+{
+
+
+    constexpr qint64 regionBytes = 4 * HttpRangeUtils::BlockBytes;
+    if (m_lastOffset >= 0 && qAbs(offset - m_lastOffset) >= regionBytes) {
+        const bool alternating = m_otherOffset >= 0 && qAbs(offset - m_otherOffset) < regionBytes;
+        m_otherOffset = m_lastOffset;
+        if (alternating != m_alternating) {
+            m_alternating = alternating;
+            updatePreviewPolicy();
+            qDebug() << "[HttpRangeCache] Alternating reads:" << m_alternating
+                     << "| highLatency:" << m_highLatency;
+        }
+    }
+    m_lastOffset = offset;
+}
+
 void HttpRangeCache::recordResponseTime(qint64 firstByteMs)
 {
     
@@ -344,9 +389,35 @@ void HttpRangeCache::recordResponseTime(qint64 firstByteMs)
     const bool previous = m_highLatency;
     if (m_slowSamples >= 2) m_highLatency = true;
     if (m_fastSamples >= 3) m_highLatency = false;
+    updatePreviewPolicy();
     if (previous != m_highLatency)
-        qInfo() << "[HttpRangeCache] Read strategy changed | continuous:" << m_highLatency
+        qInfo() << "[HttpRangeCache] Read strategy changed | continuous:" << prefersContinuousRead()
                 << "| firstByteMs:" << firstByteMs;
+}
+
+void HttpRangeCache::updatePreviewPolicy()
+{
+    const bool throttled = prefersContinuousRead();
+    if (throttled == m_previewThrottled) return;
+    m_previewThrottled = throttled;
+    emit previewThrottledChanged(throttled);
+}
+
+void HttpRangeCache::setSeeking(bool seeking)
+{
+    if (m_seeking == seeking) return;
+    m_seeking = seeking;
+    m_pendingSeekDemand = seeking;
+
+
+    if (seeking) {
+
+
+        for (const auto &job : std::as_const(m_jobs))
+            job->prefetchEnd = -1;
+    } else {
+        schedule();
+    }
 }
 
 void HttpRangeCache::prioritizeSeek()
@@ -359,8 +430,14 @@ void HttpRangeCache::prioritizeSeek()
         const auto job = m_jobs.value(key);
         if (!job) continue;
         job->prefetchEnd = -1;
-        if (job->consumers.isEmpty()) cancelDetachedFill(key);
-        else if (job->preview) job->prefetch = false;
+        if (job->consumers.isEmpty()) {
+            cancelDetachedFill(key);
+        } else {
+
+
+            job->discardOnRelease = true;
+            if (job->preview) job->prefetch = false;
+        }
     }
 }
 
@@ -384,7 +461,8 @@ void HttpRangeCache::release(QObject *consumer)
             job->preview = !job->consumers.values().contains(false);
             continue;
         }
-        if (m_previewDelay->isActive() || job->previewOnly() || (!job->reply && !job->prefetch) || job->block->complete ||
+        if (job->discardOnRelease || job->previewOnly() ||
+            (!job->reply && !job->prefetch) || job->block->complete ||
             (job->block->total < 0 && !job->allowUnvalidatedStaticRange)) {
             removeJob(key);
         }
@@ -409,6 +487,9 @@ QString HttpRangeCache::oldestDetachedFill(int *count) const
     for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it) {
         const auto &job = it.value();
         if (!job->reply || !job->consumers.isEmpty()) continue;
+
+
+        if (count && job->block->first == 0 && !job->prefetch) continue;
         ++detachedCount;
         if (oldestKey.isEmpty() || (job->prefetch && !oldestIsPrefetch) ||
             (job->prefetch == oldestIsPrefetch && job->sequence < oldestSequence)) {
@@ -424,7 +505,12 @@ QString HttpRangeCache::oldestDetachedFill(int *count) const
 void HttpRangeCache::clear()
 {
     m_previewDelay->stop();
+    m_seeking = false;
+    m_pendingSeekDemand = false;
     m_highLatency = false;
+    m_lastOffset = m_otherOffset = -1;
+    m_alternating = false;
+    updatePreviewPolicy();
     m_slowSamples = m_fastSamples = 0;
     const auto keys = m_jobs.keys();
     for (const auto &key : keys) removeJob(key);
@@ -434,8 +520,8 @@ void HttpRangeCache::clear()
                 << "| joined:" << m_joined << "| fetches:" << m_fetches
                 << "| prefetches:" << m_prefetches << "| completed:" << m_completed
                 << "| playbackJoinsOnReadAhead:" << m_prefetchJoins << "| demandReclaims:" << m_demandReclaims
-                << "| aborted:" << m_aborted;
+                << "| previewPromotions:" << m_previewPromotions << "| aborted:" << m_aborted;
     }
     m_hits = m_joined = m_fetches = m_prefetches = m_completed = m_aborted = 0;
-    m_prefetchJoins = m_demandReclaims = 0;
+    m_prefetchJoins = m_demandReclaims = m_previewPromotions = 0;
 }

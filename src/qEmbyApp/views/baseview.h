@@ -136,7 +136,8 @@ private:
         QString itemId, QString itemName, bool triggerServerRefresh,
         bool replaceAllMetadata = false, bool replaceAllImages = false);
     QCoro::Task<void> executeRemoveMedia(MediaItem item);
-    QCoro::Task<MediaItem> resolvePlaybackItem(MediaItem item, quint64 intent);
+    QCoro::Task<MediaItem> resolvePlaybackItem(MediaItem item, quint64 intent,
+                                                 bool internalQuickPlay = false);
     bool isJellyfinServer() const;
 };
 

@@ -250,7 +250,7 @@ QJsonObject NetworkManager::parseReply(QNetworkReply* reply) {
                    << "| responseBody:" << responseBody.left(500);
         
         QString errorMsg = buildReplyErrorMessage(reply, httpStatus);
-        throw NetworkRequestError(errorMsg, httpStatus, responseBody);
+        throw NetworkRequestError(errorMsg, httpStatus, responseBody, reply->rawHeader("Retry-After"));
     }
 
     QByteArray responseData = reply->readAll();

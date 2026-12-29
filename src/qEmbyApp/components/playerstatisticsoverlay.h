@@ -11,6 +11,10 @@ class QPointF;
 
 class PlayerStatisticsOverlay : public QWidget
 {
+    Q_OBJECT
+    Q_PROPERTY(QColor textColor READ textColor WRITE setTextColor)
+    Q_PROPERTY(QColor shadowColor READ shadowColor WRITE setShadowColor)
+
 public:
     explicit PlayerStatisticsOverlay(QWidget *parent = nullptr);
 

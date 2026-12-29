@@ -9,12 +9,14 @@
 #include <memory>
 
 namespace MpvPreviewUtils {
+enum class RequestKind { Anchor, Advance, Warmup };
+
 struct Request {
     QString url;
     QVariantMap networkOptions;
     double seconds = 0.0;
     std::shared_ptr<std::atomic_bool> cancelled;
-    bool advance = false;
+    RequestKind kind = RequestKind::Anchor;
 };
 
 struct Result {
@@ -22,6 +24,7 @@ struct Result {
     int error = 0;
     QString stage;
     bool reusedSession = false;
+    double positionSeconds = -1.0;
 };
 
 

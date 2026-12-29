@@ -1,7 +1,9 @@
 #include "mediasourcepreferenceutils.h"
+#include "mediapathutils.h"
 
 #include <config/config_keys.h>
 #include <config/configstore.h>
+#include <models/media/mediaitem.h>
 #include <QDateTime>
 #include <QDebug>
 #include <QFileInfo>
@@ -382,8 +384,16 @@ QList<SortCriterion> collectFollowingSortCriteria(const QList<ParsedRule> &rules
 
 namespace MediaSourcePreferenceUtils {
 
+bool isReusableVideoSource(const MediaSourceInfo &source) {
+    return !source.id.isEmpty() && source.playbackKind == PlaybackKind::VideoOnDemand &&
+           source.transcodingUrl.isEmpty() && !source.requiresOpening && !source.requiresClosing &&
+           !source.isInfiniteStream && source.liveStreamId.isEmpty() && source.openToken.isEmpty() &&
+           source.requiredHttpHeaders.isEmpty();
+}
+
 bool hasReadySingleSource(const QList<MediaSourceInfo> &sources) {
-    return sources.size() == 1 && !sources.first().id.isEmpty() && hasAudioTracks(sources.first());
+    return sources.size() == 1 && isReusableVideoSource(sources.first()) &&
+           hasAudioTracks(sources.first());
 }
 
 bool hasAudioTracks(const MediaSourceInfo &source) {
@@ -391,6 +401,36 @@ bool hasAudioTracks(const MediaSourceInfo &source) {
                        [](const MediaStreamInfo &stream) {
                            return stream.type == QStringLiteral("Audio") && stream.index >= 0;
                        });
+}
+
+QString mappedDirectPlayVideoFile(const MediaItem &item,
+                                  const MediaSourceInfo &source,
+                                  const QString &mappingRules) {
+    if (mappingRules.trimmed().isEmpty() || source.id.isEmpty() ||
+        source.playbackKind != PlaybackKind::VideoOnDemand ||
+        (source.directStreamUrl.isEmpty() && !source.transcodingUrl.isEmpty()) ||
+        source.requiresOpening || source.requiresClosing || source.isInfiniteStream ||
+        !source.liveStreamId.isEmpty() || !source.openToken.isEmpty() ||
+        !source.requiredHttpHeaders.isEmpty()) {
+        return {};
+    }
+
+
+    QStringList candidates{
+        source.path,
+        source.directStreamUrl.section(u'?', 0, 0).section(u'#', 0, 0)
+    };
+    if (!item.path.isEmpty() && item.mediaSources.size() == 1 &&
+        item.mediaSources.first().id == source.id) {
+        candidates << item.path;
+    }
+    return MediaPathUtils::mappedVideoFile(candidates, mappingRules);
+}
+
+bool hasMappedSingleSource(const MediaItem &item, const QString &mappingRules) {
+    return item.mediaSources.size() == 1 && isReusableVideoSource(item.mediaSources.first()) &&
+           item.mediaSources.first().playSessionId.isEmpty() &&
+           !mappedDirectPlayVideoFile(item, item.mediaSources.first(), mappingRules).isEmpty();
 }
 
 bool completeAudioTracks(QList<MediaSourceInfo> &sources,

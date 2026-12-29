@@ -3,13 +3,13 @@
 #include "../plugins/pluginsettingsapi.h"
 #include "../qEmbyApp/components/discreteslider.h"
 #include "../qEmbyApp/components/shaderlistwidget.h"
+#include "../qEmbyApp/utils/playerfiledialogutils.h"
 #include "../qEmbyApp/utils/windowutils.h"
 
 #include <QAbstractButton>
 #include <QAction>
 #include <QDebug>
 #include <QEvent>
-#include <QFileDialog>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -309,7 +309,8 @@ void Anime4KSettings::insertShaders(const QStringList &ids, int position)
 void Anime4KSettings::importShaders()
 {
     const QPointer<Anime4KSettings> guard(this);
-    const auto paths = QFileDialog::getOpenFileNames(this, tr("Import Shader"), {}, tr("GLSL Shaders (*.glsl)"));
+    const auto paths = PlayerFileDialogUtils::selectFiles(
+        this, PlayerFileDialogUtils::Action::OpenMultiple, tr("Import Shader"), {}, tr("GLSL Shaders (*.glsl)"));
     if (!guard || paths.isEmpty()) return;
 
     QStringList imported;

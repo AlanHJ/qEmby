@@ -1,4 +1,5 @@
 #include "flowlayout.h"
+#include <QVector>
 #include <QWidget>
 
 FlowLayout::FlowLayout(QWidget *parent, int margin, int hSpacing, int vSpacing)
@@ -107,6 +108,23 @@ int FlowLayout::firstLineTrailingSpacing() const
     return m_firstLineTrailingSpacing;
 }
 
+void FlowLayout::setHorizontalAlignment(Qt::Alignment alignment)
+{
+    const Qt::Alignment normalized = alignment & Qt::AlignHorizontal_Mask;
+    const Qt::Alignment target = normalized ? normalized : Qt::AlignLeft;
+    if (m_hAlignment == target) {
+        return;
+    }
+
+    m_hAlignment = target;
+    invalidate();
+}
+
+Qt::Alignment FlowLayout::horizontalAlignment() const
+{
+    return m_hAlignment;
+}
+
 QSize FlowLayout::sizeHint() const
 {
     QSize size = minimumSize();
@@ -155,6 +173,37 @@ int FlowLayout::doLayout(const QRect &rect, bool testOnly) const
     int y = effectiveRect.y();
     int lineHeight = 0;
 
+    struct LineItem {
+        QLayoutItem *item = nullptr;
+        QPoint pos;
+        QSize size;
+    };
+    QVector<LineItem> currentLine;
+    int currentLineRightEdge = effectiveRect.x();
+    int currentLineMaxRight = effectiveRect.right();
+
+    const auto flushLine = [&]() {
+        if (testOnly || currentLine.isEmpty()) {
+            currentLine.clear();
+            return;
+        }
+
+        int offsetX = 0;
+        const Qt::Alignment hAlign = m_hAlignment & Qt::AlignHorizontal_Mask;
+        if (hAlign == Qt::AlignHCenter || hAlign == Qt::AlignRight) {
+            const int availableWidth = currentLineMaxRight - effectiveRect.x() + 1;
+            const int usedWidth = currentLineRightEdge - effectiveRect.x();
+            const int extra = qMax(0, availableWidth - usedWidth);
+            offsetX = (hAlign == Qt::AlignHCenter) ? (extra / 2) : extra;
+        }
+
+        for (const LineItem &entry : currentLine) {
+            entry.item->setGeometry(
+                QRect(QPoint(entry.pos.x() + offsetX, entry.pos.y()), entry.size));
+        }
+        currentLine.clear();
+    };
+
     for (QLayoutItem *item : itemList) {
         const QWidget *wid = item->widget();
         if (wid && wid->isHidden()) {
@@ -177,24 +226,33 @@ int FlowLayout::doLayout(const QRect &rect, bool testOnly) const
                          : 0;
         }
 
-        const int lineRight = (y == effectiveRect.y())
-                                  ? qMax(effectiveRect.x(),
-                                         effectiveRect.right() - m_firstLineTrailingSpacing)
-                                  : effectiveRect.right();
-        int nextX = x + item->sizeHint().width() + spaceX;
+        const QSize itemSize = item->sizeHint();
+        int lineRight = (y == effectiveRect.y())
+                            ? qMax(effectiveRect.x(),
+                                   effectiveRect.right() - m_firstLineTrailingSpacing)
+                            : effectiveRect.right();
+        int nextX = x + itemSize.width() + spaceX;
         if (nextX - spaceX > lineRight && lineHeight > 0) {
+            flushLine();
             x = effectiveRect.x();
             y = y + lineHeight + spaceY;
-            nextX = x + item->sizeHint().width() + spaceX;
+            lineRight = effectiveRect.right();
+            nextX = x + itemSize.width() + spaceX;
             lineHeight = 0;
         }
 
-        if (!testOnly)
-            item->setGeometry(QRect(QPoint(x, y), item->sizeHint()));
+        if (!testOnly) {
+            if (currentLine.isEmpty()) {
+                currentLineMaxRight = lineRight;
+            }
+            currentLine.append({item, QPoint(x, y), itemSize});
+            currentLineRightEdge = x + itemSize.width();
+        }
 
         x = nextX;
-        lineHeight = qMax(lineHeight, item->sizeHint().height());
+        lineHeight = qMax(lineHeight, itemSize.height());
     }
+    flushLine();
     return y + lineHeight - rect.y() + bottom;
 }
 

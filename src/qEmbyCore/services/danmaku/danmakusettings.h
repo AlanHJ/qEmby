@@ -6,6 +6,18 @@
 #include <QList>
 #include <QString>
 
+
+struct DanmakuMatchPreferences {
+    DanmakuMatchPreferences() = default;
+    explicit DanmakuMatchPreferences(const QString &serverId);
+    bool compareSources() const { return mostComments || !preferredEndpoint.isEmpty(); }
+    QString cacheKey() const;
+
+    bool mostComments = false;
+    QString preferredEndpoint;
+    QString sourceMode;
+};
+
 class QEMBYCORE_EXPORT DanmakuSettings final
 {
 public:

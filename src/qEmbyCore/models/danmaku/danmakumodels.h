@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QDateTime>
 #include <QList>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
@@ -50,6 +51,15 @@ struct QEMBYCORE_EXPORT DanmakuProviderConfig {
     bool enabled = true;
     bool withRelated = true;
     int cacheHours = 24;
+
+    QPointer<QObject> searchLifetime;
+
+    QString cacheScope(bool forComments = false) const {
+        const auto scope = endpointId.trimmed().isEmpty() ? baseUrl.trimmed().toLower() : endpointId.trimmed();
+        if (forComments && provider == QLatin1String("dandanplay"))
+            return QStringLiteral("%1|withRelated=%2").arg(scope).arg(withRelated ? 1 : 0);
+        return scope;
+    }
 };
 Q_DECLARE_METATYPE(DanmakuProviderConfig)
 
@@ -61,6 +71,16 @@ struct QEMBYCORE_EXPORT DanmakuMediaContext {
     QString title;
     QString originalTitle;
     QString seriesName;
+    QString seriesId;
+    QString userId;
+    QString seriesTmdbId;
+    QString episodeTmdbId;
+    QString seriesOriginalTitle;
+    int seriesProductionYear = 0;
+    int partNumber = -1;
+    int absoluteEpisodeNumber = -1;
+    bool seriesLookup = false;
+    int seriesLookupTimeoutMs = 1500;
     int productionYear = 0;
     int seasonNumber = -1;
     int episodeNumber = -1;
@@ -89,6 +109,8 @@ struct QEMBYCORE_EXPORT DanmakuMediaContext {
 
     QString displayTitle() const {
         if (isEpisode() && !seriesName.isEmpty()) {
+            if (episodeNumber <= 0) return seriesName;
+            if (seasonNumber < 0) return QStringLiteral("%1 E%2").arg(seriesName).arg(episodeNumber);
             return QStringLiteral("%1 S%2E%3")
                 .arg(seriesName)
                 .arg(seasonNumber, 2, 10, QChar('0'))
@@ -105,6 +127,17 @@ struct QEMBYCORE_EXPORT DanmakuMatchCandidate {
     QString endpointId;
     QString endpointName;
     QString targetId;
+    QString workId;
+    int partNumber = -1;
+    bool inferredEpisode = false;
+
+    bool plausible = false;
+    bool commentsCached = false;
+    bool confirmedEmpty = false;
+    double titleSimilarity = 0.0;
+    QString selectionKey;
+    QString workKey;
+    int workYear = 0;
     QString title;
     QString subtitle;
     int seasonNumber = -1;
@@ -113,6 +146,10 @@ struct QEMBYCORE_EXPORT DanmakuMatchCandidate {
     double score = 0.0;
     QString matchReason;
     int commentCount = 0;
+
+    bool isSeriesMatch() const {
+        return matchReason == QLatin1String("series");
+    }
 
     bool isHashMatch() const {
         return matchReason.compare(QStringLiteral("hash"),
@@ -192,6 +229,8 @@ struct QEMBYCORE_EXPORT DanmakuLoadResult {
     QString sourceServerName;
     QString sourceTitle;
     bool needManualMatch = false;
+    int retryAfterSeconds = 0;
+    bool emptyResponse = false;
     QList<DanmakuComment> comments;
     DanmakuMatchResult matchResult;
 

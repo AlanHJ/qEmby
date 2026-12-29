@@ -37,7 +37,7 @@ QEmbyCore::QEmbyCore(QObject *parent)
     m_adminService = new AdminService(m_serverManager, this);
 
     
-    m_danmakuService = new DanmakuService(m_networkManager, m_serverManager, this);
+    m_danmakuService = new DanmakuService(m_networkManager, m_serverManager, this, m_mediaService);
 
     
     m_introDBService = new IntroDBService(m_networkManager, this);

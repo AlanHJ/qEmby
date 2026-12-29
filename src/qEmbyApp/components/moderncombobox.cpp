@@ -24,6 +24,7 @@
 #include <QStylePainter>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <utility>
 
 namespace {
 
@@ -69,13 +70,19 @@ void ModernComboBox::setMaxTextWidth(int pixels) {
   updateGeometry();
 }
 
-void ModernComboBox::setPopupSurface(QWidget *surface) {
+void ModernComboBox::setPopupSurface(QWidget *surface, Density density) {
   m_popupSurface = surface;
+  m_density = density;
+  updateGeometry();
   update();
 }
 
 void ModernComboBox::setFieldPopupFontPreview(const QString &sample) {
   m_fieldPopupFontSample = sample;
+}
+
+void ModernComboBox::setBeforePopupCallback(std::function<void()> callback) {
+  m_beforePopup = std::move(callback);
 }
 
 void ModernComboBox::setItemIconPath(int index, const QString &path) {
@@ -101,28 +108,44 @@ QSize ModernComboBox::sizeHint() const {
   }
 
   
-  QFontMetrics fm(font());
+
+  const QFontMetrics fm(font());
   int maxW = 60; 
   bool hasIcon = false;
-  for (int i = 0; i < count(); ++i) {
-    maxW = qMax(maxW, fm.horizontalAdvance(itemText(i)));
-    hasIcon = hasIcon || !itemIcon(i).isNull();
+  const int itemCount = count();
+  for (int i = 0; i < itemCount; ++i) {
+    if (!hasIcon && !itemIcon(i).isNull()) {
+      hasIcon = true;
+    }
+    if (m_maxTextWidth <= 0 || maxW < m_maxTextWidth) {
+      maxW = qMax(maxW, fm.horizontalAdvance(itemText(i)));
+    }
+    if (m_maxTextWidth > 0 && maxW >= m_maxTextWidth && hasIcon) {
+      break;
+    }
   }
   
   if (m_maxTextWidth > 0) {
     maxW = qMin(maxW, m_maxTextWidth);
   }
   
-  
-  int w = maxW + 16 + 16 + kArrowWidth;
+  int w = maxW + (isCompact() ? 18 : 32) + kArrowWidth;
   if (hasIcon) w += iconSize().width() + kIconSpacing;
-  int h = QComboBox::sizeHint().height();
+
+  QStyleOptionComboBox opt;
+  initStyleOption(&opt);
+  const int contentHeight = qMax(fm.height(), hasIcon ? iconSize().height() : 0);
+  const int h = style()->sizeFromContents(QStyle::CT_ComboBox, &opt,
+                                          QSize(w, contentHeight), this).height();
   return QSize(w, h);
 }
 
 QSize ModernComboBox::minimumSizeHint() const { return sizeHint(); }
 
 void ModernComboBox::showPopup() {
+  if (m_beforePopup) {
+    m_beforePopup();
+  }
   ensurePolished();
   
   
@@ -181,7 +204,8 @@ void ModernComboBox::showFieldPopup() {
   popup->installEventFilter(this);
   auto *layout = new QVBoxLayout(popup);
   
-  layout->setContentsMargins(playerSurface ? QMargins(5, 5, 1, 5) : QMargins());
+  const auto insetMargins = isCompact() ? QMargins(4, 4, 4, 4) : QMargins(5, 5, 1, 5);
+  layout->setContentsMargins(playerSurface ? insetMargins : QMargins());
   auto *list = new QListView(popup);
   list->setObjectName(playerSurface ? QStringLiteral("playerFieldOptions")
                                    : QStringLiteral("modernComboEmbeddedList"));
@@ -192,7 +216,7 @@ void ModernComboBox::showFieldPopup() {
   list->setEditTriggers(QAbstractItemView::NoEditTriggers);
   list->setMouseTracking(true);
   list->setSelectionMode(QAbstractItemView::SingleSelection);
-  list->setUniformItemSizes(m_fieldPopupFontSample.isEmpty());
+  list->setUniformItemSizes(true);
   if (!m_fieldPopupFontSample.isEmpty()) {
     list->setItemDelegate(new FontPreviewItemDelegate(m_fieldPopupFontSample, list));
   } else {

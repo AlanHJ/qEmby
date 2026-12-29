@@ -15,8 +15,9 @@ class ModernToast : public QWidget {
     Q_PROPERTY(qreal textScale READ textScale WRITE setTextScale)
 
 public:
-    
-    static void showMessage(const QString &msg, int durationMs = 2500);
+    enum class Appearance { Application, Player };
+    static void showMessage(const QString &msg, int durationMs = 2500,
+                            Appearance appearance = Appearance::Application);
 
 protected:
     explicit ModernToast(QWidget *parent = nullptr);

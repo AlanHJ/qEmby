@@ -848,7 +848,7 @@ QCoro::Task<QList<MediaItem>> MediaService::getEpisodes(const QString &seriesId,
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("PrimaryImageAspectRatio,Overview,CanDownload"));
+        QStringLiteral("PrimaryImageAspectRatio,Overview,CanDownload,Path"));
     QString path = QString("/Shows/%1/"
                            "Episodes?SeasonId=%2&UserId=%3&Fields=%4&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1")
                        .arg(seriesId, seasonId,
@@ -870,7 +870,7 @@ QCoro::Task<QList<MediaItem>> MediaService::getNextUp(const QString &seriesId)
 {
     ensureValidProfile();
     const QString fieldQuery = appendMediaCardTooltipFields(
-        QStringLiteral("PrimaryImageAspectRatio,Overview,CanDownload"));
+        QStringLiteral("PrimaryImageAspectRatio,Overview,CanDownload,Path"));
     QString path = QString("/Shows/"
                            "NextUp?UserId=%1&Fields=%2&"
                            "EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1")
@@ -2562,13 +2562,48 @@ QCoro::Task<QList<MediaItem>> MediaService::getFavoritePeople(
 }
 
 
+QCoro::Task<MediaItem> MediaService::getSeriesDetail(QString seriesId)
+{
+    if (seriesId.isEmpty() || !m_serverManager) co_return MediaItem{};
+    const auto profile = m_serverManager->activeProfile();
+    const QString key = profile.id + QChar(u'\0') + profile.userId + QChar(u'\0') + seriesId;
+    if (auto *entry = m_seriesDetails.object(key); entry && entry->expires > QDateTime::currentDateTimeUtc())
+        co_return entry->item;
+
+    QPointer<MediaService> guard(this);
+    if (m_seriesRequests.contains(key)) {
+        auto pending = m_seriesRequests.value(key);
+        const MediaItem shared = co_await pending;
+        co_return shared;
+    }
+    QPointer<ServerManager> server(m_serverManager);
+    QPromise<MediaItem> promise;
+    promise.start();
+    m_seriesRequests.insert(key, promise.future());
+    MediaItem detail;
+    try {
+        auto item = co_await getItemDetail(seriesId);
+        if (guard && server && item.id == seriesId &&
+            server->activeProfile().id == profile.id && server->activeProfile().userId == profile.userId) {
+            detail = std::move(item);
+            guard->m_seriesDetails.insert(key, new SeriesDetail{detail, QDateTime::currentDateTimeUtc().addSecs(900)});
+        }
+    } catch (const std::exception &) {
+        qWarning() << "[MediaService] Series metadata unavailable, using episode metadata";
+    }
+    if (guard) guard->m_seriesRequests.remove(key);
+    promise.addResult(detail);
+    promise.finish();
+    co_return detail;
+}
+
 QCoro::Task<MediaItem> MediaService::getItemDetail(QString itemId)
 {
     QPointer<MediaService> guard(this);
     ensureValidProfile();
     const ServerProfile profile = m_serverManager->activeProfile();
     QString path = QString("/Users/%1/Items/"
-                           "%2?Fields=MediaStreams,MediaSources,People,Overview,Genres,"
+                           "%2?Fields=MediaStreams,MediaSources,Path,People,Overview,Genres,"
                            "ProductionYear,OfficialRating,Tags,Studios,ExternalUrls,ProviderIds,CanDownload")
                        .arg(profile.userId, itemId);
 

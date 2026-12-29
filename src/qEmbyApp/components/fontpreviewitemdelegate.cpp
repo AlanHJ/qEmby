@@ -2,6 +2,7 @@
 
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QFontMetrics>
 #include <QPainter>
 #include <QStyle>
 #include <QWidget>
@@ -12,15 +13,34 @@ FontPreviewItemDelegate::FontPreviewItemDelegate(QString sample, QObject *parent
 {
 }
 
+QSize FontPreviewItemDelegate::sizeHint(const QStyleOptionViewItem &option,
+                                        const QModelIndex &index) const
+{
+    QStyleOptionViewItem row(option);
+    initStyleOption(&row, index);
+
+
+    const int height = qMax(30, row.fontMetrics.height() + 12);
+    return QSize(row.rect.width(), height);
+}
+
 void FontPreviewItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                                     const QModelIndex &index) const
 {
-    QStyledItemDelegate::paint(painter, option, index);
-    if (!index.data(Qt::FontRole).isValid()) return;
-
     QStyleOptionViewItem row(option);
     initStyleOption(&row, index);
+
+    const QString family = index.data(FontFamilyRole).toString();
+    const bool hasPreviewFont = !family.isEmpty() || index.data(Qt::FontRole).isValid();
+    if (!family.isEmpty()) {
+        row.font.setFamily(family);
+        row.fontMetrics = QFontMetrics(row.font);
+    }
+
     const auto *style = row.widget ? row.widget->style() : QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem, &row, painter, row.widget);
+    if (!hasPreviewFont) return;
+
     const int textInset = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &row, row.widget) + 1;
     QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &row, row.widget)
                          .adjusted(textInset, 0, -textInset, 0);

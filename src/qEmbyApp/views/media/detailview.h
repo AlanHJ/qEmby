@@ -4,8 +4,11 @@
 #include "../baseview.h"
 #include "models/media/mediaitem.h"
 #include <qcorotask.h>
+#include <QPromise>
+#include <QSharedPointer>
 #include <QHash>
-#include <QSet>
+#include <QStringList>
+#include <optional>
 
 class QScrollArea;
 class QVBoxLayout;
@@ -34,6 +37,7 @@ public:
   
   
   void loadItem(QString itemId, MediaItem seedItem = {});
+  void prepareForStackLeave() override;
 
 public Q_SLOTS:
   void onMediaItemUpdated(const MediaItem &item) override;
@@ -66,6 +70,7 @@ private:
   void updateSectionSpacing();
   void updateMetaRow(const MediaItem &item,
                      const QString &leadingMeta = QString());
+  void updateMetaRowVisibility();
   QString formatRunTime(long long ticks);
   void clearLayout(QLayout *layout);
   bool shouldShowDisplayNumber(const MediaItem &item) const;
@@ -75,11 +80,15 @@ private:
   void updateDisplayNumber(const QString &number);
   void copyDisplayedNumber();
   void markManualSeriesSelection(const QString &reason);
-  void rememberSeriesSelection(const MediaItem &episode,
-                               const QString &reason = QString(),
-                               bool persist = false);
+  void rememberManualEpisode(const MediaItem &episode);
+  void refreshManualEpisodeProgress();
   void retainSelectedStreams(MediaItem &item, int index) const;
   void applySourceControls(const MediaItem &item, int sourceIndex);
+  void updateLocalPath();
+  void setLocalPathOpening(bool opening);
+  void openLocalPath(const QString &triggerSource);
+  QCoro::Task<void> openLocalPathAsync(QString targetPath, quint64 generation,
+                                       QString triggerSource);
   void applyRememberedStreams(const MediaItem &item,
                               const MediaSourceInfo &source);
   void applySeriesPlayableItemToUi(MediaItem playableItem,
@@ -91,6 +100,7 @@ private:
 
   
   
+  QCoro::Task<PlaybackInfo> requestVodPlaybackInfo(QString itemId);
   QCoro::Task<void> fetchAndApplyPlaybackInfo(QString itemId);
 
   
@@ -100,14 +110,17 @@ private:
   
   void buildTagButtons(const QStringList &genres);
   void applyCastSection(const MediaItem &item);
+  void updateCastItems(const QList<MediaItem> &people, bool fromLookup);
   QCoro::Task<void> refreshCastItems(QStringList personIds, int generation);
   void applyCollectionGalleryLayout(const QList<MediaItem> &collections);
   QCoro::Task<void> executePlay(MediaItem targetItem, long long startTicks);
   QCoro::Task<void> executePlaySeason(MediaItem seasonItem);
   QCoro::Task<void> executeExternalPlay(MediaItem targetItem, QString playerPath);
-  QCoro::Task<void> fetchSeriesNextUp(QString targetId,
-                                      bool applyToUi = true);
+  int selectedSeasonIndex() const;
+  QCoro::Task<void> refreshSeriesSections(QString targetId);
+  void applyServerEpisode(const MediaItem &episode);
   void updateSeasonSwitcher(int currentIndex);
+  void displaySeasonEpisodes(bool loading = false);
   void updateEpisodeHeaderControlsVisibility();
   void updateEpisodeJumpControl(int episodeCount);
   int episodeGalleryVisibleCardCapacity() const;
@@ -116,18 +129,24 @@ private:
   QCoro::Task<void> loadEpisodesForSeason(int idx,
                                           QString highlightEpisodeId = QString(),
                                           bool scrollToHighlight = false,
-                                          bool manualSelection = false);
+                                          std::optional<QList<MediaItem>> prefetched = std::nullopt);
 
   
   static QCoro::Task<void>
   executeFetchSecondaries(QPointer<DetailView> safeThis, QPointer<QEmbyCore> core,
                           QString targetId, QString itemType);
+  void requestSilentRefresh();
   static QCoro::Task<void> executeSilentRefresh(QPointer<DetailView> safeThis,
                                                 QPointer<QEmbyCore> core,
                                                 QString itemId);
-  static QCoro::Task<void> executeLoadImages(QPointer<DetailView> safeThis,
-                                             QEmbyCore *core, MediaItem item,
-                                             bool allowPrimaryBackdropFallback);
+  enum class HeaderImage { Poster, Backdrop, Logo };
+  struct HeaderImageState {
+    QStringList key;
+    quint64 generation = 0;
+  };
+  void loadImages(const MediaItem &item, bool allowPrimaryBackdropFallback);
+  QCoro::Task<void> loadHeaderImage(HeaderImage role, QString imageId,
+                                    QString type, QString tag, int maxWidth);
 
   
   
@@ -136,14 +155,13 @@ private:
                                                     QString cacheServerId,
                                                     QString cacheUserId);
   
-  QCoro::Task<void> prefetchItemDetail(QString itemId, QString cacheServerId,
-                                       QString cacheUserId,
-                                       QString cachedFingerprint);
+  QCoro::Task<void> prefetchItemDetail(QString itemId, QString cachedFingerprint);
   
   
   
   void maybeFlushDeferredUpdate(const QString &itemId);
-  void executeDeferredUpdate(MediaItem item, bool isSilentRefresh = false);
+  enum class DetailUpdate { Initial, Cached, Revalidated };
+  void executeDeferredUpdate(MediaItem item, DetailUpdate update = DetailUpdate::Initial);
   void startSecondaryFetches(const QString &targetId,
                              const QString &detectedType);
   void applyCachedSecondaryData(const QString &targetId,
@@ -151,9 +169,6 @@ private:
   void applyRelatedSections(bool requestsFinished);
   void finishFailedDetailLoad();
   void persistDetailCacheSnapshot(const QString &reason = QString());
-
-  QCoro::Task<void> switchToSeason(int idx,
-                                   bool manualSelection = false);
 
   
   QString m_currentItemId;
@@ -170,6 +185,12 @@ private:
   bool m_skipNextSilentRefresh = false;
   
   bool m_skipSilentRefresh = false;
+  bool m_silentRefreshRunning = false;
+  bool m_silentRefreshPending = false;
+  quint64 m_loadGeneration = 0;
+  quint64 m_detailRequestGeneration = 0;
+  quint64 m_seriesRequestGeneration = 0;
+  quint64 m_episodeRequestGeneration = 0;
   
   
   QString m_pendingDeferredFetchId;
@@ -181,7 +202,6 @@ private:
   bool m_detailLoadFailed = false;
   QString m_detailCacheServerId;
   QString m_detailCacheUserId;
-  QString m_cachedDetailFingerprint;
   QString m_cachedSectionsFingerprint;
   MediaItem m_cachedSeriesPlayableItem;
   QList<MediaItem> m_cachedSeriesSeasons;
@@ -201,14 +221,19 @@ private:
   int m_cachedSeasonIndex = -1;
   int m_manualSelectedSeasonIndex = -1;
   bool m_hasManualSeriesSelection = false;
+  quint64 m_manualSelectionGeneration = 0;
   bool m_hasCachedSeriesPlayableItem = false;
   bool m_hasCachedSeriesSeasons = false;
   bool m_hasCachedSeasonEpisodes = false;
-  bool m_appliedCachedSeriesSeasonsToUi = false;
-  bool m_appliedCachedSeasonEpisodesToUi = false;
-  QString m_appliedCastFingerprint;
-  QHash<QString, MediaItem> m_castItems;
-  QSet<QString> m_loadedCastItemIds;
+  bool m_seasonsDisplayed = false;
+  QString m_displayedSeasonId;
+  struct CastEntry {
+    MediaItem item;
+    QString creditImageTag;
+    bool hydrated = false;
+  };
+  QStringList m_appliedCastFingerprint;
+  QHash<QString, CastEntry> m_castItems;
   int m_castGeneration = 0;
   QString m_appliedSeriesPlayableFingerprint;
 
@@ -218,11 +243,16 @@ private:
   QString m_appliedSourcesFingerprint;
   QString m_appliedStreamsFingerprint;
   int m_playbackInfoGeneration = 0;
+  QString m_pendingPlaybackItemId;
+  QSharedPointer<QPromise<PlaybackInfo>> m_pendingPlaybackInfo;
 
   
   
   
   QString m_appliedBottomInfoFingerprint;
+  QString m_mappedLocalPath;
+  bool m_openingLocalPath = false;
+  quint64 m_localPathGeneration = 0;
 
   
   QScrollArea *m_mainScrollArea;
@@ -232,8 +262,9 @@ private:
   QLabel *m_logoLabel;
   QLabel *m_posterLabel;
   QGraphicsDropShadowEffect *m_posterShadow = nullptr; 
-  QStringList m_headerImageKey;
-  int m_headerImageGeneration = 0;
+  QHash<HeaderImage, HeaderImageState> m_headerImages;
+  quint64 m_headerImageGeneration = 0;
+  qint64 m_presentedPosterKey = 0;
   QPixmap m_currentPosterPix;
   QPixmap m_currentBackdropPix;
 
@@ -243,6 +274,7 @@ private:
   QLabel *m_ratingStarLabel;
   QLabel *m_metaLabel;
   QPushButton *m_numberButton;
+  QPushButton *m_localPathButton = nullptr;
   QLabel *m_taglineLabel;
   QLabel *m_overviewLabel;
 
@@ -271,6 +303,7 @@ private:
   QIntValidator *m_episodeJumpValidator = nullptr;
   int m_episodeTileWidth = 0;
   QList<MediaItem> m_seriesSeasons; 
+  QStringList m_seasonMenuTitles;
   QList<MediaItem> m_currentSeasonEpisodes; 
   int m_currentSeasonIndex = 0;     
 

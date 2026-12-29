@@ -8,23 +8,157 @@
 #include "../../managers/updatemanager.h"
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QSizePolicy>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QVector>
+#include <QtMath>
 
 namespace
 {
+
+constexpr int kThanksAvatarSize = 26;
+constexpr int kThanksPanelMaxWidth = 560;
 
 struct ThanksEntry
 {
     QString name;
     QString contribution;
     QString initials;
+    QString profileUrl;
+    QString avatarPath;
+};
+
+QPixmap createCircularAvatarPixmap(const QString &resourcePath, int logicalSize, qreal dpr)
+{
+    if (resourcePath.isEmpty() || logicalSize <= 0)
+    {
+        return {};
+    }
+
+    const QPixmap source(resourcePath);
+    if (source.isNull())
+    {
+        return {};
+    }
+
+    const qreal effectiveDpr = qMax<qreal>(dpr, 2.0);
+    const int pixelSize = qCeil(logicalSize * effectiveDpr);
+    const QSize targetPixelSize(pixelSize, pixelSize);
+    const QPixmap scaled =
+        source.scaled(targetPixelSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const QRect sourceRect((scaled.width() - pixelSize) / 2,
+                           (scaled.height() - pixelSize) / 2,
+                           pixelSize,
+                           pixelSize);
+
+    QPixmap result(targetPixelSize);
+    result.fill(Qt::transparent);
+
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    QPainterPath clipPath;
+    clipPath.addEllipse(QRectF(0.0, 0.0, pixelSize, pixelSize));
+    painter.setClipPath(clipPath);
+    painter.drawPixmap(QRect(0, 0, pixelSize, pixelSize), scaled, sourceRect);
+    painter.setClipping(false);
+    const qreal ringWidth = qMax<qreal>(1.0, effectiveDpr * 0.6);
+    painter.setPen(QPen(QColor(148, 163, 184, 76), ringWidth));
+    painter.setBrush(Qt::NoBrush);
+    const qreal inset = ringWidth * 0.5;
+    painter.drawEllipse(QRectF(inset, inset, pixelSize - ringWidth, pixelSize - ringWidth));
+    painter.end();
+
+    result.setDevicePixelRatio(effectiveDpr);
+    return result;
+}
+
+class ThanksCardsWidget : public QWidget
+{
+public:
+    explicit ThanksCardsWidget(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+    }
+
+    bool hasHeightForWidth() const override
+    {
+        return layout() && layout()->hasHeightForWidth();
+    }
+
+    int heightForWidth(int width) const override
+    {
+        if (const QLayout *l = layout(); l && l->hasHeightForWidth())
+        {
+            return l->heightForWidth(width);
+        }
+        return QWidget::heightForWidth(width);
+    }
+
+    QSize sizeHint() const override
+    {
+        const auto *flow = dynamic_cast<const FlowLayout *>(layout());
+        if (!flow || flow->count() == 0)
+        {
+            return QWidget::sizeHint();
+        }
+
+        const int hSpace = qMax(0, flow->horizontalSpacing());
+        const QMargins margins = flow->contentsMargins();
+        int singleLineWidth = margins.left() + margins.right();
+        int visibleCount = 0;
+        for (int i = 0; i < flow->count(); ++i)
+        {
+            const QLayoutItem *item = flow->itemAt(i);
+            if (!item)
+            {
+                continue;
+            }
+            if (const QWidget *w = item->widget(); w && w->isHidden())
+            {
+                continue;
+            }
+            if (visibleCount > 0)
+            {
+                singleLineWidth += hSpace;
+            }
+            singleLineWidth += item->sizeHint().width();
+            ++visibleCount;
+        }
+
+        const int preferredWidth =
+            qMax(flow->minimumSize().width(), qMin(singleLineWidth, kThanksPanelMaxWidth));
+        const int effectiveWidth =
+            (width() > 0) ? qMin(width(), kThanksPanelMaxWidth) : preferredWidth;
+        return QSize(preferredWidth, flow->heightForWidth(effectiveWidth));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        if (const QLayout *l = layout(); l && l->hasHeightForWidth() && width() > 0)
+        {
+            const int neededHeight = l->heightForWidth(width());
+            if (minimumHeight() != neededHeight)
+            {
+                setMinimumHeight(neededHeight);
+                updateGeometry();
+            }
+        }
+    }
 };
 
 } 
@@ -160,6 +294,36 @@ bool PageAbout::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
     }
+
+    if (auto *widget = qobject_cast<QWidget *>(watched))
+    {
+        const QString profileUrl = widget->property("profileUrl").toString();
+        if (!profileUrl.isEmpty())
+        {
+            if (event->type() == QEvent::MouseButtonPress)
+            {
+                const auto *mouseEvent = static_cast<QMouseEvent *>(event);
+                if (mouseEvent->button() == Qt::LeftButton)
+                {
+                    widget->setProperty("thanksPressed", true);
+                    return true;
+                }
+            }
+            else if (event->type() == QEvent::MouseButtonRelease)
+            {
+                const auto *mouseEvent = static_cast<QMouseEvent *>(event);
+                const bool wasPressed = widget->property("thanksPressed").toBool();
+                widget->setProperty("thanksPressed", false);
+                if (wasPressed && mouseEvent->button() == Qt::LeftButton &&
+                    widget->rect().contains(mouseEvent->position().toPoint()))
+                {
+                    QDesktopServices::openUrl(QUrl(profileUrl));
+                    return true;
+                }
+            }
+        }
+    }
+
     return SettingsPageBase::eventFilter(watched, event);
 }
 
@@ -194,25 +358,52 @@ QWidget *PageAbout::createAcknowledgementsPanel()
     thanksSubtitle->setObjectName("AboutThanksSubtitle");
     thanksLayout->addWidget(thanksSubtitle);
 
-    auto *cardsWidget = new QWidget(thanksPanel);
+    auto *cardsWidget = new ThanksCardsWidget(thanksPanel);
     cardsWidget->setObjectName("AboutThanksCards");
-    auto *cardsLayout = new FlowLayout(cardsWidget, 0, 6, 6);
+    auto *cardsLayout = new FlowLayout(cardsWidget, 0, 8, 8);
+    cardsLayout->setHorizontalAlignment(Qt::AlignHCenter);
 
     const QVector<ThanksEntry> thanksEntries = {
-        {QStringLiteral("Arkoth79"), tr("French translation"), QStringLiteral("A")},
+        {QStringLiteral("Arkoth79"), tr("French translation"), QStringLiteral("A"),
+         QStringLiteral("https://github.com/Arkoth79"), QString()},
+        {QStringLiteral("RainThings"), tr("D3D11 zero-copy & Anime4K"), QStringLiteral("R"),
+         QStringLiteral("https://github.com/RainThings"),
+         QStringLiteral(":/images/contributors/rainthings.jpg")},
     };
     for (const auto &entry : thanksEntries)
     {
         auto *card = new QFrame(cardsWidget);
         card->setObjectName("AboutThanksCard");
-        auto *cardLayout = new QHBoxLayout(card);
-        cardLayout->setContentsMargins(5, 3, 8, 3);
-        cardLayout->setSpacing(6);
+        card->setAttribute(Qt::WA_StyledBackground, true);
+        if (!entry.profileUrl.isEmpty())
+        {
+            card->setAttribute(Qt::WA_Hover, true);
+            card->setCursor(Qt::PointingHandCursor);
+            card->setToolTip(entry.profileUrl);
+            card->setProperty("profileUrl", entry.profileUrl);
+            card->installEventFilter(this);
+        }
 
-        auto *avatarLabel = new QLabel(entry.initials, card);
-        avatarLabel->setFixedSize(22, 22);
+        auto *cardLayout = new QHBoxLayout(card);
+        cardLayout->setContentsMargins(6, 4, 10, 4);
+        cardLayout->setSpacing(8);
+
+        auto *avatarLabel = new QLabel(card);
+        avatarLabel->setFixedSize(kThanksAvatarSize, kThanksAvatarSize);
         avatarLabel->setAlignment(Qt::AlignCenter);
+        const QPixmap avatarPixmap =
+            createCircularAvatarPixmap(entry.avatarPath, kThanksAvatarSize, devicePixelRatioF());
+        if (!avatarPixmap.isNull())
+        {
+            avatarLabel->setProperty("hasAvatarImage", true);
+            avatarLabel->setPixmap(avatarPixmap);
+        }
+        else
+        {
+            avatarLabel->setText(entry.initials);
+        }
         avatarLabel->setObjectName("AboutThanksAvatar");
+        avatarLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         cardLayout->addWidget(avatarLabel, 0, Qt::AlignVCenter);
 
         auto *textLayout = new QVBoxLayout();
@@ -221,17 +412,19 @@ QWidget *PageAbout::createAcknowledgementsPanel()
 
         auto *nameLabel = new QLabel(entry.name, card);
         nameLabel->setObjectName("AboutThanksName");
+        nameLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         textLayout->addWidget(nameLabel);
 
         auto *roleLabel = new QLabel(entry.contribution, card);
         roleLabel->setObjectName("AboutThanksRole");
+        roleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         textLayout->addWidget(roleLabel);
 
         cardLayout->addLayout(textLayout);
         cardsLayout->addWidget(card);
     }
 
-    thanksLayout->addWidget(cardsWidget, 0, Qt::AlignCenter);
+    thanksLayout->addWidget(cardsWidget);
     return thanksPanel;
 }
 

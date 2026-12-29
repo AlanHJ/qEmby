@@ -119,7 +119,7 @@ QEmbyPluginPlayback::Session *PlaybackPluginUtils::create(const QEmbyPluginPlayb
         [] { return ConfigStore::instance()->get<bool>(ConfigKeys::PlayerHideSubtitles, false); },
         std::move(notice),
         PlayerAudioUtils::capture,
-        PluginSettingsUtils::widgets()
+        PluginSettingsUtils::playbackWidgets()
     };
     Session *session = nullptr;
     try {

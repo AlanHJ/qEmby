@@ -2,11 +2,36 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QRegularExpression>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace HttpRangeUtils {
+namespace {
+QMutex tailMutex;
+QElapsedTimer tailAge;
+TailHint lastTail;
+}
+
+void rememberTail(TailHint hint)
+{
+    QMutexLocker lock(&tailMutex);
+    lastTail = std::move(hint);
+    tailAge.start();
+}
+
+std::optional<TailHint> recentTail(const QString &headKey)
+{
+    QMutexLocker lock(&tailMutex);
+    if (!tailAge.isValid() || tailAge.hasExpired(30000) || lastTail.headKey != headKey)
+        return std::nullopt;
+    return lastTail;
+}
+
 std::optional<Range> requestRange(const QByteArray &value)
 {
     if (value.isEmpty()) return Range{};

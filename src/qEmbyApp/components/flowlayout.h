@@ -26,6 +26,8 @@ public:
     void setGeometry(const QRect &rect) override;
     void setFirstLineTrailingSpacing(int spacing);
     int firstLineTrailingSpacing() const;
+    void setHorizontalAlignment(Qt::Alignment alignment);
+    Qt::Alignment horizontalAlignment() const;
     QSize sizeHint() const override;
     QLayoutItem *takeAt(int index) override;
 
@@ -38,6 +40,7 @@ private:
     int m_hSpace;
     int m_vSpace;
     int m_firstLineTrailingSpacing = 0;
+    Qt::Alignment m_hAlignment = Qt::AlignLeft;
 };
 
 #endif 

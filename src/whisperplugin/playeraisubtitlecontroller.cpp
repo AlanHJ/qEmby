@@ -829,11 +829,15 @@ void PlayerAiSubtitleController::showFloatingSettings()
     scroll->setObjectName(QStringLiteral("playerDialogScroll"));
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
     scroll->viewport()->setObjectName(QStringLiteral("playerDialogViewport"));
+    scroll->viewport()->setAutoFillBackground(false);
     auto *body = new QWidget(scroll->viewport());
     body->setObjectName(QStringLiteral("playerDialogBody"));
+    body->setAutoFillBackground(false);
     auto *layout = new QVBoxLayout(body);
-    layout->setContentsMargins(0, 0, 4, 0);
+    layout->setContentsMargins(0, 0, 0, 0);
     SubtitlePlaybackSettings::Actions actions;
     actions.preview = [this] {
         m_previewingAppearance = true;
@@ -849,12 +853,17 @@ void PlayerAiSubtitleController::showFloatingSettings()
     });
     if (auto *screen = m_floatingWindow->screen()) {
         const auto area = screen->availableGeometry();
+        const QMargins frameMargins = dialog->contentsMargins();
         dialog->ensurePolished();
-        dialog->resize(qMin(570, area.width()), qMin(dialog->sizeHint().height(), area.height()));
+        const int targetWidth = qMin(570 + frameMargins.left() + frameMargins.right(), area.width());
+        const int targetHeight = qMin(dialog->sizeHint().height(), area.height());
+        dialog->resize(targetWidth, targetHeight);
         const auto floating = m_floatingWindow->frameGeometry();
-        const int x = qBound(area.left(), floating.right() - dialog->width() + 1,
+        const int x = qBound(area.left(),
+                             floating.right() - dialog->width() + frameMargins.right() + 1,
                              qMax(area.left(), area.right() - dialog->width() + 1));
-        const int y = qBound(area.top(), floating.top() - dialog->height() - 8,
+        const int y = qBound(area.top(),
+                             floating.top() - dialog->height() + frameMargins.bottom() - 8,
                              qMax(area.top(), area.bottom() - dialog->height() + 1));
         dialog->move(x, y);
     }

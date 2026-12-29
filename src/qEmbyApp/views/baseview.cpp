@@ -137,7 +137,8 @@ bool BaseView::isJellyfinServer() const
     return profile.isValid() && profile.type == ServerProfile::Jellyfin;
 }
 
-QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item, quint64 intent)
+QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item, quint64 intent,
+                                                     bool internalQuickPlay)
 {
     if (!m_core || !m_core->mediaService()) {
         co_return {};
@@ -194,10 +195,23 @@ QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item, quint64 int
 
     const bool videoCard = detail.type == QLatin1String("Movie") ||
                            detail.type == QLatin1String("Episode");
+    const bool allowMappedUnprobedSource = internalQuickPlay &&
+        PlaybackManager::instance()->prefersMappedInternalDirectPlay();
     if (videoCard) {
-        const bool hit = PlaybackManager::instance()->applyCachedSource(detail);
+        const bool hit = PlaybackManager::instance()->applyCachedSource(detail, allowMappedUnprobedSource);
         qDebug() << "[QuickPlay] target intent=" << intent << "ms=" << stage.restart()
                  << "cacheHit=" << hit << "sources=" << detail.mediaSources.size();
+        if (!hit && internalQuickPlay && detail.mediaSources.size() <= 1 &&
+            !MediaSourcePreferenceUtils::hasReadySingleSource(detail.mediaSources)) {
+            const bool cached = co_await PlaybackManager::instance()->awaitInFlightPrefetch(detail.id);
+            if (!isCurrent())
+                co_return {};
+            if (cached && PlaybackManager::instance()->applyCachedSource(detail, allowMappedUnprobedSource)) {
+                qDebug() << "[QuickPlay] Reused in-flight hover prefetch"
+                         << "| intent=" << intent << "| ms=" << stage.restart()
+                         << "| sources=" << detail.mediaSources.size();
+            }
+        }
     }
     
     if (!videoCard && detail.mediaSources.isEmpty()) {
@@ -208,11 +222,46 @@ QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item, quint64 int
 
     
     const bool live = detail.type == QLatin1String("TvChannel");
+    const QString mappingRules = allowMappedUnprobedSource
+        ? ConfigStore::instance()->get<QString>(ConfigKeys::ExtPlayerUrlReplace)
+        : QString();
+    const bool canUseMappedFastPath = !live && allowMappedUnprobedSource &&
+                                      !mappingRules.trimmed().isEmpty();
+    bool fetchedReadOnlyDetail = false;
+    if (videoCard && canUseMappedFastPath && detail.mediaSources.isEmpty()) {
+        try {
+            const MediaItem fetched = co_await service->getItemDetail(detail.id);
+            if (!isCurrent())
+                co_return {};
+            if (fetched.id == detail.id) {
+                detail = fetched;
+                fetchedReadOnlyDetail = true;
+            }
+            qDebug() << "[QuickPlay] Read-only detail lookup for mapped direct play"
+                     << "| intent=" << intent << "| ms=" << stage.restart()
+                     << "| sources=" << detail.mediaSources.size();
+        } catch (const std::exception&) {
+            if (!isCurrent())
+                co_return {};
+            qWarning() << "[BaseView] Read-only detail lookup failed before PlaybackInfo"
+                       << "| intent=" << intent;
+        }
+    }
+
     const int sourceCount = detail.mediaSources.size();
     if (!videoCard && !live && sourceCount <= 1)
         co_return detail;
-    if (!live && MediaSourcePreferenceUtils::hasReadySingleSource(detail.mediaSources))
+    if (!live && !fetchedReadOnlyDetail &&
+        MediaSourcePreferenceUtils::hasReadySingleSource(detail.mediaSources))
         co_return detail;
+    if (canUseMappedFastPath &&
+        MediaSourcePreferenceUtils::hasMappedSingleSource(detail, mappingRules)) {
+        qInfo() << "[QuickPlay] Skipping PlaybackInfo for mapped single source"
+                << "| intent=" << intent << "| itemId=" << detail.id
+                << "| hasAudioTracks="
+                << MediaSourcePreferenceUtils::hasAudioTracks(detail.mediaSources.first());
+        co_return detail;
+    }
 
     PlaybackInfo info;
     try {
@@ -235,8 +284,9 @@ QCoro::Task<MediaItem> BaseView::resolvePlaybackItem(MediaItem item, quint64 int
             return source.id.isEmpty();
         });
     }
-    const bool needsDetail = videoCard && !MediaSourcePreferenceUtils::completeAudioTracks(
+    const bool tracksComplete = !videoCard || MediaSourcePreferenceUtils::completeAudioTracks(
         info.mediaSources, detail.mediaSources);
+    const bool needsDetail = !tracksComplete && !fetchedReadOnlyDetail;
     if (needsDetail) {
         try {
             const MediaItem fallback = co_await service->getItemDetail(detail.id);
@@ -349,7 +399,7 @@ QCoro::Task<void> BaseView::executePlay(MediaItem item)
     QPointer<PlaybackManager> manager(PlaybackManager::instance());
     const quint64 intent = manager->beginVideoIntent();
     
-    auto lookup = resolvePlaybackItem(item, intent);
+    auto lookup = resolvePlaybackItem(item, intent, !manager->prefersExternalQuickPlay());
     const bool embedded = (item.type == "Movie" || item.type == "Episode" || item.type == "Series") &&
                           manager->prepareEmbeddedCard(intent, item, elapsed);
     const auto cancelIntent = qScopeGuard([intent, embedded]() {
@@ -875,7 +925,8 @@ QCoro::Task<void> BaseView::executeEditMetadata(MediaItem item)
             co_return;
         }
 
-        LibraryMetadataEditDialog dialog(itemData, safeThis.data());
+        LibraryMetadataEditDialog dialog(itemData, safeThis.data(),
+                                         adminService.data());
         if (dialog.exec() != QDialog::Accepted) {
             co_return;
         }

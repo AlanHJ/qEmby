@@ -27,6 +27,7 @@ constexpr qint64 kSocketQueuedBytesHighWater = 4 * 1024 * 1024;
 constexpr qint64 kStaticVideoQueueBytes = 512 * 1024;
 constexpr qint64 kLookAheadBytes = 4 * HttpRangeUtils::BlockBytes;
 constexpr int kStaticVideoSendBufferBytes = 256 * 1024;
+constexpr int kAlternatingReadBufferBytes = 64 * 1024;
 constexpr qint64 kRelayPumpChunkBytes = 256 * 1024;
 
 bool canWriteToSocket(QTcpSocket *socket)
@@ -41,6 +42,8 @@ MpvHttpStreamRelay::MpvHttpStreamRelay(QObject *parent)
       m_speedTimer(new QTimer(this))
 {
     m_cache = new HttpRangeCache(m_network, this);
+    connect(m_cache, &HttpRangeCache::previewThrottledChanged,
+            this, &MpvHttpStreamRelay::previewThrottledChanged);
     connect(m_cache, &HttpRangeCache::upstreamBytes, this, &MpvHttpStreamRelay::recordRelayedBytes);
     connect(m_cache, &HttpRangeCache::blockChanged, this, [this](const QString &key) {
         const auto sockets = m_connections.keys();
@@ -186,6 +189,9 @@ void MpvHttpStreamRelay::stop()
     m_playlistUrls.clear();
     m_trustedTlsOrigin.clear();
     m_ignoreSslErrors = false;
+    if (m_sharedCacheEnabled && m_openingTail)
+        HttpRangeUtils::rememberTail(*m_openingTail);
+    m_openingTail.reset();
     m_staticVideo = false;
     m_openingSeekPending = false;
     m_continuousReadRejected = false;
@@ -368,23 +374,46 @@ void MpvHttpStreamRelay::processRequest(QTcpSocket *socket, const QByteArray &re
         
         
         
+        if (m_openingSeekPending && !it->preview && range->first == 0 && range->last < 0 &&
+            !request.hasRawHeader("If-Range") &&
+            HttpRangeUtils::freshnessSeconds(request.rawHeader("Cache-Control"), {}) > 0) {
+            const auto hint = HttpRangeUtils::recentTail(HttpRangeUtils::blockKey(request, 0));
+            if (hint) {
+                qDebug() << "[MpvHttpStreamRelay] Replay index prefetch | bytes:" << hint->total - hint->firstBlock;
+
+
+                const auto first = hint->firstBlock;
+                m_cache->prefetch(HttpRangeUtils::blockKey(request, first), request, first, hint->total - 1);
+                const auto second = first + HttpRangeUtils::BlockBytes;
+                if (second < hint->total)
+                    m_cache->prefetch(HttpRangeUtils::blockKey(request, second), request, second, hint->total - 1);
+            }
+        }
+
+
+
         if (m_staticVideo && !it->preview && range->first > 0 && !m_continuousReadRejected &&
             !request.hasRawHeader("If-Range")) {
             const bool opening = m_openingSeekPending;
             m_openingSeekPending = false;
             const auto headKey = opening ? HttpRangeUtils::blockKey(request, 0) : QString();
             const auto head = opening ? m_cache->block(headKey) : nullptr;
-            const bool indexSeek = head && !head->complete && range->first >= kLookAheadBytes &&
-                                   range->first < head->total;
+            const bool distantOpening = head && range->first >= kLookAheadBytes &&
+                                        range->first < head->total;
             const auto first = range->first / HttpRangeUtils::BlockBytes * HttpRangeUtils::BlockBytes;
-            const bool slowMiss = m_cache->prefersContinuousRead() &&
-                                  !m_cache->block(HttpRangeUtils::blockKey(request, first));
-            if (indexSeek || slowMiss) {
-                qInfo() << (indexSeek ? "[MpvHttpStreamRelay] Opening seek passthrough"
-                                      : "[MpvHttpStreamRelay] Adaptive seek passthrough")
+
+
+            if (distantOpening && range->last < 0 && head->total - range->first <= kLookAheadBytes)
+                m_openingTail = HttpRangeUtils::TailHint{headKey, first, head->total};
+            if (!distantOpening) m_cache->recordPlaybackOffset(range->first);
+            const bool probe = distantOpening && !head->complete;
+            const bool continuous = m_cache->prefersContinuousRead();
+            if ((probe || continuous) && !m_cache->block(HttpRangeUtils::blockKey(request, first))) {
+                qInfo() << (probe ? "[MpvHttpStreamRelay] Opening seek passthrough"
+                                 : "[MpvHttpStreamRelay] Adaptive seek passthrough")
                         << "| offset:" << range->first << "| requestId:" << it->requestId;
-                if (slowMiss) m_cache->prioritizeSeek();
-                else m_cache->cancelDetachedFill(headKey);
+
+                if (!probe) m_cache->prioritizeSeek();
                 it->seekFallback = request;
                 it->seekTimer.start();
                 it->request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
@@ -546,7 +575,9 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
     if (it == m_connections.end() || !it->cached) return;
     if (!canWriteToSocket(socket)) { closeConnection(socket); return; }
     
-    const qint64 queueLimit = m_staticVideo ? kStaticVideoQueueBytes : kSocketQueuedBytesHighWater;
+    const bool alternating = m_staticVideo && !it->preview && m_cache->alternatingReads();
+    const qint64 queueLimit = alternating ? kAlternatingReadBufferBytes :
+        (m_staticVideo ? kStaticVideoQueueBytes : kSocketQueuedBytesHighWater);
     while (socket->bytesToWrite() < queueLimit) {
         if (it->blockKey.isEmpty()) {
             const qint64 first = it->offset / HttpRangeUtils::BlockBytes * HttpRangeUtils::BlockBytes;
@@ -587,7 +618,8 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
             if (block->validator.isEmpty()) response += "Cache-Control: no-store\r\n";
             response += "Connection: close\r\n\r\n";
             if (m_staticVideo) {
-                socket->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption, kStaticVideoSendBufferBytes);
+                socket->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption,
+                                        alternating ? kAlternatingReadBufferBytes : kStaticVideoSendBufferBytes);
             }
             if (socket->write(response) < 0) { closeConnection(socket); return; }
             it->headersSent = true;
@@ -605,8 +637,9 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
             it->offset += written;
             if (written == 0) return;
             const qint64 nextBlock = block->last + 1;
+            const bool seeking = m_cache->seeking() && block->first > 0;
             if (m_staticVideo && !it->preview && nextBlock <= it->responseEnd &&
-                it->offset >= block->first + HttpRangeUtils::BlockBytes / 2) {
+                (seeking || it->offset >= block->first + HttpRangeUtils::BlockBytes / 2)) {
                 auto request = it->request;
                 if (!it->validator.isEmpty()) request.setRawHeader("If-Range", it->validator);
                 
@@ -619,6 +652,12 @@ void MpvHttpStreamRelay::pumpCachedToSocket(QTcpSocket *socket)
                 
                 const qint64 end = nextBlock + qMin(it->responseEnd - nextBlock, kLookAheadBytes - 1);
                 m_cache->prefetch(it->prefetchKey, request, nextBlock, end);
+
+
+                if (seeking && !alternating && end - nextBlock >= HttpRangeUtils::BlockBytes) {
+                    const auto second = nextBlock + HttpRangeUtils::BlockBytes;
+                    m_cache->prefetch(HttpRangeUtils::blockKey(request, second), request, second, end);
+                }
             }
         }
         if (it->offset > it->responseEnd) {

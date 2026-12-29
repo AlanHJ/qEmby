@@ -9,6 +9,8 @@ class DandanplayProvider
 public:
     explicit DandanplayProvider(NetworkManager *networkManager);
 
+    bool canSearch(const DanmakuProviderConfig &config) const;
+
     QCoro::Task<DanmakuMediaContext> enrichMediaFingerprint(
         DanmakuMediaContext context) const;
 
@@ -22,7 +24,7 @@ public:
         DanmakuProviderConfig config) const;
 
 private:
-    NetworkManager *m_networkManager;
+    QPointer<NetworkManager> m_networkManager;
 };
 
 #endif 

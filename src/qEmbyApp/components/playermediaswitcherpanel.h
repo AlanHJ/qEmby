@@ -10,7 +10,6 @@
 class QLabel;
 class QHBoxLayout;
 class QPushButton;
-class QTimer;
 class HorizontalListViewGallery;
 class QEmbyCore;
 class QWidget;
@@ -42,8 +41,6 @@ Q_SIGNALS:
 
 protected:
     bool event(QEvent *event) override;
-    void showEvent(QShowEvent *event) override;
-    void hideEvent(QHideEvent *event) override;
 
 private Q_SLOTS:
     void onSeasonItemClicked(const MediaItem &season);
@@ -69,8 +66,6 @@ private:
     QLabel *m_episodesLabel = nullptr;
     QHBoxLayout *m_statusLayout = nullptr;
     QWidget *m_spinnerWidget = nullptr;
-    QTimer *m_spinnerTimer = nullptr;
-    qreal m_spinnerAngle = 0.0;
     HorizontalListViewGallery *m_movieGallery = nullptr;
     HorizontalListViewGallery *m_partsGallery = nullptr;
     HorizontalListViewGallery *m_seasonGallery = nullptr;

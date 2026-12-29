@@ -114,7 +114,12 @@ HomeView::HomeView(QEmbyCore *core, QWidget *parent) : QWidget(parent), m_core(c
             this, &HomeView::prepareEmbeddedPlayer);
     connect(PlaybackManager::instance(), &PlaybackManager::requestEmbeddedPlay, this,
             [this](const QString &id, const QString &title, const QString &url, long long ticks,
-                   const QVariant &extraData) { pushView(createPlayerView(id, title, url, ticks, extraData)); });
+                   const QVariant &extraData) {
+                const auto intent = PlaybackManager::instance()->videoIntent();
+                auto *view = pushPlayerView(id, title);
+                if (activePlayerView() == view && PlaybackManager::instance()->isCurrentVideoIntent(intent))
+                    view->playMedia(id, title, url, ticks, extraData);
+            });
 
     
     
@@ -154,7 +159,7 @@ PlayerView *HomeView::activePlayerView() const
         return nullptr;
     }
 
-    QWidget *current = m_contentSwitcher->currentWidget();
+    QWidget *current = m_contentSwitcher->destinationWidget();
     if (current && current->property("routeType").toString() == "PlayerView")
     {
         return qobject_cast<PlayerView *>(current);
@@ -560,14 +565,13 @@ QWidget *HomeView::createSeasonView(const QString &seriesId, const QString &seas
     return view;
 }
 
-PlayerView *HomeView::createPlayerShell(const QString &mediaId, const QString &title)
+PlayerView *HomeView::pushPlayerView(const QString &mediaId, const QString &title)
 {
     
     QWidget *host = this;
     if (m_contentSwitcher && WindowUtils::useNativeEmbeddedPlayer())
         host = m_contentSwitcher;
     auto *view = new PlayerView(m_core, host);
-    PlaybackManager::instance()->registerVideoOwner(view);
     view->setProperty("isDynamic", true);
     view->setProperty("routeType", "PlayerView");
     view->setProperty("routeId", mediaId);
@@ -589,96 +593,35 @@ PlayerView *HomeView::createPlayerShell(const QString &mediaId, const QString &t
                 }
             });
 
+
+    pushView(view, ConfigStore::instance()->get<bool>(ConfigKeys::PlayerEntryAnimation, false));
     return view;
 }
 
 void HomeView::prepareEmbeddedPlayer(quint64 intent, const QString &id, const QString &title,
                                      QElapsedTimer elapsed)
 {
-    if (m_preparingPlayer) navigateBack();
-    m_contentSwitcher->finishAnimation();
-    
-    struct PendingLaunch {
-        QElapsedTimer timer;
-        bool visible = false;
-        bool resolved = false;
-        QString id, title, url;
-        long long ticks = 0;
-        QVariant data;
-    };
-    auto pending = std::make_shared<PendingLaunch>();
-    pending->timer = elapsed;
-    auto *view = createPlayerShell(id, title);
+    auto *view = pushPlayerView(id, title);
     m_preparingPlayer = view;
-    view->showPlaybackPreparation(intent, title, pending->timer);
-    auto launch = [home = QPointer<HomeView>(this), view, pending, intent]() {
-        if (!home || home->m_preparingPlayer != view || !pending->visible || !pending->resolved ||
-            home->activePlayerView() != view)
-            return;
-        if (pending->url.isEmpty() || !PlaybackManager::instance()->isCurrentVideoIntent(intent)) {
-            home->navigateBack();
-            return;
-        }
-        home->m_preparingPlayer.clear();
-        view->setProperty("routeId", pending->id);
-        view->setProperty("routeTitle", pending->title);
-        qDebug() << "[QuickPlay] launch intent=" << intent << "ms=" << pending->timer.elapsed();
-        view->playMedia(pending->id, pending->title, pending->url, pending->ticks, pending->data);
-    };
-    connect(m_contentSwitcher, &SlidingStackedWidget::animationFinished, view,
-            [pending, launch, intent]() {
-                qDebug() << "[QuickPlay] page visible intent=" << intent << "ms=" << pending->timer.elapsed();
-                pending->visible = true;
-                launch();
-            }, Qt::SingleShotConnection);
+    view->showPlaybackPreparation(intent, title, elapsed);
+    qDebug() << "[QuickPlay] page visible intent=" << intent << "ms=" << elapsed.elapsed();
     connect(PlaybackManager::instance(), &PlaybackManager::embeddedCardResolved, view,
-            [pending, launch, intent](quint64 generation, const QString &mediaId, const QString &playTitle,
-                                      const QString &url, long long ticks, const QVariant &data) {
-                if (generation != intent) return;
-                pending->id = mediaId;
-                pending->title = playTitle;
-                pending->url = url;
-                pending->ticks = ticks;
-                pending->data = data;
-                pending->resolved = true;
-                launch();
+            [home = QPointer<HomeView>(this), view, intent, elapsed](
+                quint64 generation, const QString &mediaId, const QString &playTitle,
+                const QString &url, long long ticks, const QVariant &data) {
+                if (generation != intent || !home || home->m_preparingPlayer != view ||
+                    home->activePlayerView() != view)
+                    return;
+                home->m_preparingPlayer.clear();
+                if (url.isEmpty() || !PlaybackManager::instance()->isCurrentVideoIntent(intent)) {
+                    home->navigateBack();
+                    return;
+                }
+                view->setProperty("routeId", mediaId);
+                view->setProperty("routeTitle", playTitle);
+                qDebug() << "[QuickPlay] launch intent=" << intent << "ms=" << elapsed.elapsed();
+                view->playMedia(mediaId, playTitle, url, ticks, data);
             }, Qt::SingleShotConnection);
-    pushView(view);
-}
-
-QWidget *HomeView::createPlayerView(const QString &mediaId, const QString &title, const QString &streamUrl,
-                                    long long startPositionTicks, const QVariant &extraData)
-{
-    auto *view = createPlayerShell(mediaId, title);
-    
-    
-    
-    
-    QPointer<PlayerView> safeView(view);
-    const quint64 intent = PlaybackManager::instance()->videoIntent();
-    auto launchPlay = [safeView, mediaId, title, streamUrl, startPositionTicks, extraData, intent]()
-    {
-        if (safeView && PlaybackManager::instance()->isCurrentVideoIntent(intent))
-        {
-            safeView->playMedia(mediaId, title, streamUrl, startPositionTicks, extraData);
-        }
-    };
-
-    if (m_contentSwitcher)
-    {
-        
-        
-        
-        connect(m_contentSwitcher, &SlidingStackedWidget::animationFinished, view,
-                launchPlay, Qt::SingleShotConnection);
-    }
-    else
-    {
-        
-        launchPlay();
-    }
-
-    return view;
 }
 
 
@@ -991,7 +934,7 @@ void HomeView::setupSidebar()
             [this]()
             {
                 
-                if (m_contentSwitcher->currentWidget() != m_dashboardView)
+                if (canGoHome())
                 {
                     resetToView(m_dashboardView);
                 }
@@ -1509,8 +1452,15 @@ QString HomeView::currentSearchServerId() const
 
 
 
-void HomeView::pushView(QWidget *view)
+void HomeView::pushView(QWidget *view, bool animate)
 {
+
+
+    if (auto *player = activePlayerView(); player && player != view)
+        navigateBack();
+
+
+    m_contentSwitcher->finishAnimation();
     QWidget *current = m_contentSwitcher->currentWidget();
     if (current == view)
         return;
@@ -1560,18 +1510,18 @@ void HomeView::pushView(QWidget *view)
     
     QMetaObject::invokeMethod(view, "scrollToTop", Qt::QueuedConnection);
 
-    m_contentSwitcher->slideInWgt(view, SlidingStackedWidget::RightToLeft);
+    if (animate)
+        m_contentSwitcher->slideInWgt(view, SlidingStackedWidget::RightToLeft);
+    else
+        m_contentSwitcher->setCurrentWidget(view);
     Q_EMIT canNavigateBackChanged(!m_navStack.isEmpty());
 }
 
 void HomeView::navigateBack()
 {
-    if (m_preparingPlayer) {
-        
-        
-        m_preparingPlayer.clear();
-        m_contentSwitcher->finishAnimation();
-    }
+
+    m_contentSwitcher->finishAnimation();
+    m_preparingPlayer.clear();
     QWidget *current = m_contentSwitcher->currentWidget();
 
     
@@ -1672,7 +1622,7 @@ void HomeView::navigateBack()
 
 void HomeView::goHome()
 {
-    if (m_contentSwitcher->currentWidget() == m_dashboardView)
+    if (m_contentSwitcher->destinationWidget() == m_dashboardView)
     {
         QCoro::connect(m_dashboardView->loadDashboardData(), m_dashboardView,
                        []() {});
@@ -1684,7 +1634,7 @@ void HomeView::goHome()
 
 void HomeView::goFav()
 {
-    if (m_contentSwitcher->currentWidget() == m_favoritesView)
+    if (m_contentSwitcher->destinationWidget() == m_favoritesView)
     {
         
         m_favoritesView->loadFavoritesData();
@@ -1696,8 +1646,8 @@ void HomeView::goFav()
 
 void HomeView::resetToView(QWidget *view, bool animate)
 {
-    if (!animate)
-        m_contentSwitcher->finishAnimation();
+    m_contentSwitcher->finishAnimation();
+    m_preparingPlayer.clear();
     if (m_contentSwitcher->currentWidget() == view && (animate || m_navStack.isEmpty()))
         return;
 
@@ -1763,14 +1713,14 @@ bool HomeView::canGoHome() const
 {
     if (!m_contentSwitcher || !m_dashboardView)
         return false;
-    return m_contentSwitcher->currentWidget() != m_dashboardView;
+    return m_contentSwitcher->destinationWidget() != m_dashboardView;
 }
 
 bool HomeView::canGoFav() const
 {
     if (!m_contentSwitcher || !m_favoritesView)
         return false;
-    return m_contentSwitcher->currentWidget() != m_favoritesView;
+    return m_contentSwitcher->destinationWidget() != m_favoritesView;
 }
 
 void HomeView::scheduleProfileRefresh()

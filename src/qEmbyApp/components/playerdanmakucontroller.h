@@ -23,7 +23,7 @@ public:
                                      NativeDanmakuOverlay *nativeDanmakuOverlay,
                                      QObject *parent = nullptr);
 
-    void setPlaybackContext(const PlayerLaunchContext &context);
+    void setPlaybackContext(const PlayerLaunchContext &context, bool fileLoaded = false);
     void clearPlaybackContext();
     void prepareForMediaReload();
 
@@ -52,6 +52,7 @@ public:
     void loadFromCandidate(DanmakuMatchCandidate candidate,
                            bool saveAsManualMatch = true);
     void loadLocalFile(QString filePath);
+    void prefetchNextEpisode(QString mediaId);
 
 signals:
     void commentPayloadChanged(const QList<DanmakuComment> &comments);
@@ -59,6 +60,8 @@ signals:
     void toastRequested(const QString &message);
 
 private:
+    QCoro::Task<void> prefetchTask(QString mediaId, quint64 requestId);
+    QCoro::Task<void> composeTrackTask(quint64 requestId, quint64 revision);
     void setCommentPayload(QList<DanmakuComment> comments);
     void launchTask(QCoro::Task<void> &&task);
     DanmakuMediaContext buildMediaContext(const PlayerLaunchContext &context) const;
@@ -74,15 +77,13 @@ private:
     void updateDanmakuPresentation();
     void applyTrackSelection();
     void applySubtitleStyleSettings();
+    bool subtitleStyleMatchesNotification() const;
     void applyDanmakuMotionStabilityProfile();
     void clearDanmakuMotionStabilityProfile();
 
-    QCoro::Task<void> loadDanmakuTask(quint64 requestId,
-                                      QString manualKeyword = QString());
-    QCoro::Task<void> loadDanmakuCandidateTask(
-        quint64 requestId,
-        DanmakuMatchCandidate candidate,
-        bool saveAsManualMatch);
+    QCoro::Task<void> loadDanmakuTask(
+        quint64 requestId, QString manualKeyword = {},
+        DanmakuMatchCandidate candidate = {}, bool saveAsManualMatch = false);
 
     QPointer<QEmbyCore> m_core;
     QPointer<MpvWidget> m_mpvWidget;
@@ -104,6 +105,8 @@ private:
     int m_commentCount = 0;
     int m_danmakuTrackId = -1;
     int m_selectedSubtitleTrackId = -1;
+    int m_styledSubtitleTrackId = -1;
+    bool m_styledSubtitleIsAss = false;
     bool m_fileLoaded = false;
     bool m_visible = true;
     bool m_loading = false;
@@ -111,6 +114,9 @@ private:
     QVariantMap m_optionsBeforeMotionProfile;
     bool m_nativePayloadDirty = false;
     bool m_assRenderSettingsDirty = false;
+    bool m_composingTrack = false;
+    bool m_composeFailed = false;
+    quint64 m_renderRevision = 0;
     bool m_assDanmakuUnavailable = false;
     quint64 m_requestSerial = 0;
 };

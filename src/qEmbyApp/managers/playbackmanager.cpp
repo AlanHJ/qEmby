@@ -15,6 +15,7 @@
 #include <api/proxymanager.h>
 #include "../components/moderntoast.h"
 #include "../utils/logredactionutils.h"
+#include "../utils/mediapathutils.h"
 #include "../utils/playerpreferenceutils.h"
 #include "../utils/mediasourcepreferenceutils.h"
 #include <models/media/mediaitem.h>
@@ -24,8 +25,10 @@
 #include <QFileInfo>
 #include <QUrl>
 #include <QCoreApplication>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QDebug>
+#include <qcorofuture.h>
 #include <utility>
 #include <QDateTime>
 
@@ -88,24 +91,49 @@ void PlaybackManager::shutdown(QEmbyCore* core)
     qInfo() << "[PlaybackManager] Players released before Core teardown";
 }
 
+PlaybackManager::CardKey PlaybackManager::cardKey(const QString &itemId) const
+{
+    const auto profile = m_core->serverManager()->activeProfile();
+    return {itemId, profile.id, profile.userId};
+}
+
 void PlaybackManager::clearCardSource()
 {
     ++m_cardGeneration;
-    m_prefetching = false;
-    m_cachedCardId.clear();
+    const auto pending = std::exchange(m_pendingPrefetch, {});
+    m_cachedKey = {};
+    m_cachedPath.clear();
     m_cachedSource = {};
     m_cardAge.invalidate();
+    if (pending) pending->complete();
 }
 
 void PlaybackManager::prefetchCard(const MediaItem& item)
 {
-    if (!m_core || !m_core->mediaService() || m_preparingCard || m_prefetching || item.id.isEmpty() ||
+    if (!m_core || !m_core->mediaService() || m_preparingCard || m_pendingPrefetch || item.id.isEmpty() ||
         (item.type != "Movie" && item.type != "Episode") || item.mediaSources.size() > 1 ||
         MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources) ||
-        (item.id == m_cachedCardId && !m_cardAge.hasExpired(CardCacheLifetimeMs)))
+        hasCachedCardSource(item.id))
         return;
-    m_prefetching = true;
     QCoro::connect(fetchCardSource(item.id, m_cardGeneration), this, []() {});
+}
+
+QCoro::Task<bool> PlaybackManager::awaitInFlightPrefetch(QString itemId)
+{
+    const auto pending = m_pendingPrefetch;
+    if (!m_core || itemId.isEmpty() || !pending || pending->finished || pending->key != cardKey(itemId))
+        co_return false;
+
+
+    constexpr int joinBudgetMs = 120;
+    auto future = pending->promise.future();
+    QTimer::singleShot(joinBudgetMs, this, [pending]() {
+        if (pending->finished) return;
+        qDebug() << "[QuickPlay] Hover join timed out";
+        pending->complete();
+    });
+    qDebug() << "[QuickPlay] Joining in-flight hover prefetch | budgetMs=" << joinBudgetMs;
+    co_return co_await future;
 }
 
 QCoro::Task<void> PlaybackManager::fetchCardSource(QString id, quint64 generation)
@@ -113,44 +141,128 @@ QCoro::Task<void> PlaybackManager::fetchCardSource(QString id, quint64 generatio
     QPointer<PlaybackManager> guard(this);
     QElapsedTimer timer;
     timer.start();
+    auto pending = QSharedPointer<PendingPrefetch>::create();
+    pending->promise.start();
+    pending->key = cardKey(id);
+    m_pendingPrefetch = pending;
+    const auto finalize = qScopeGuard([guard, pending]() {
+        if (guard && guard->m_pendingPrefetch == pending)
+            guard->m_pendingPrefetch.clear();
+        pending->complete();
+    });
     try {
         
         const QStringList ids{id};
-        const auto items = co_await m_core->mediaService()->getItemsByIds(
-            ids, QStringLiteral("MediaSources,MediaStreams"));
+        const auto intent = m_playIntent;
+        QPointer<MediaService> service(m_core->mediaService());
+        const auto items = co_await service->getItemsByIds(ids, QStringLiteral("MediaSources,MediaStreams,Path"));
         if (!guard || generation != guard->m_cardGeneration) co_return;
-        if (items.size() == 1 && items.first().id == id &&
-            (items.first().type == "Movie" || items.first().type == "Episode") &&
-            MediaSourcePreferenceUtils::hasReadySingleSource(items.first().mediaSources)) {
-            const auto source = items.first().mediaSources.first();
-            if (source.playbackKind == PlaybackKind::VideoOnDemand && source.transcodingUrl.isEmpty() &&
-                !source.requiresOpening && !source.requiresClosing && !source.isInfiniteStream &&
-                source.playSessionId.isEmpty() && source.liveStreamId.isEmpty() && source.openToken.isEmpty()) {
-                guard->m_cachedCardId = id;
-                guard->m_cachedSource = source;
-                guard->m_cardAge.start();
+        if (items.size() == 1 && items.first().id == id) {
+            auto item = items.first();
+
+
+            if (service && guard->m_playIntent == intent && item.mediaSources.size() <= 1 &&
+                !MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources)) {
+                qDebug() << "[QuickPlay] Hover missing source tracks | sources:" << item.mediaSources.size();
+                item = co_await service->getItemDetail(id);
+                if (!guard || generation != guard->m_cardGeneration) co_return;
+            }
+            if (guard->m_core && item.id == id && guard->cardKey(id) == pending->key) {
+                guard->cacheCardSource(item, false);
+                pending->complete(guard->hasCachedCardSource(id));
             }
         }
     } catch (...) {
         if (!guard || generation != guard->m_cardGeneration) co_return;
         qDebug() << "[QuickPlay] hover metadata unavailable";
     }
-    guard->m_prefetching = false;
-    qDebug() << "[QuickPlay] hover ms=" << timer.elapsed() << "cached=" << (guard->m_cachedCardId == id);
+    qDebug() << "[QuickPlay] hover ms=" << timer.elapsed() << "cached=" << guard->hasCachedCardSource(id);
 }
 
-bool PlaybackManager::applyCachedSource(MediaItem& item) const
+void PlaybackManager::rememberPlayedSource(const MediaItem& item)
 {
-    if (item.id.isEmpty() || item.id != m_cachedCardId || m_cardAge.hasExpired(CardCacheLifetimeMs) ||
-        item.mediaSources.size() > 1 || MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources))
+    cacheCardSource(item, true);
+}
+
+void PlaybackManager::cacheCardSource(const MediaItem& item, bool played)
+{
+    if (!m_core || item.id.isEmpty() || (item.type != "Movie" && item.type != "Episode"))
+        return;
+
+    const bool readySingleSource = MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources);
+    const QString mappingRules =
+        ConfigStore::instance()->get<QString>(ConfigKeys::ExtPlayerUrlReplace);
+    const bool mappedUnprobedSource =
+        !readySingleSource && !played && prefersMappedInternalDirectPlay() &&
+        MediaSourcePreferenceUtils::hasMappedSingleSource(item, mappingRules);
+    if (!readySingleSource && !mappedUnprobedSource)
+        return;
+
+    auto source = item.mediaSources.first();
+    if (played) {
+
+
+        if (!source.directStreamUrl.isEmpty() || !source.requiredHttpHeaders.isEmpty() ||
+            source.path.contains(QLatin1String("://")))
+            return;
+        for (const auto& stream : std::as_const(source.mediaStreams)) {
+            if (!stream.deliveryUrl.isEmpty()) return;
+        }
+        source.playSessionId.clear();
+
+        clearCardSource();
+    } else if (!source.playSessionId.isEmpty()) {
+        return;
+    }
+
+    m_cachedKey = cardKey(item.id);
+    m_cachedPath = item.path;
+    m_cachedSource = std::move(source);
+    m_cardAge.start();
+    qDebug() << "[QuickPlay] Cached single source | replay:" << played
+             << "| mappedUnprobed:" << mappedUnprobedSource;
+}
+
+bool PlaybackManager::hasCachedCardSource(const QString& id) const
+{
+    return m_core && !id.isEmpty() && m_cachedKey.itemId == id &&
+           !m_cardAge.hasExpired(CardCacheLifetimeMs) && m_cachedKey == cardKey(id);
+}
+
+bool PlaybackManager::applyCachedSource(MediaItem& item, bool allowMappedUnprobed) const
+{
+    if (!hasCachedCardSource(item.id) || (item.type != "Movie" && item.type != "Episode") ||
+        item.mediaSources.size() > 1 || MediaSourcePreferenceUtils::hasReadySingleSource(item.mediaSources) ||
+        (!allowMappedUnprobed && !MediaSourcePreferenceUtils::hasAudioTracks(m_cachedSource)))
         return false;
-    if (item.mediaSources.isEmpty() || item.mediaSources.first().id.isEmpty())
+    if (!item.mediaSources.isEmpty()) {
+        auto existing = item.mediaSources.first();
+        if (existing.id.isEmpty()) existing.id = m_cachedSource.id;
+        if (!MediaSourcePreferenceUtils::isReusableVideoSource(existing) || !existing.playSessionId.isEmpty())
+            return false;
+    }
+    if (item.mediaSources.isEmpty() || item.mediaSources.first().id.isEmpty()) {
         item.mediaSources = {m_cachedSource};
-    else if (item.mediaSources.first().id == m_cachedSource.id)
-        item.mediaSources.first().mediaStreams = m_cachedSource.mediaStreams;
-    else
+    } else if (item.mediaSources.first().id == m_cachedSource.id) {
+        if (!m_cachedSource.mediaStreams.isEmpty())
+            item.mediaSources.first().mediaStreams = m_cachedSource.mediaStreams;
+        if (item.mediaSources.first().path.isEmpty() && !m_cachedSource.path.isEmpty())
+            item.mediaSources.first().path = m_cachedSource.path;
+    } else {
         return false;
+    }
+    if (item.path.isEmpty() && !m_cachedPath.isEmpty())
+        item.path = m_cachedPath;
     return true;
+}
+
+bool PlaybackManager::prefersMappedInternalDirectPlay() const
+{
+    auto *config = ConfigStore::instance();
+    return !prefersExternalQuickPlay() &&
+           config->get<bool>(ConfigKeys::PlayerPreferMappedFiles, false) &&
+           !config->get<QString>(ConfigKeys::ExtPlayerUrlReplace).trimmed().isEmpty() &&
+           PlayerPreferenceUtils::defaultVideoQuality().maxBitrate == 0;
 }
 
 bool PlaybackManager::prefersExternalQuickPlay() const
@@ -714,36 +826,11 @@ void PlaybackManager::launchExternalPlayer(const QString& mediaId, const QString
     }
 
     
-    QString replaceRules = ConfigStore::instance()->get<QString>(ConfigKeys::ExtPlayerUrlReplace);
+    const QString replaceRules = ConfigStore::instance()->get<QString>(ConfigKeys::ExtPlayerUrlReplace);
     if (!replaceRules.isEmpty()) {
-        qDebug() << "[PlaybackManager] URL replace rules found, processing...";
-        QString beforeReplace = actualStreamUrl;
-        const QStringList lines = replaceRules.split('\n', Qt::SkipEmptyParts);
-        for (const QString &line : lines) {
-            int sepIdx = line.indexOf("=>");
-            if (sepIdx <= 0) continue;
-            QString src = line.left(sepIdx).trimmed();
-            QString dst = line.mid(sepIdx + 2).trimmed();
-            if (!src.isEmpty() && actualStreamUrl.contains(src)) {
-                qDebug() << "[PlaybackManager] URL replace rule matched:" << src << "=>" << dst;
-                actualStreamUrl.replace(src, dst);
-                qDebug() << "[PlaybackManager] After replace:"
-                         << LogRedactionUtils::url(actualStreamUrl);
-                
-                
-                if (!actualStreamUrl.startsWith("http://", Qt::CaseInsensitive) &&
-                    !actualStreamUrl.startsWith("https://", Qt::CaseInsensitive) &&
-                    !actualStreamUrl.contains("://")) {
-                    actualStreamUrl = QUrl::fromPercentEncoding(actualStreamUrl.toUtf8());
-                    qDebug() << "[PlaybackManager] After URL decode (local path):" << actualStreamUrl;
-                }
-            }
-        }
-        if (actualStreamUrl != beforeReplace) {
-            qDebug() << "[PlaybackManager] URL changed by replace rules:"
-                     << LogRedactionUtils::url(beforeReplace)
-                     << "->" << LogRedactionUtils::url(actualStreamUrl);
-        }
+        const QString replaced = MediaPathUtils::replacePlaybackUrl(actualStreamUrl, replaceRules);
+        qDebug() << "[PlaybackManager] Applied URL replacement rules" << "changed=" << (replaced != actualStreamUrl);
+        actualStreamUrl = replaced;
     }
 
     

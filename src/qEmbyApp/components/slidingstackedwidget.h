@@ -29,6 +29,8 @@ public:
     
     void slideInIdx(int idx, SlideDirection direction = Automatic);
     void slideInWgt(QWidget *widget, SlideDirection direction = Automatic);
+
+    QWidget *destinationWidget() const { return m_isAnimating ? widget(m_nextIndex) : currentWidget(); }
     void finishAnimation();
     void disposeWidgetWhenSafe(QWidget *widget);
 

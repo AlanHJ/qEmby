@@ -1,5 +1,6 @@
 #include "mpvcontroller.h"
 #include "../managers/logmanager.h"
+#include "../managers/pluginhost.h"
 #include "../utils/subtitleoptionutils.h"
 #include "../utils/subtitlestyleutils.h"
 #include "../utils/playerpreferenceutils.h"
@@ -117,6 +118,13 @@ void MpvController::warmupOnce() {
         const bool ok = warmup.init();
         qDebug() << "[MpvController::warmupOnce] mpv_initialize completed"
                  << "| ok=" << ok << "| elapsed=" << timer.elapsed() << "ms";
+
+
+        if (task.isCanceled()) return;
+        timer.restart();
+        const auto pluginIds = PluginHost::installedPluginIds();
+        qDebug() << "[MpvController::warmupOnce] Plugin discovery | count:" << pluginIds.size()
+                 << "| elapsedMs:" << timer.elapsed();
 #ifdef Q_OS_WIN
         if (ok && !task.isCanceled() && !warmup.m_useMpvConf && localSession && (d3d11 || surface) &&
             warmup.getProperty(QStringLiteral("options/gpu-shader-cache")).toBool() &&
@@ -255,6 +263,11 @@ bool MpvController::init() {
 
     
     
+    const bool fastSeek = ConfigStore::instance()->get<bool>(ConfigKeys::PlayerFastSeek, true);
+    setVideoOption("hr-seek", fastSeek ? "no" : "absolute");
+
+
+
     
     m_useMpvConf = ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false);
     if (m_useMpvConf) {
@@ -296,6 +309,9 @@ bool MpvController::init() {
         mpv_request_log_messages(m_mpv, "info");
     }
 
+    qInfo() << "[MpvController] Seek mode | fastSeek:" << fastSeek
+            << "| hr-seek:" << getProperty(QStringLiteral("hr-seek")).toString()
+            << "| locked:" << isOptionLockedByMpvConf(QStringLiteral("hr-seek"));
     SubtitleStyleUtils::applyToController(this);
 
     mpv_set_wakeup_callback(m_mpv, MpvController::onMpvEvents, this);
@@ -352,7 +368,7 @@ void MpvController::eventHandler() {
                 m_videoSnapshotRequest = 0;
                 const auto *reply = static_cast<const mpv_event_command *>(event->data);
                 const auto image = event->error >= 0 && reply ? decodeVideoSnapshot(reply->result) : QImage();
-                qDebug() << "[MpvController] Transition video snapshot" << "| result:" << event->error
+                qDebug() << "[MpvController] Video snapshot" << "| result:" << event->error
                          << "| sample:" << image.size();
                 if (!image.isNull()) emit videoSnapshotReady(image);
             } else if (event->reply_userdata == m_playbackDiagnosticsRequest &&
@@ -371,6 +387,8 @@ void MpvController::eventHandler() {
             break;
         }
         case MPV_EVENT_START_FILE:
+            m_currentEntryId = event->data
+                ? static_cast<const mpv_event_start_file *>(event->data)->playlist_entry_id : 0;
             m_fileOpened = false;
             cancelVideoSnapshot();
             leaveDanmakuPrimarySubtitleProtection();
@@ -651,7 +669,9 @@ void MpvController::captureMpvConfOptions() {
             continue;
         }
         QString option = QString::fromUtf8(line.mid(prefix.size(), end - prefix.size()));
-        if (!option.startsWith(QLatin1String("sub-")) &&
+        if (option == QLatin1String("no-hr-seek")) option = QStringLiteral("hr-seek");
+        if (option != QLatin1String("hr-seek") &&
+            !option.startsWith(QLatin1String("sub-")) &&
             !option.startsWith(QLatin1String("secondary-sub-")) &&
             !option.startsWith(QLatin1String("ass-"))) {
             continue;
@@ -669,7 +689,7 @@ void MpvController::captureMpvConfOptions() {
         QStringList sorted = m_mpvConfLockedOptions.values();
         sorted.sort();
         qInfo().noquote()
-            << "[MpvController] Respecting mpv.conf subtitle options | locked:"
+            << "[MpvController] Respecting mpv.conf options | locked:"
             << sorted.join(QStringLiteral(", "));
     }
 }

@@ -3,6 +3,7 @@
 #include "mpvwidget.h"
 #include "nativedanmakuoverlay.h"
 #include "../utils/danmakurendererutils.h"
+#include "../utils/mediasourcepreferenceutils.h"
 #include "../utils/subtitlestyleutils.h"
 #include <config/config_keys.h>
 #include <config/configstore.h>
@@ -85,17 +86,21 @@ PlayerDanmakuController::PlayerDanmakuController(QEmbyCore *core,
 
     if (m_nativeDanmakuOverlay && m_core && m_core->danmakuService()) {
         m_nativeDanmakuOverlay->setRenderOptions(
-            m_core->danmakuService()->renderOptions());
+            m_core->danmakuService()->renderOptions(m_mediaContext.serverId));
         m_nativeDanmakuOverlay->setDanmakuVisible(false);
+    }
+
+    if (!ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false)) {
+
+        m_styledSubtitleTrackId = 0;
+        m_styledSubtitleIsAss = false;
     }
 
     connect(m_mpvWidget->controller(), &MpvController::fileTracksReady, this,
             [this](const QVariantList &tracks) {
                 m_fileLoaded = true;
-                {
-                    QScopedValueRollback<QVariant> notification(m_trackListNotification, tracks);
-                    syncSubtitleSelectionFromTrackList();
-                }
+                QScopedValueRollback<QVariant> notification(m_trackListNotification, tracks);
+                syncSubtitleSelectionFromTrackList();
                 
                 updateDanmakuPresentation();
             });
@@ -112,6 +117,13 @@ PlayerDanmakuController::PlayerDanmakuController(QEmbyCore *core,
     const auto resetTrackNotifications = [this] {
         m_trackListDebounce.stop();
         m_pendingTrackList.clear();
+        const bool useMpvConf = ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false);
+        if (useMpvConf || m_styledSubtitleIsAss || m_styledSubtitleTrackId < 0) {
+            m_styledSubtitleTrackId = -1;
+            m_styledSubtitleIsAss = false;
+        } else {
+            m_styledSubtitleTrackId = 0;
+        }
         m_fileLoaded = false;
         m_assDanmakuUnavailable = false;
     };
@@ -158,11 +170,13 @@ void PlayerDanmakuController::setCommentPayload(QList<DanmakuComment> comments)
     emit commentPayloadChanged(m_commentPayload);
 }
 
-void PlayerDanmakuController::setPlaybackContext(const PlayerLaunchContext &context)
+void PlayerDanmakuController::setPlaybackContext(const PlayerLaunchContext &context, bool fileLoaded)
 {
     m_assRenderSettingsDirty = false;
     m_activeCandidate = {};
     ++m_requestSerial;
+    m_composingTrack = false;
+    m_composeFailed = false;
     removeDanmakuTrack();
     m_launchContext = context;
     m_mediaContext = buildMediaContext(context);
@@ -176,7 +190,7 @@ void PlayerDanmakuController::setPlaybackContext(const PlayerLaunchContext &cont
     m_activeEndpointId.clear();
     m_commentCount = 0;
     m_selectedSubtitleTrackId = -1;
-    m_fileLoaded = false;
+    m_fileLoaded = fileLoaded;
     m_visible = true;
     m_loading = false;
     m_nativePayloadDirty = false;
@@ -215,6 +229,8 @@ void PlayerDanmakuController::clearPlaybackContext()
     m_assRenderSettingsDirty = false;
     m_activeCandidate = {};
     ++m_requestSerial;
+    m_composingTrack = false;
+    m_composeFailed = false;
     removeDanmakuTrack();
     m_launchContext = {};
     m_mediaContext = {};
@@ -441,18 +457,14 @@ void PlayerDanmakuController::setDanmakuVisible(bool visible)
 
 void PlayerDanmakuController::applyRenderSettings()
 {
-    if (prefersNativeRenderer() && (!m_commentPayload.isEmpty() || m_loading)) {
-        
-        
-        qDebug() << "[Danmaku][Player] Apply native render settings | comments:"
-                 << m_commentPayload.size() << "| loading:" << m_loading;
+    if (!m_commentPayload.isEmpty() || m_loading) {
+        ++m_renderRevision;
         m_assRenderSettingsDirty = true;
+        m_composeFailed = false;
         updateDanmakuPresentation();
         emit stateChanged();
         return;
     }
-    
-    
     if (m_activeCandidate.isValid()) {
         loadFromCandidate(m_activeCandidate, false);
     } else {
@@ -465,79 +477,63 @@ void PlayerDanmakuController::reload(const QString &manualKeyword)
     if (m_mediaContext.mediaId.isEmpty()) {
         return;
     }
-    m_assRenderSettingsDirty = false;
-
     const QString trimmedKeyword = manualKeyword.trimmed();
-    m_activeCandidate = {};
     if (!trimmedKeyword.isEmpty() && !isDanmakuEnabled()) {
         ConfigStore::instance()->set(danmakuEnabledConfigKey(m_mediaContext), true);
     }
 
-    ++m_requestSerial;
-    removeDanmakuTrack();
-    m_assFilePath.clear();
-    setCommentPayload({});
-    m_sourceTitle.clear();
-    m_sourceProvider.clear();
-    m_sourceServerId.clear();
-    m_sourceServerName.clear();
-    m_activeTargetId.clear();
-    m_activeEndpointId.clear();
-    m_commentCount = 0;
-    m_loading = false;
-    m_nativePayloadDirty = false;
-    if (m_nativeDanmakuOverlay) {
-        m_nativeDanmakuOverlay->clearDanmaku();
-    }
-    qDebug().noquote()
-        << "[Danmaku][Player] Reload requested"
-        << "| mediaId:" << m_mediaContext.mediaId
-        << "| manualKeyword:" << trimmedKeyword
-        << "| enabled:" << isDanmakuEnabled();
-    emit stateChanged();
-    launchTask(loadDanmakuTask(m_requestSerial, trimmedKeyword));
+    launchTask(loadDanmakuTask(++m_requestSerial, trimmedKeyword));
 }
 
 void PlayerDanmakuController::loadFromCandidate(
     DanmakuMatchCandidate candidate, bool saveAsManualMatch)
 {
-    if (m_mediaContext.mediaId.isEmpty() || !candidate.isValid()) {
-        return;
-    }
-    m_assRenderSettingsDirty = false;
-    m_activeCandidate = candidate;
-
+    if (m_mediaContext.mediaId.isEmpty() || !candidate.isValid()) return;
     if (!isDanmakuEnabled()) {
         ConfigStore::instance()->set(danmakuEnabledConfigKey(m_mediaContext), true);
+        m_visible = true;
     }
 
-    ++m_requestSerial;
-    removeDanmakuTrack();
-    m_assFilePath.clear();
-    setCommentPayload({});
-    m_sourceTitle.clear();
-    m_sourceProvider.clear();
-    m_sourceServerId.clear();
-    m_sourceServerName.clear();
-    m_activeTargetId.clear();
-    m_activeEndpointId.clear();
-    m_commentCount = 0;
-    m_loading = false;
-    m_nativePayloadDirty = false;
-    if (m_nativeDanmakuOverlay) {
-        m_nativeDanmakuOverlay->clearDanmaku();
+    launchTask(loadDanmakuTask(++m_requestSerial, {}, std::move(candidate), saveAsManualMatch));
+}
+
+void PlayerDanmakuController::prefetchNextEpisode(QString mediaId)
+{
+    if (!isDanmakuEnabled() || !m_mediaContext.isEpisode() || mediaId.isEmpty() ||
+        mediaId == m_mediaContext.mediaId || m_mediaContext.seriesId.isEmpty() ||
+        m_activeCandidate.provider == QLatin1String("local-file")) return;
+    auto *store = ConfigStore::instance();
+    if (!store->get<bool>(ConfigKeys::forServer(m_mediaContext.serverId, ConfigKeys::DanmakuAutoLoad), true) ||
+        !store->get<bool>(ConfigKeys::forServer(m_mediaContext.serverId, ConfigKeys::DanmakuAutoMatch), true)) return;
+    launchTask(prefetchTask(mediaId, m_requestSerial));
+}
+
+QCoro::Task<void> PlayerDanmakuController::prefetchTask(QString mediaId, quint64 requestId)
+{
+    QPointer<PlayerDanmakuController> guard(this);
+    QPointer<QEmbyCore> core(m_core);
+    if (!core || !core->mediaService() || !core->serverManager()) co_return;
+    const auto media = m_mediaContext;
+    const auto current = [guard, core, requestId, server = media.serverId, user = media.userId] {
+        return guard && core && core->serverManager() && guard->m_requestSerial == requestId &&
+            core->serverManager()->activeProfile().id == server &&
+            core->serverManager()->activeProfile().userId == user;
+    };
+    if (!current()) co_return;
+    try {
+        const auto item = co_await core->mediaService()->getItemDetail(mediaId);
+        if (!current() || !core->danmakuService() || item.id != mediaId || item.seriesId != media.seriesId ||
+            item.parentIndexNumber != media.seasonNumber || item.mediaSources.isEmpty()) co_return;
+        int index = MediaSourcePreferenceUtils::resolvePreferredMediaSourceIndex(
+            item.mediaSources, ConfigStore::instance()->get<QString>(ConfigKeys::PlayerPreferredVersion).trimmed(),
+            MediaSourcePreferenceUtils::rememberedMediaSourceId(media.serverId, mediaId));
+        if (index < 0 || index >= item.mediaSources.size()) index = 0;
+        auto next = guard->buildMediaContext(PlayerLaunchContext{item, item.mediaSources.at(index)});
+        next.mediaUrl.clear();
+        co_await core->danmakuService()->prefetchEpisode(next, current);
+    } catch (const std::exception &) {
+        qDebug() << "[Danmaku][Player] Next episode metadata unavailable";
     }
-    qDebug().noquote()
-        << "[Danmaku][Player] Load candidate requested"
-        << "| mediaId:" << m_mediaContext.mediaId
-        << "| provider:" << candidate.provider
-        << "| endpointId:" << candidate.endpointId
-        << "| endpointName:" << candidate.endpointName
-        << "| targetId:" << candidate.targetId
-        << "| saveManualMatch:" << saveAsManualMatch;
-    emit stateChanged();
-    launchTask(loadDanmakuCandidateTask(m_requestSerial, candidate,
-                                        saveAsManualMatch));
 }
 
 void PlayerDanmakuController::loadLocalFile(QString filePath)
@@ -571,7 +567,10 @@ DanmakuMediaContext PlayerDanmakuController::buildMediaContext(
 
     const MediaItem &item = context.mediaItem;
     const MediaSourceInfo &source = context.selectedSource;
-    mediaContext.serverId = m_core->serverManager()->activeProfile().id;
+    const auto profile = m_core->serverManager()->activeProfile();
+    mediaContext.serverId = profile.id;
+    mediaContext.userId = profile.userId;
+    mediaContext.seriesId = item.seriesId;
     mediaContext.mediaId = item.id;
     mediaContext.mediaSourceId = source.id;
     mediaContext.itemType = item.type;
@@ -606,6 +605,12 @@ DanmakuMediaContext PlayerDanmakuController::buildMediaContext(
             m_core->mediaService()->getStreamUrl(item.id, source);
     }
     mediaContext.providerIds = item.providerIds;
+    if (mediaContext.isEpisode()) {
+        for (auto it = item.providerIds.cbegin(); it != item.providerIds.cend(); ++it) {
+            if (it.key().compare(QStringLiteral("Tmdb"), Qt::CaseInsensitive) == 0)
+                mediaContext.episodeTmdbId = it.value().toString().trimmed();
+        }
+    }
     return mediaContext;
 }
 
@@ -647,9 +652,33 @@ void PlayerDanmakuController::onTrackListChanged()
     refreshDanmakuTrackId(0);
     if ((isDanmakuVisible() && m_danmakuTrackId > 0) || shouldUseNativeRenderer()) {
         applyTrackSelection();
-    } else {
+    } else if (!subtitleStyleMatchesNotification()) {
         applySubtitleStyleSettings();
     }
+}
+
+bool PlayerDanmakuController::subtitleStyleMatchesNotification() const
+{
+
+
+
+    if (!m_trackListNotification.isValid() || m_danmakuTrackId > 0 || m_styledSubtitleTrackId < 0 ||
+        ConfigStore::instance()->get<bool>(ConfigKeys::PlayerUseMpvConf, false))
+        return false;
+
+    const auto tracks = m_trackListNotification.toList();
+    int selected = 0;
+    for (const auto &value : tracks) {
+        const auto track = value.toMap();
+        if (track.value(QStringLiteral("type")).toString() != QLatin1String("sub")) continue;
+        if (!track.contains(QStringLiteral("selected"))) return false;
+        if (!trackSelected(track)) continue;
+        if (selected || isDanmakuTrackMap(track)) return false;
+        selected = track.value(QStringLiteral("id")).toInt();
+        if (selected <= 0) return false;
+    }
+    return selected == m_styledSubtitleTrackId &&
+           SubtitleStyleUtils::isAssTrack(tracks, selected) == m_styledSubtitleIsAss;
 }
 
 void PlayerDanmakuController::syncSubtitleSelectionFromTrackList()
@@ -699,6 +728,7 @@ void PlayerDanmakuController::attachDanmakuTrack()
         QStringLiteral("auto"),
         QString::fromLatin1(kDanmakuTrackTitle),
         QStringLiteral("qdm")});
+    QScopedValueRollback<QVariant> clearNotification(m_trackListNotification, QVariant());
     refreshDanmakuTrackId(5);
 }
 
@@ -779,7 +809,7 @@ bool PlayerDanmakuController::shouldUseNativeRenderer() const
 void PlayerDanmakuController::syncNativeDanmaku()
 {
     if (m_core && m_core->danmakuService()) {
-        m_nativeDanmakuOverlay->setRenderOptions(m_core->danmakuService()->renderOptions());
+        m_nativeDanmakuOverlay->setRenderOptions(m_core->danmakuService()->renderOptions(m_mediaContext.serverId));
     }
     if (m_nativePayloadDirty) {
         if (m_commentPayload.isEmpty()) {
@@ -791,13 +821,42 @@ void PlayerDanmakuController::syncNativeDanmaku()
     }
 }
 
+QCoro::Task<void> PlayerDanmakuController::composeTrackTask(quint64 requestId, quint64 revision)
+{
+    QPointer<PlayerDanmakuController> guard(this);
+    if (!m_core || !m_core->danmakuService()) co_return;
+    m_composingTrack = true;
+    QString path;
+    try {
+        path = co_await m_core->danmakuService()->composeTrack(m_mediaContext, m_activeCandidate, m_commentPayload);
+    } catch (const std::exception &) {
+        qWarning() << "[Danmaku][Player] ASS composition failed";
+    }
+    if (!guard || guard->m_requestSerial != requestId) co_return;
+    guard->m_composingTrack = false;
+    if (guard->m_renderRevision == revision) {
+        guard->m_assFilePath = path;
+        guard->m_composeFailed = path.isEmpty();
+        if (path.isEmpty() && !guard->prefersNativeRenderer())
+            emit guard->toastRequested(tr("Failed to load danmaku"));
+    }
+    if (guard) guard->updateDanmakuPresentation();
+}
+
 void PlayerDanmakuController::updateDanmakuPresentation()
 {
     const bool nativeRendererPreferred = prefersNativeRenderer();
-    if (!nativeRendererPreferred && m_assRenderSettingsDirty) {
-        qDebug() << "[Danmaku][Player] Rebuild ASS after native render settings changed";
-        applyRenderSettings();
-        return;
+    if (!nativeRendererPreferred && !m_commentPayload.isEmpty() && !m_loading) {
+        if (m_assRenderSettingsDirty) {
+            m_assRenderSettingsDirty = false;
+            if (m_danmakuTrackId > 0) removeDanmakuTrack();
+            m_assFilePath.clear();
+        }
+        if (m_assFilePath.isEmpty() && m_activeCandidate.isValid() && isDanmakuVisible()) {
+            if (!m_composingTrack && !m_composeFailed)
+                launchTask(composeTrackTask(m_requestSerial, m_renderRevision));
+            return;
+        }
     }
     if (nativeRendererPreferred && m_nativeDanmakuOverlay) {
         syncNativeDanmaku();
@@ -917,62 +976,25 @@ void PlayerDanmakuController::applyTrackSelection()
         m_nativeDanmakuOverlay->setDanmakuVisible(useNativeRenderer);
     }
 
-    if (useNativeRenderer) {
-        qDebug().noquote()
-            << "[Danmaku][Player] Apply native renderer selection"
-            << "| contentSubtitleTrackId:" << selectedSubtitleTrackId
-            << "| dualSubtitle:" << dualSubtitle
-            << "| mpvAssDisabled:" << assDisabledByMpv
-            << "| legacyAssSecondary:" << legacyAssSecondary
-            << "| commentCount:" << m_commentPayload.size();
-        m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sid"),
-                                               QStringLiteral("no"));
-        if (dualSubtitle && selectedSubtitleTrackId > 0) {
-            m_mpvWidget->controller()->setProperty(QStringLiteral("sid"),
-                                                   selectedSubtitleTrackId);
-        } else {
-            m_mpvWidget->controller()->setProperty(QStringLiteral("sid"),
-                                                   QStringLiteral("no"));
-        }
-        clearDanmakuMotionStabilityProfile();
-        applySubtitleStyleSettings();
-        return;
+    const bool assPrimary = !useNativeRenderer && hasVisibleAssDanmaku && !needsFallback;
+    const int content = qMax(0, selectedSubtitleTrackId);
+    const int primary = assPrimary ? m_danmakuTrackId : (useNativeRenderer && !dualSubtitle ? 0 : content);
+    const int secondary = assPrimary && dualSubtitle ? content : 0;
+    const bool matched = m_trackListNotification.isValid() &&
+        SubtitleStyleUtils::matchesSelection(m_trackListNotification.toList(), primary, secondary);
+    qDebug() << "[Danmaku][Player] Apply subtitle selection | native:" << useNativeRenderer
+             << "| assPrimary:" << assPrimary << "| primary:" << primary << "| secondary:" << secondary
+             << "| skippedTrackWrite:" << matched;
+    if (!matched) {
+        if (!assPrimary) controller->setProperty(QStringLiteral("secondary-sid"), QStringLiteral("no"));
+        controller->setProperty(QStringLiteral("sid"), primary > 0 ? QVariant(primary) : QVariant(QStringLiteral("no")));
+        if (assPrimary)
+            controller->setProperty(QStringLiteral("secondary-sid"),
+                                    secondary > 0 ? QVariant(secondary) : QVariant(QStringLiteral("no")));
     }
-
-    if (hasVisibleAssDanmaku && !needsFallback) {
-        qDebug().noquote()
-            << "[Danmaku][Player] Apply dual subtitle selection"
-            << "| danmakuTrackId:" << m_danmakuTrackId
-            << "| contentSubtitleTrackId:" << selectedSubtitleTrackId
-            << "| dualSubtitle:" << dualSubtitle;
-        m_mpvWidget->controller()->setProperty(QStringLiteral("sid"),
-                                               m_danmakuTrackId);
-        if (dualSubtitle && selectedSubtitleTrackId > 0) {
-            m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sid"),
-                                                   selectedSubtitleTrackId);
-        } else {
-            m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sid"),
-                                                   QStringLiteral("no"));
-        }
-        applyDanmakuMotionStabilityProfile();
-        applySubtitleStyleSettings();
-        return;
-    }
-
-    qDebug().noquote()
-        << "[Danmaku][Player] Apply regular subtitle selection"
-        << "| contentSubtitleTrackId:" << selectedSubtitleTrackId;
-    m_mpvWidget->controller()->setProperty(QStringLiteral("secondary-sid"),
-                                           QStringLiteral("no"));
-    if (selectedSubtitleTrackId > 0) {
-        m_mpvWidget->controller()->setProperty(QStringLiteral("sid"),
-                                               selectedSubtitleTrackId);
-    } else {
-        m_mpvWidget->controller()->setProperty(QStringLiteral("sid"),
-                                               QStringLiteral("no"));
-    }
-    clearDanmakuMotionStabilityProfile();
-    applySubtitleStyleSettings();
+    if (assPrimary) applyDanmakuMotionStabilityProfile();
+    else clearDanmakuMotionStabilityProfile();
+    if (!matched || !subtitleStyleMatchesNotification()) applySubtitleStyleSettings();
 }
 
 void PlayerDanmakuController::applySubtitleStyleSettings()
@@ -988,223 +1010,107 @@ void PlayerDanmakuController::applySubtitleStyleSettings()
         ? controller->getProperty(QStringLiteral("secondary-sid")).toInt() : primaryTrackId;
     const QVariantList tracks = contentTrackId > 0
         ? controller->getProperty(QStringLiteral("track-list")).toList() : QVariantList();
-    SubtitleStyleUtils::applyToController(controller, danmakuOnPrimary,
-                                          SubtitleStyleUtils::isAssTrack(tracks, contentTrackId));
+    const bool contentIsAss = SubtitleStyleUtils::isAssTrack(tracks, contentTrackId);
+    SubtitleStyleUtils::applyToController(controller, danmakuOnPrimary, contentIsAss);
+    m_styledSubtitleTrackId = danmakuOnPrimary ? -1 : contentTrackId;
+    m_styledSubtitleIsAss = contentIsAss;
 }
 
-QCoro::Task<void> PlayerDanmakuController::loadDanmakuTask(quint64 requestId,
-                                                           QString manualKeyword)
+QCoro::Task<void> PlayerDanmakuController::loadDanmakuTask(
+    quint64 requestId, QString manualKeyword, DanmakuMatchCandidate candidate, bool saveAsManualMatch)
 {
     QPointer<PlayerDanmakuController> safeThis(this);
-    QPointer<QEmbyCore> core(m_core);
+    QPointer<DanmakuService> service(m_core ? m_core->danmakuService() : nullptr);
     const DanmakuMediaContext mediaContext = m_mediaContext;
-    const QString trimmedKeyword = manualKeyword.trimmed();
-    if (!core || !core->danmakuService() || mediaContext.mediaId.isEmpty()) {
+    if (!service || mediaContext.mediaId.isEmpty()) co_return;
+
+    const auto current = [safeThis, requestId] {
+        return safeThis && safeThis->m_requestSerial == requestId;
+    };
+    const bool explicitSelection = candidate.isValid();
+    const quint64 revision = m_renderRevision;
+    m_composingTrack = false;
+    m_loading = true;
+    qDebug() << "[Danmaku][Player] Load task start | explicit:" << explicitSelection
+             << "| provider:" << candidate.provider << "| saveManualMatch:" << saveAsManualMatch;
+    emit stateChanged();
+    if (!current() || !service) co_return;
+
+    DanmakuLoadResult result;
+    QString failure;
+    try {
+        if (explicitSelection) {
+            result = co_await service->prepareDanmakuForCandidate(
+                mediaContext, candidate, !prefersNativeRenderer(), current);
+        } else {
+            result = co_await service->prepareDanmaku(
+                mediaContext, manualKeyword, !prefersNativeRenderer(), current);
+            candidate = result.matchResult.selected;
+        }
+    } catch (const std::exception &e) {
+        if (!current()) co_return;
+        const QString error = QString::fromUtf8(e.what()).trimmed();
+        qWarning() << "[Danmaku][Player] Load task failed | explicit:" << explicitSelection
+                   << "| provider:" << candidate.provider << "| error:" << error;
+        failure = isDandanCredentialError(error) ? error : tr("Failed to load danmaku");
+    }
+    if (!current()) co_return;
+    safeThis->m_loading = false;
+    qDebug() << "[Danmaku][Player] Load task finished | explicit:" << explicitSelection
+             << "| success:" << result.success << "| commentCount:" << result.commentCount
+             << "| provider:" << result.provider << "| retryAfterSeconds:" << result.retryAfterSeconds
+             << "| needManualMatch:" << result.needManualMatch << "| payloadCount:" << result.comments.size();
+
+
+
+    if (!result.hasRenderableContent()) {
+        if (result.retryAfterSeconds > 0) {
+            failure = tr("Danmaku server rate limit reached. Try again in %1 s.").arg(result.retryAfterSeconds);
+        } else if (failure.isEmpty()) {
+            failure = result.needManualMatch && !result.matchResult.matched
+                ? tr("No matching danmaku found") : tr("No danmaku available");
+        }
+        if (safeThis->hasPreparedDanmaku()) safeThis->updateDanmakuPresentation();
+        if (current()) emit safeThis->toastRequested(failure);
+        if (current()) emit safeThis->stateChanged();
         co_return;
     }
 
-    m_loading = true;
-    emit stateChanged();
-    qDebug().noquote()
-        << "[Danmaku][Player] Load task start"
-        << "| media:" << contextTitle(mediaContext)
-        << "| mediaId:" << mediaContext.mediaId
-        << "| manualKeyword:" << trimmedKeyword;
+    if (candidate.endpointId.isEmpty()) candidate.endpointId = result.sourceServerId;
+    if (candidate.endpointName.isEmpty()) candidate.endpointName = result.sourceServerName;
+    safeThis->removeDanmakuTrack();
+    if (!current()) co_return;
+    safeThis->m_assRenderSettingsDirty = revision != safeThis->m_renderRevision;
+    safeThis->m_composeFailed = false;
+    safeThis->m_assFilePath = result.assFilePath;
+    safeThis->m_sourceTitle = result.sourceTitle;
+    safeThis->m_sourceProvider = result.provider;
+    safeThis->m_sourceServerId = result.sourceServerId;
+    safeThis->m_sourceServerName = result.sourceServerName;
+    safeThis->m_activeTargetId = candidate.targetId;
+    safeThis->m_activeEndpointId = candidate.endpointId;
+    safeThis->m_activeCandidate = candidate;
+    safeThis->m_commentCount = result.commentCount;
+    safeThis->m_nativePayloadDirty = true;
+    safeThis->setCommentPayload(std::move(result.comments));
+    if (!current()) co_return;
 
-    try {
-        DanmakuLoadResult result =
-            co_await core->danmakuService()->prepareDanmaku(mediaContext,
-                                                            trimmedKeyword);
-        if (!safeThis || !safeThis->m_core || requestId != safeThis->m_requestSerial) {
-            co_return;
-        }
-
-        safeThis->m_loading = false;
-        safeThis->m_assFilePath = result.assFilePath;
-        safeThis->setCommentPayload(result.comments);
-        safeThis->m_nativePayloadDirty = !result.comments.isEmpty();
-        safeThis->m_sourceTitle = result.sourceTitle;
-        safeThis->m_sourceProvider = result.provider;
-        safeThis->m_sourceServerId = result.sourceServerId;
-        safeThis->m_sourceServerName = result.sourceServerName;
-        safeThis->m_activeTargetId = result.matchResult.selected.targetId;
-        safeThis->m_activeCandidate = result.matchResult.selected;
-        safeThis->m_activeEndpointId =
-            result.sourceServerId.trimmed().isEmpty()
-                ? result.matchResult.selected.endpointId
-                : result.sourceServerId;
-        safeThis->m_commentCount = result.commentCount;
-        qDebug().noquote()
-            << "[Danmaku][Player] Load task finished"
-            << "| mediaId:" << mediaContext.mediaId
-            << "| success:" << result.success
-            << "| commentCount:" << result.commentCount
-            << "| endpointId:" << result.sourceServerId
-            << "| endpointName:" << result.sourceServerName
-            << "| needManualMatch:" << result.needManualMatch
-            << "| assPath:" << result.assFilePath
-            << "| nativePreferred:" << safeThis->prefersNativeRenderer()
-            << "| payloadCount:" << result.comments.size();
-
-        if (result.hasRenderableContent()) {
-            const QString sourceServerName = result.sourceServerName.trimmed();
-            if (!sourceServerName.isEmpty() && result.commentCount > 0) {
-                emit safeThis->toastRequested(
-                    tr("Danmaku Loaded from %1 (%2)")
-                        .arg(sourceServerName)
-                        .arg(result.commentCount));
-            } else if (!sourceServerName.isEmpty()) {
-                emit safeThis->toastRequested(
-                    tr("Danmaku Loaded from %1").arg(sourceServerName));
-            } else if (result.commentCount > 0) {
-                emit safeThis->toastRequested(
-                    tr("Danmaku Loaded (%1)").arg(result.commentCount));
-            } else {
-                emit safeThis->toastRequested(tr("Danmaku Loaded"));
-            }
-            safeThis->updateDanmakuPresentation();
-        } else if (result.needManualMatch) {
-            emit safeThis->toastRequested(tr("No matching danmaku found"));
-        } else {
-            emit safeThis->toastRequested(tr("No danmaku available"));
-        }
-        emit safeThis->stateChanged();
-    } catch (const std::exception &e) {
-        if (!safeThis || requestId != safeThis->m_requestSerial) {
-            co_return;
-        }
-        safeThis->m_loading = false;
-        const QString errorMessage = QString::fromUtf8(e.what()).trimmed();
-        safeThis->m_sourceProvider.clear();
-        safeThis->m_sourceServerId.clear();
-        safeThis->m_sourceServerName.clear();
-        safeThis->m_commentCount = 0;
-        qWarning().noquote()
-            << "[Danmaku][Player] Load task failed"
-            << "| mediaId:" << mediaContext.mediaId
-            << "| manualKeyword:" << trimmedKeyword
-            << "| error:" << e.what();
-        emit safeThis->toastRequested(
-            isDandanCredentialError(errorMessage)
-                ? errorMessage
-                : tr("Failed to load danmaku"));
-        emit safeThis->stateChanged();
+    if (service && saveAsManualMatch) {
+        service->saveManualMatch(mediaContext, candidate);
+    } else if (service && !explicitSelection && !result.matchResult.cacheHit && !result.matchResult.manualOverride) {
+        service->rememberAutomaticMatch(mediaContext, candidate);
     }
-}
-
-QCoro::Task<void> PlayerDanmakuController::loadDanmakuCandidateTask(
-    quint64 requestId, DanmakuMatchCandidate candidate, bool saveAsManualMatch)
-{
-    QPointer<PlayerDanmakuController> safeThis(this);
-    QPointer<QEmbyCore> core(m_core);
-    const DanmakuMediaContext mediaContext = m_mediaContext;
-    if (!core || !core->danmakuService() || mediaContext.mediaId.isEmpty() ||
-        !candidate.isValid()) {
-        co_return;
+    safeThis->updateDanmakuPresentation();
+    if (!current()) co_return;
+    const QString source = result.sourceServerName.trimmed();
+    if (!source.isEmpty() && result.commentCount > 0) {
+        emit safeThis->toastRequested(tr("Danmaku Loaded from %1 (%2)").arg(source).arg(result.commentCount));
+    } else if (!source.isEmpty()) {
+        emit safeThis->toastRequested(tr("Danmaku Loaded from %1").arg(source));
+    } else if (result.commentCount > 0) {
+        emit safeThis->toastRequested(tr("Danmaku Loaded (%1)").arg(result.commentCount));
+    } else {
+        emit safeThis->toastRequested(tr("Danmaku Loaded"));
     }
-
-    m_loading = true;
-    emit stateChanged();
-    qDebug().noquote()
-        << "[Danmaku][Player] Candidate load task start"
-        << "| media:" << contextTitle(mediaContext)
-        << "| mediaId:" << mediaContext.mediaId
-        << "| provider:" << candidate.provider
-        << "| endpointId:" << candidate.endpointId
-        << "| endpointName:" << candidate.endpointName
-        << "| targetId:" << candidate.targetId
-        << "| saveManualMatch:" << saveAsManualMatch;
-
-    try {
-        DanmakuLoadResult result =
-            co_await core->danmakuService()->prepareDanmakuForCandidate(
-                mediaContext, candidate);
-        if (!safeThis || !safeThis->m_core ||
-            requestId != safeThis->m_requestSerial) {
-            co_return;
-        }
-
-        safeThis->m_loading = false;
-        safeThis->m_assFilePath = result.assFilePath;
-        safeThis->setCommentPayload(result.comments);
-        safeThis->m_nativePayloadDirty = !result.comments.isEmpty();
-        safeThis->m_sourceTitle = result.sourceTitle;
-        safeThis->m_sourceProvider = result.provider;
-        safeThis->m_sourceServerId = result.sourceServerId;
-        safeThis->m_sourceServerName = result.sourceServerName;
-        safeThis->m_activeTargetId = candidate.targetId;
-        safeThis->m_activeEndpointId =
-            result.sourceServerId.trimmed().isEmpty()
-                ? candidate.endpointId
-                : result.sourceServerId;
-        safeThis->m_commentCount = result.commentCount;
-        qDebug().noquote()
-            << "[Danmaku][Player] Candidate load task finished"
-            << "| mediaId:" << mediaContext.mediaId
-            << "| success:" << result.success
-            << "| commentCount:" << result.commentCount
-            << "| provider:" << result.provider
-            << "| endpointId:" << result.sourceServerId
-            << "| endpointName:" << result.sourceServerName
-            << "| assPath:" << result.assFilePath
-            << "| nativePreferred:" << safeThis->prefersNativeRenderer()
-            << "| payloadCount:" << result.comments.size();
-
-        if (result.hasRenderableContent()) {
-            if (saveAsManualMatch) {
-                DanmakuMatchCandidate savedCandidate = candidate;
-                if (savedCandidate.endpointId.trimmed().isEmpty()) {
-                    savedCandidate.endpointId = result.sourceServerId;
-                }
-                if (savedCandidate.endpointName.trimmed().isEmpty()) {
-                    savedCandidate.endpointName = result.sourceServerName;
-                }
-                core->danmakuService()->saveManualMatch(mediaContext,
-                                                        savedCandidate);
-            }
-            const QString sourceServerName = result.sourceServerName.trimmed();
-            if (!sourceServerName.isEmpty() && result.commentCount > 0) {
-                emit safeThis->toastRequested(
-                    tr("Danmaku Loaded from %1 (%2)")
-                        .arg(sourceServerName)
-                        .arg(result.commentCount));
-            } else if (!sourceServerName.isEmpty()) {
-                emit safeThis->toastRequested(
-                    tr("Danmaku Loaded from %1").arg(sourceServerName));
-            } else {
-                emit safeThis->toastRequested(
-                    result.commentCount > 0
-                        ? tr("Danmaku Loaded (%1)").arg(result.commentCount)
-                        : tr("Danmaku Loaded"));
-            }
-            safeThis->updateDanmakuPresentation();
-        } else {
-            emit safeThis->toastRequested(tr("No danmaku available"));
-        }
-        emit safeThis->stateChanged();
-    } catch (const std::exception &e) {
-        if (!safeThis || requestId != safeThis->m_requestSerial) {
-            co_return;
-        }
-
-        safeThis->m_loading = false;
-        safeThis->m_sourceProvider.clear();
-        safeThis->m_sourceServerId.clear();
-        safeThis->m_sourceServerName.clear();
-        safeThis->m_commentCount = 0;
-        const QString errorMessage = QString::fromUtf8(e.what()).trimmed();
-        qWarning().noquote()
-            << "[Danmaku][Player] Candidate load task failed"
-            << "| mediaId:" << mediaContext.mediaId
-            << "| provider:" << candidate.provider
-            << "| endpointId:" << candidate.endpointId
-            << "| endpointName:" << candidate.endpointName
-            << "| targetId:" << candidate.targetId
-            << "| error:" << e.what();
-        emit safeThis->toastRequested(
-            isDandanCredentialError(errorMessage)
-                ? errorMessage
-                : tr("Failed to load danmaku"));
-        emit safeThis->stateChanged();
-    }
+    if (current()) emit safeThis->stateChanged();
 }

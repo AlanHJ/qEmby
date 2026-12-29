@@ -91,6 +91,30 @@ QPixmap blurredPixmap(const QPixmap& source, qreal radius)
     return result;
 }
 
+void drawGlassPanel(QPainter& painter, const QRectF& rect, qreal radius,
+                    const QColor& tint, const QColor& border,
+                    const QPixmap& backdrop, const QRectF& backdropRect,
+                    qreal backdropOpacity)
+{
+    const QRectF bounds = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+    if (bounds.isEmpty()) return;
+    QPainterPath panel;
+    panel.addRoundedRect(bounds, radius, radius);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (!backdrop.isNull() && backdropRect.intersects(bounds)) {
+        painter.save();
+        painter.setClipPath(panel, Qt::IntersectClip);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setOpacity(painter.opacity() * backdropOpacity);
+        painter.drawPixmap(backdropRect, backdrop, QRectF(backdrop.rect()));
+        painter.restore();
+    }
+    painter.fillPath(panel, tint);
+    if (border.isValid()) painter.strokePath(panel, QPen(border));
+    painter.restore();
+}
+
 QPixmap adaptiveLightPixmap(const QPixmap& source, const QColor& tint)
 {
     if (source.isNull() || !tint.isValid() || tint.alpha() == 0) return {};

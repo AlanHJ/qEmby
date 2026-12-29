@@ -3,6 +3,9 @@
 
 #include "../../api/networkmanager.h"
 #include "../../models/danmaku/danmakumodels.h"
+#include <QCache>
+#include <QDeadlineTimer>
+#include <QSharedPointer>
 
 class DanmuApiProvider
 {
@@ -18,8 +21,16 @@ public:
         DanmakuMatchCandidate candidate,
         DanmakuProviderConfig config) const;
 
+    void clearSearchCache();
+
 private:
-    NetworkManager *m_networkManager;
+    struct SearchEntry {
+        QJsonObject response;
+        QDeadlineTimer expires;
+    };
+    using SearchCache = QCache<QByteArray, SearchEntry>;
+    QSharedPointer<SearchCache> m_searchCache = QSharedPointer<SearchCache>::create(8);
+    QPointer<NetworkManager> m_networkManager;
 };
 
 #endif 

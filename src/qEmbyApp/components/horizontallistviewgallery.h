@@ -106,6 +106,7 @@ private:
     
     ShimmerWidget* m_shimmer = nullptr;
     bool m_imageRequestsSuspendedForVisibility = false;
+    bool m_refreshPriorityOnPaint = false;
 };
 
 #endif 

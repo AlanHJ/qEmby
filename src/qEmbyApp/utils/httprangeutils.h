@@ -15,6 +15,15 @@ struct Range {
     qint64 total = -1;
     bool partial = false;
 };
+
+struct TailHint {
+    QString headKey;
+    qint64 firstBlock = 0;
+    qint64 total = 0;
+};
+void rememberTail(TailHint hint);
+std::optional<TailHint> recentTail(const QString &headKey);
+
 std::optional<Range> requestRange(const QByteArray &value);
 std::optional<Range> contentRange(const QByteArray &value);
 QString blockKey(const QNetworkRequest &request, qint64 first);

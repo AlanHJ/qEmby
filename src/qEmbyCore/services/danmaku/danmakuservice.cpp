@@ -1,6 +1,11 @@
 #include "danmakuservice.h"
+#include "danmakumatchpolicy.h"
+#include "../media/mediaservice.h"
+#include <QElapsedTimer>
+#include <QTimer>
 
 #include "../../api/networkmanager.h"
+#include "../../api/networkrequesterror.h"
 #include "../../config/config_keys.h"
 #include "../../config/configstore.h"
 #include "../../models/media/mediaitem.h"
@@ -35,6 +40,7 @@
 #include <algorithm>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <qcorofuture.h>
 #include <stdexcept>
 #include <utility>
@@ -144,22 +150,12 @@ bool copyDirectoryRecursively(const QString &sourcePath, const QString &targetPa
 QString normalizedSourceMode(QString value)
 {
     value = value.trimmed().toLower();
-    if (value == QLatin1String(kDanmakuSourceModePreferLocal) || value == QLatin1String(kDanmakuSourceModeOnlineOnly) ||
-        value == QLatin1String(kDanmakuSourceModeLocalOnly))
+    if (value == QLatin1String(kDanmakuSourceModePreferLocal) || value == QLatin1String(kDanmakuSourceModePreferOnline) ||
+        value == QLatin1String(kDanmakuSourceModeOnlineOnly) || value == QLatin1String(kDanmakuSourceModeLocalOnly))
     {
         return value;
     }
     return QString::fromLatin1(kDanmakuSourceModePreferLocal);
-}
-
-QString cacheScopeForConfig(const DanmakuProviderConfig &config)
-{
-    const QString endpointId = config.endpointId.trimmed();
-    if (!endpointId.isEmpty())
-    {
-        return endpointId;
-    }
-    return config.baseUrl.trimmed().toLower();
 }
 
 QString endpointDisplayName(const DanmakuProviderConfig &config)
@@ -223,7 +219,7 @@ void applyEndpointMetadata(DanmakuMatchCandidate *candidate, const DanmakuProvid
 
     if (candidate->cacheScope.trimmed().isEmpty())
     {
-        candidate->cacheScope = cacheScopeForConfig(config);
+        candidate->cacheScope = config.cacheScope();
     }
     if (candidate->endpointId.trimmed().isEmpty())
     {
@@ -237,6 +233,7 @@ void applyEndpointMetadata(DanmakuMatchCandidate *candidate, const DanmakuProvid
 
 bool candidateBelongsToConfig(const DanmakuMatchCandidate &candidate, const DanmakuProviderConfig &config)
 {
+    if (candidate.provider != config.provider) return false;
     const QString endpointId = candidate.endpointId.trimmed();
     if (!endpointId.isEmpty())
     {
@@ -248,7 +245,7 @@ bool candidateBelongsToConfig(const DanmakuMatchCandidate &candidate, const Danm
     {
         return false;
     }
-    if (cacheScope == cacheScopeForConfig(config))
+    if (cacheScope == config.cacheScope())
     {
         return true;
     }
@@ -340,64 +337,6 @@ QColor parseColor(const QJsonValue &value)
     return ok ? QColor::fromRgb(rgb) : QColor(Qt::white);
 }
 
-double titleScore(const QString &lhs, const QString &rhs)
-{
-    if (lhs.isEmpty() || rhs.isEmpty())
-    {
-        return 0.0;
-    }
-
-    const QString normalizedLhs = lhs.trimmed().toLower();
-    const QString normalizedRhs = rhs.trimmed().toLower();
-    if (normalizedLhs == normalizedRhs)
-    {
-        return 1.0;
-    }
-    if (normalizedLhs.contains(normalizedRhs) || normalizedRhs.contains(normalizedLhs))
-    {
-        return 0.78;
-    }
-
-    auto comparable = [](QString value)
-    {
-        value.remove(QRegularExpression(QStringLiteral(R"([^\p{L}\p{N}]+)")));
-        return value;
-    };
-    const QString lhsValue = comparable(normalizedLhs);
-    const QString rhsValue = comparable(normalizedRhs);
-    if (lhsValue.size() < 2 || rhsValue.size() < 2)
-    {
-        return lhsValue == rhsValue ? 1.0 : 0.0;
-    }
-    auto bigrams = [](const QString &value)
-    {
-        QSet<QString> result;
-        for (int i = 0; i + 1 < value.size(); ++i)
-        {
-            result.insert(value.mid(i, 2));
-        }
-        return result;
-    };
-    const QSet<QString> lhsBigrams = bigrams(lhsValue);
-    const QSet<QString> rhsBigrams = bigrams(rhsValue);
-    int common = 0;
-    for (const QString &gram : lhsBigrams)
-    {
-        if (rhsBigrams.contains(gram))
-        {
-            ++common;
-        }
-    }
-    return (2.0 * common) / static_cast<double>(lhsBigrams.size() + rhsBigrams.size());
-}
-
-int yearHint(const QString &title)
-{
-    static const QRegularExpression yearPattern(QStringLiteral(R"((?:^|[^0-9])((?:19|20)[0-9]{2})(?:[^0-9]|$))"));
-    const QRegularExpressionMatch match = yearPattern.match(title);
-    return match.hasMatch() ? match.captured(1).toInt() : 0;
-}
-
 bool contentScopeAllowsContext(const DanmakuProviderConfig &config, const DanmakuMediaContext &context)
 {
     if (config.contentScope.compare(QStringLiteral("anime"), Qt::CaseInsensitive) != 0 || context.genres.isEmpty())
@@ -409,7 +348,8 @@ bool contentScopeAllowsContext(const DanmakuProviderConfig &config, const Danmak
         return true;
     }
 
-    const bool hasTmdbId = !context.providerIds.value(QStringLiteral("Tmdb")).toString().trimmed().isEmpty() ||
+    const bool hasTmdbId = context.isEpisode() ? !context.seriesTmdbId.isEmpty() :
+                             !context.providerIds.value(QStringLiteral("Tmdb")).toString().trimmed().isEmpty() ||
                            !context.providerIds.value(QStringLiteral("TMDb")).toString().trimmed().isEmpty() ||
                            !context.providerIds.value(QStringLiteral("tmdb")).toString().trimmed().isEmpty();
     const bool localFileAccessible = !context.path.trimmed().isEmpty() && QFileInfo(context.path.trimmed()).isFile();
@@ -419,286 +359,6 @@ bool contentScopeAllowsContext(const DanmakuProviderConfig &config, const Danmak
     
     
     return hasTmdbId || canUseFileFingerprint;
-}
-
-double bestCandidateTitleScore(const DanmakuMediaContext &context, const DanmakuMatchCandidate &candidate)
-{
-    const QString subject = context.isEpisode() ? context.seriesName : context.title;
-    const QString candidateSubject = candidate.subtitle.isEmpty() ? candidate.title : candidate.subtitle;
-    return std::max({titleScore(subject, candidateSubject), titleScore(context.originalTitle, candidateSubject),
-                      titleScore(context.title, candidate.title)});
-}
-
-QString candidateWorkTitle(const DanmakuMatchCandidate &candidate)
-{
-    QString title = candidate.subtitle.trimmed().isEmpty()
-                        ? candidate.title.trimmed()
-                        : candidate.subtitle.trimmed();
-    if (!candidate.subtitle.trimmed().isEmpty())
-    {
-        return title;
-    }
-
-    static const QRegularExpression seasonEpisodeSuffix(
-        QStringLiteral(R"((?:\s|[-_.])S\s*\d{1,2}\s*E\s*\d{1,4}.*$)"),
-        QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression chineseEpisodeSuffix(
-        QStringLiteral(R"(\s*[-:：]?\s*第\s*\d{1,4}\s*[话話集期].*$)"));
-    title.remove(seasonEpisodeSuffix);
-    title.remove(chineseEpisodeSuffix);
-    return title.trimmed();
-}
-
-int candidateMatchPriority(const DanmakuMatchCandidate &candidate)
-{
-    if (candidate.isHashMatch())
-    {
-        return 0;
-    }
-    if (candidate.isProviderIdMatch())
-    {
-        return 1;
-    }
-    if (candidate.matchReason.compare(QStringLiteral("filename"), Qt::CaseInsensitive) == 0)
-    {
-        return 2;
-    }
-    return 3;
-}
-
-void sortDanmakuCandidates(QList<DanmakuMatchCandidate> &candidates,
-                           const DanmakuMediaContext &context,
-                           const QString &manualKeyword)
-{
-    const QString query = manualKeyword.trimmed();
-    const bool manualBrowsing = !query.isEmpty();
-    QHash<QString, double> workBestScores;
-    QHash<QString, int> workBestCommentCounts;
-    for (const DanmakuMatchCandidate &candidate : std::as_const(candidates))
-    {
-        const QString workKey =
-            candidateWorkTitle(candidate).simplified().toCaseFolded();
-        if (!workBestScores.contains(workKey))
-        {
-            workBestScores.insert(workKey, candidate.score);
-        }
-        else
-        {
-            workBestScores[workKey] =
-                std::max(workBestScores.value(workKey), candidate.score);
-        }
-        workBestCommentCounts.insert(
-            workKey, std::max(workBestCommentCounts.value(workKey),
-                              candidate.commentCount));
-    }
-
-    std::stable_sort(
-        candidates.begin(), candidates.end(),
-        [&context, query, manualBrowsing, workBestScores,
-         workBestCommentCounts](const DanmakuMatchCandidate &lhs,
-                                const DanmakuMatchCandidate &rhs)
-        {
-            const int lhsPriority = candidateMatchPriority(lhs);
-            const int rhsPriority = candidateMatchPriority(rhs);
-            if (lhsPriority != rhsPriority)
-            {
-                return lhsPriority < rhsPriority;
-            }
-
-            const QString lhsWorkTitle = candidateWorkTitle(lhs);
-            const QString rhsWorkTitle = candidateWorkTitle(rhs);
-            const QString lhsWorkKey =
-                lhsWorkTitle.simplified().toCaseFolded();
-            const QString rhsWorkKey =
-                rhsWorkTitle.simplified().toCaseFolded();
-            const double lhsRelevance = manualBrowsing
-                                            ? titleScore(query, lhsWorkTitle)
-                                            : bestCandidateTitleScore(context, lhs);
-            const double rhsRelevance = manualBrowsing
-                                            ? titleScore(query, rhsWorkTitle)
-                                            : bestCandidateTitleScore(context, rhs);
-            if (std::abs(lhsRelevance - rhsRelevance) > 0.0001)
-            {
-                return lhsRelevance > rhsRelevance;
-            }
-
-            const bool sameWork =
-                lhsWorkKey == rhsWorkKey;
-            if (!sameWork)
-            {
-                const double lhsWorkScore = workBestScores.value(lhsWorkKey);
-                const double rhsWorkScore = workBestScores.value(rhsWorkKey);
-                if (!qFuzzyCompare(lhsWorkScore, rhsWorkScore))
-                {
-                    return lhsWorkScore > rhsWorkScore;
-                }
-                const int lhsWorkComments =
-                    workBestCommentCounts.value(lhsWorkKey);
-                const int rhsWorkComments =
-                    workBestCommentCounts.value(rhsWorkKey);
-                if (lhsWorkComments != rhsWorkComments)
-                {
-                    return lhsWorkComments > rhsWorkComments;
-                }
-                return QString::compare(lhsWorkTitle, rhsWorkTitle,
-                                        Qt::CaseInsensitive) < 0;
-            }
-
-            if (manualBrowsing &&
-                (lhs.episodeNumber > 0 || rhs.episodeNumber > 0))
-            {
-                const int lhsSeason = lhs.seasonNumber > 0 ? lhs.seasonNumber : 1;
-                const int rhsSeason = rhs.seasonNumber > 0 ? rhs.seasonNumber : 1;
-                if (lhsSeason != rhsSeason)
-                {
-                    return lhsSeason < rhsSeason;
-                }
-
-                const int lhsEpisode = lhs.episodeNumber > 0
-                                           ? lhs.episodeNumber
-                                           : std::numeric_limits<int>::max();
-                const int rhsEpisode = rhs.episodeNumber > 0
-                                           ? rhs.episodeNumber
-                                           : std::numeric_limits<int>::max();
-                if (lhsEpisode != rhsEpisode)
-                {
-                    return lhsEpisode < rhsEpisode;
-                }
-            }
-
-            if (!qFuzzyCompare(lhs.score, rhs.score))
-            {
-                return lhs.score > rhs.score;
-            }
-            if (lhs.commentCount != rhs.commentCount)
-            {
-                return lhs.commentCount > rhs.commentCount;
-            }
-            const int titleComparison =
-                QString::compare(lhs.title, rhs.title, Qt::CaseInsensitive);
-            if (titleComparison != 0)
-            {
-                return titleComparison < 0;
-            }
-            const int endpointComparison = QString::compare(
-                lhs.endpointName, rhs.endpointName, Qt::CaseInsensitive);
-            if (endpointComparison != 0)
-            {
-                return endpointComparison < 0;
-            }
-            return lhs.targetId < rhs.targetId;
-        });
-}
-
-bool isPlausibleOnlineCandidate(const DanmakuMediaContext &context, const DanmakuMatchCandidate &candidate)
-{
-    if (!candidate.isValid())
-    {
-        return false;
-    }
-    if (candidate.isHashMatch() || candidate.isProviderIdMatch())
-    {
-        return true;
-    }
-
-    const double minimumTitleScore = context.isEpisode() ? 0.48 : 0.58;
-    if (bestCandidateTitleScore(context, candidate) < minimumTitleScore)
-    {
-        return false;
-    }
-
-    if (context.isEpisode() && context.episodeNumber > 0 && candidate.episodeNumber > 0 &&
-        context.episodeNumber != candidate.episodeNumber)
-    {
-        return false;
-    }
-    if (context.isEpisode() && context.seasonNumber > 0 && candidate.seasonNumber > 0 &&
-        context.seasonNumber != candidate.seasonNumber)
-    {
-        return false;
-    }
-
-    const QString candidateSubject = candidate.subtitle.isEmpty() ? candidate.title : candidate.subtitle;
-    const int candidateYear = yearHint(candidateSubject);
-    if (!context.isEpisode() && context.productionYear > 0 && candidateYear > 0 &&
-        std::abs(context.productionYear - candidateYear) > 1)
-    {
-        return false;
-    }
-
-    if (context.durationMs > 0 && candidate.durationMs > 0)
-    {
-        const qint64 allowedDifference = std::max<qint64>(5 * 60 * 1000, context.durationMs * 18 / 100);
-        if (std::llabs(context.durationMs - candidate.durationMs) > allowedDifference)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-double onlineConfidenceThreshold(const DanmakuMediaContext &context)
-{
-    return context.isEpisode() ? 72.0 : 62.0;
-}
-
-void parseSeasonEpisodeHint(const QString &text, int *seasonNumber, int *episodeNumber)
-{
-    if (!seasonNumber || !episodeNumber)
-    {
-        return;
-    }
-
-    *seasonNumber = -1;
-    *episodeNumber = -1;
-
-    const QString normalized = text.trimmed();
-    const QRegularExpression seasonEpisodePattern(
-        QStringLiteral(R"((?:^|[^A-Za-z0-9])S(\d{1,2})\s*E(\d{1,3})(?:[^A-Za-z0-9]|$))"),
-        QRegularExpression::CaseInsensitiveOption);
-    QRegularExpressionMatch match = seasonEpisodePattern.match(normalized);
-    if (match.hasMatch())
-    {
-        *seasonNumber = match.captured(1).toInt();
-        *episodeNumber = match.captured(2).toInt();
-        return;
-    }
-
-    const QRegularExpression episodeOnlyPattern(QStringLiteral(R"(第\s*0*(\d{1,3})\s*[话集])"));
-    match = episodeOnlyPattern.match(normalized);
-    if (match.hasMatch())
-    {
-        *episodeNumber = match.captured(1).toInt();
-    }
-}
-
-double computeLocalCandidateScore(const DanmakuMediaContext &context, const QString &candidateTitle,
-                                  int candidateSeason, int candidateEpisode, const QString &manualKeyword)
-{
-    double score = 0.0;
-    const QString subjectTitle = context.isEpisode() ? context.seriesName : context.title;
-    score += titleScore(subjectTitle, candidateTitle) * 55.0;
-    score += titleScore(context.originalTitle, candidateTitle) * 18.0;
-    score += titleScore(context.title, candidateTitle) * 18.0;
-    score += titleScore(manualKeyword, candidateTitle) * 12.0;
-
-    if (!context.path.trimmed().isEmpty())
-    {
-        const QString fileStem = QFileInfo(context.path.trimmed()).completeBaseName().trimmed();
-        score += titleScore(fileStem, candidateTitle) * 14.0;
-    }
-
-    if (context.isEpisode() && context.episodeNumber > 0 && candidateEpisode > 0 &&
-        context.episodeNumber == candidateEpisode)
-    {
-        score += 24.0;
-    }
-    if (context.isEpisode() && context.seasonNumber > 0 && candidateSeason > 0 &&
-        context.seasonNumber == candidateSeason)
-    {
-        score += 8.0;
-    }
-    return score;
 }
 
 int countAssDialogueLines(const QByteArray &rawData)
@@ -803,13 +463,16 @@ QList<DanmakuMatchCandidate> searchLocalDanmakuCandidates(const QString &directo
                 indexed.path = fileInfo.absoluteFilePath();
             }
             indexed.title = localCandidateTitle(fileInfo);
-            parseSeasonEpisodeHint(indexed.title, &indexed.seasonNumber, &indexed.episodeNumber);
+            const DanmakuTitle parsed(indexed.title);
+            indexed.seasonNumber = parsed.season;
+            indexed.episodeNumber = parsed.episode;
             indexedFiles.append(indexed);
         }
         QMutexLocker locker(&indexMutex);
         indexCache.insert(directoryPath, {QDateTime::currentDateTimeUtc(), indexedFiles});
     }
 
+    const DanmakuMatchPolicy policy(DanmakuMatchPolicy(context).searchContext(manualKeyword));
     candidates.reserve(indexedFiles.size());
     for (const IndexedLocalFile &indexed : std::as_const(indexedFiles))
     {
@@ -821,23 +484,13 @@ QList<DanmakuMatchCandidate> searchLocalDanmakuCandidates(const QString &directo
         candidate.seasonNumber = indexed.seasonNumber;
         candidate.episodeNumber = indexed.episodeNumber;
         candidate.matchReason = QStringLiteral("local-file");
-        candidate.score = computeLocalCandidateScore(context, candidate.title, candidate.seasonNumber,
-                                                     candidate.episodeNumber, manualKeyword.trimmed());
+        policy.evaluate(candidate);
         if (candidate.isValid())
         {
             candidates.append(candidate);
         }
     }
 
-    std::sort(candidates.begin(), candidates.end(),
-              [](const DanmakuMatchCandidate &lhs, const DanmakuMatchCandidate &rhs)
-              {
-                  if (!qFuzzyCompare(lhs.score, rhs.score))
-                  {
-                      return lhs.score > rhs.score;
-                  }
-                  return lhs.title < rhs.title;
-              });
     return candidates;
 }
 
@@ -1025,8 +678,9 @@ QList<DanmakuComment> parseLocalXmlComments(const QByteArray &rawData)
 
 } 
 
-DanmakuService::DanmakuService(NetworkManager *networkManager, ServerManager *serverManager, QObject *parent)
-    : QObject(parent), m_networkManager(networkManager), m_serverManager(serverManager),
+DanmakuService::DanmakuService(NetworkManager *networkManager, ServerManager *serverManager,
+                               QObject *parent, MediaService *mediaService)
+    : QObject(parent), m_mediaService(mediaService), m_serverManager(serverManager),
       m_dandanplayProvider(new DandanplayProvider(networkManager)),
       m_danmuApiProvider(new DanmuApiProvider(networkManager)), m_cacheStore(new DanmakuCacheStore())
 {
@@ -1057,7 +711,9 @@ DanmakuMatchCandidate DanmakuService::createLocalFileCandidate(QString filePath)
     candidate.cacheScope = QDir::fromNativeSeparators(fileInfo.absolutePath());
     candidate.title = localCandidateTitle(fileInfo);
     candidate.matchReason = QStringLiteral("manual-local-file");
-    parseSeasonEpisodeHint(candidate.title, &candidate.seasonNumber, &candidate.episodeNumber);
+    const DanmakuTitle parsed(candidate.title);
+    candidate.seasonNumber = parsed.season;
+    candidate.episodeNumber = parsed.episode;
     return candidate;
 }
 
@@ -1105,11 +761,13 @@ bool DanmakuService::ensureLocalDanmakuDirectory(QString serverId)
     return created;
 }
 
-DanmakuRenderOptions DanmakuService::renderOptions() const
+DanmakuRenderOptions DanmakuService::renderOptions(QString serverId) const
 {
     DanmakuRenderOptions options;
     auto *store = ConfigStore::instance();
-    options.enabled = store->get<bool>(ConfigKeys::PlayerDanmakuEnabled, options.enabled);
+    options.enabled = store->get<bool>(ConfigKeys::PlayerDanmakuEnabled, false);
+    if (!serverId.isEmpty())
+        options.enabled = store->get<bool>(providerKey(serverId, ConfigKeys::PlayerDanmakuEnabled), options.enabled);
     options.opacity = store->get<QString>(ConfigKeys::PlayerDanmakuOpacity, QString::number(options.opacity * 100)).toDouble() / 100.0;
     options.fontScale =
         store->get<QString>(ConfigKeys::PlayerDanmakuFontScale, QString::number(options.fontScale * 100)).toDouble() / 100.0;
@@ -1203,7 +861,12 @@ DanmakuProviderConfig DanmakuService::providerConfigForCandidate(QString serverI
             return config;
         }
     }
-    return providerConfig(serverId);
+    if (candidate.provider == QLatin1String(kLocalDanmakuProvider) ||
+        (candidate.endpointId.isEmpty() && candidate.cacheScope.isEmpty()))
+        return providerConfig(serverId);
+    DanmakuProviderConfig missing;
+    missing.enabled = false;
+    return missing;
 }
 
 bool DanmakuService::autoMatchEnabled(const QString &serverId) const
@@ -1217,11 +880,14 @@ bool DanmakuService::autoMatchEnabled(const QString &serverId) const
     return ConfigStore::instance()->get<bool>(providerKey(resolvedServerId, ConfigKeys::DanmakuAutoMatch), true);
 }
 
-QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmaku(DanmakuMediaContext context, QString manualKeyword)
+QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmaku(
+    DanmakuMediaContext context, QString manualKeyword, bool requireAss, std::function<bool()> stillCurrent)
 {
     QPointer<DanmakuService> guard(this);
+    const auto canceled = [guard, stillCurrent] { return !guard || (stillCurrent && !stillCurrent()); };
     DanmakuLoadResult loadResult;
-    const DanmakuRenderOptions options = renderOptions();
+    const DanmakuRenderOptions options = renderOptions(context.serverId);
+    context = DanmakuMatchPolicy(context).context;
     qDebug().noquote() << "[Danmaku][Service] Prepare start"
                        << "| media:" << context.displayTitle() << "| mediaId:" << context.mediaId
                        << "| sourceId:" << context.mediaSourceId << "| serverId:" << context.serverId
@@ -1244,8 +910,12 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmaku(DanmakuMediaContex
                        << "| hasAppSecret:" << !config.appSecret.trimmed().isEmpty()
                        << "| hasAccessToken:" << !config.accessToken.trimmed().isEmpty();
 
+    QElapsedTimer timer;
+    timer.start();
     DanmakuMatchResult matchResult = co_await resolveMatch(context, manualKeyword);
-    if (!guard) co_return DanmakuLoadResult{};
+    qDebug() << "[Danmaku][Service] Decision | ms:" << timer.elapsed()
+             << "| cached:" << matchResult.cacheHit << "| reason:" << matchResult.selected.matchReason;
+    if (canceled()) co_return DanmakuLoadResult{};
     loadResult.matchResult = matchResult;
     loadResult.needManualMatch = !matchResult.matched;
     if (!matchResult.matched)
@@ -1266,14 +936,11 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmaku(DanmakuMediaContex
     std::exception_ptr staleTargetException;
     try
     {
-        loadResult = co_await prepareDanmakuForCandidate(context, matchResult.selected);
+        loadResult = co_await prepareDanmakuForCandidate(context, matchResult.selected, requireAss, stillCurrent);
     }
-    catch (const std::exception &e)
+    catch (const NetworkRequestError &e)
     {
-        const QString errorMessage = QString::fromUtf8(e.what());
-        const bool staleDanmuApiTarget = matchResult.selected.provider == QLatin1String("danmu_api") &&
-                                         errorMessage.contains(QStringLiteral("HTTP 404"), Qt::CaseInsensitive);
-        if (!staleDanmuApiTarget)
+        if (matchResult.selected.provider != QLatin1String("danmu_api") || e.httpStatus() != 404)
         {
             throw;
         }
@@ -1285,21 +952,62 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmaku(DanmakuMediaContex
 
     
     
-    if (!guard) co_return DanmakuLoadResult{};
+    if (canceled()) co_return DanmakuLoadResult{};
     if (staleTargetException)
     {
-        m_cacheStore->removeMatch(context);
+        DanmakuMatchCandidate current;
+        bool manual = false;
+        if (m_cacheStore->loadMatch(context, &current, &manual) &&
+            current.endpointId == matchResult.selected.endpointId &&
+            current.targetId == matchResult.selected.targetId && manual == matchResult.manualOverride)
+            m_cacheStore->removeMatch(context);
         DanmakuMatchResult refreshedMatch = co_await resolveMatch(context, context.displayTitle());
-        if (!guard) co_return DanmakuLoadResult{};
+        if (canceled()) co_return DanmakuLoadResult{};
         if (!refreshedMatch.matched || !refreshedMatch.selected.isValid())
         {
             std::rethrow_exception(staleTargetException);
         }
-        loadResult = co_await prepareDanmakuForCandidate(context, refreshedMatch.selected);
+        loadResult = co_await prepareDanmakuForCandidate(context, refreshedMatch.selected, requireAss, stillCurrent);
+        if (canceled()) co_return DanmakuLoadResult{};
         matchResult = refreshedMatch;
     }
+    else if (loadResult.emptyResponse && !matchResult.manualOverride &&
+             matchResult.selected.provider == QLatin1String("danmu_api") && manualKeyword.trimmed().isEmpty())
+    {
+
+
+        const DanmakuMatchPolicy policy(context);
+        auto first = matchResult.selected;
+        if (!context.isEpisode() && !first.workYear) first.workYear = context.productionYear;
+        const DanmakuMatchPreferences preferences(context.serverId);
+        const auto alternative = [policy, first, preferences](QList<DanmakuMatchCandidate> items) {
+            items.removeIf([policy, first](const DanmakuMatchCandidate &other) {
+                return other.confirmedEmpty || !policy.sameDanmuApiRelease(first, other) ||
+                       (first.endpointId == other.endpointId && first.targetId == other.targetId);
+            });
+            return policy.select(items, preferences);
+        };
+        auto next = alternative(matchResult.candidates);
+        const auto subject = context.isEpisode() ? context.seriesName : context.title;
+        if (!next.isValid() && first.workYear > 0 && !subject.trimmed().isEmpty() &&
+            (matchResult.cacheHit || first.matchReason == QLatin1String("filename"))) {
+            const auto source = providerConfigForCandidate(context.serverId, first);
+            const auto items = co_await searchCandidatesForConfig(context, source, subject);
+            if (canceled()) co_return DanmakuLoadResult{};
+            next = alternative(items);
+        }
+        if (next.isValid()) {
+            qDebug() << "[Danmaku][Service] Empty source, trying same release | cached:" << next.commentsCached;
+            loadResult = co_await prepareDanmakuForCandidate(context, next, requireAss, stillCurrent);
+            if (canceled()) co_return DanmakuLoadResult{};
+            matchResult.selected = next;
+            matchResult.cacheHit = false;
+        }
+    }
+    qDebug() << "[Danmaku][Service] Prepared | totalMs:" << timer.elapsed()
+             << "| requestedAss:" << requireAss << "| payload:" << loadResult.comments.size();
     loadResult.matchResult = matchResult;
-    if (!loadResult.success && loadResult.commentCount <= 0 &&
+    if (!loadResult.success && loadResult.retryAfterSeconds == 0 && loadResult.commentCount <= 0 &&
         matchResult.selected.provider != QLatin1String(kLocalDanmakuProvider))
     {
         loadResult.needManualMatch = true;
@@ -1307,12 +1015,13 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmaku(DanmakuMediaContex
     co_return loadResult;
 }
 
-QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(DanmakuMediaContext context,
-                                                                          DanmakuMatchCandidate candidate)
+QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(
+    DanmakuMediaContext context, DanmakuMatchCandidate candidate, bool requireAss,
+    std::function<bool()> stillCurrent)
 {
     QPointer<DanmakuService> guard(this);
     DanmakuLoadResult loadResult;
-    const DanmakuRenderOptions options = renderOptions();
+    const DanmakuRenderOptions options = renderOptions(context.serverId);
     if (!candidate.isValid() || !options.enabled)
     {
         co_return loadResult;
@@ -1321,12 +1030,12 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
     const DanmakuProviderConfig config = providerConfigForCandidate(context.serverId, candidate);
     if (candidate.provider != QLatin1String(kLocalDanmakuProvider))
     {
+        if (!config.enabled || config.provider != candidate.provider) co_return loadResult;
         applyEndpointMetadata(&candidate, config);
         if (candidate.provider == QLatin1String("dandanplay")) {
             
             
-            candidate.cacheScope = QStringLiteral("%1|withRelated=%2")
-                .arg(cacheScopeForConfig(config)).arg(config.withRelated ? 1 : 0);
+            candidate.cacheScope = config.cacheScope(true);
         }
     }
     loadResult.provider = candidate.provider;
@@ -1364,7 +1073,7 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
 
         const QString assKey = assCacheKey(candidate, options);
         QString cachedAssPath;
-        if (m_cacheStore->loadAssPath(assKey, &cachedAssPath, config.cacheHours))
+        if (requireAss && m_cacheStore->loadAssPath(assKey, &cachedAssPath, config.cacheHours))
         {
             loadResult.success = true;
             loadResult.assFilePath = cachedAssPath;
@@ -1385,7 +1094,7 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
         };
 
         auto localParseFuture = QtConcurrent::run(
-            [localFilePath, suffix, options, assKey, cachedAssPath]() -> LocalParseResult
+            [localFilePath, suffix, options, assKey, cachedAssPath, requireAss]() -> LocalParseResult
             {
                 LocalParseResult result;
                 result.assPath = cachedAssPath;
@@ -1406,7 +1115,7 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
                     result.comments = parseLocalXmlComments(rawData);
                 }
 
-                if (!result.comments.isEmpty() && result.assPath.isEmpty())
+                if (requireAss && !result.comments.isEmpty() && result.assPath.isEmpty())
                 {
                     const QString assContent = DanmakuAssComposer::composeAss(result.comments, options);
                     DanmakuCacheStore store;
@@ -1437,6 +1146,10 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
 
         loadResult.comments = parseResult.comments;
         loadResult.commentCount = parseResult.comments.size();
+        if (!requireAss) {
+            loadResult.success = true;
+            co_return loadResult;
+        }
         if (!parseResult.assPath.isEmpty())
         {
             loadResult.assFilePath = parseResult.assPath;
@@ -1458,23 +1171,14 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
         co_return loadResult;
     }
 
-    if (!config.enabled)
-    {
-        qDebug().noquote() << "[Danmaku][Service] Online provider disabled, skip remote candidate"
-                           << "| provider:" << candidate.provider << "| targetId:" << candidate.targetId;
-        co_return loadResult;
-    }
-
     const QString assKey = assCacheKey(candidate, options);
     QString cachedAssPath;
     if (m_cacheStore->loadAssPath(assKey, &cachedAssPath, config.cacheHours))
     {
         loadResult.success = true;
         loadResult.assFilePath = cachedAssPath;
-        updateCommentCountFromAss(&loadResult);
         qDebug().noquote() << "[Danmaku][Service] ASS cache hit"
-                           << "| assKey:" << assKey << "| path:" << cachedAssPath
-                           << "| commentCount:" << loadResult.commentCount;
+                           << "| assKey:" << assKey << "| path:" << cachedAssPath;
     }
 
     
@@ -1489,13 +1193,25 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
             return store.loadComments(cProvider, cCacheScope, cTargetId, cCacheHours);
         });
     QList<DanmakuComment> comments = co_await commentCacheFuture;
-    if (!guard) co_return DanmakuLoadResult{};
+
+    if (!guard || (stillCurrent && !stillCurrent())) co_return DanmakuLoadResult{};
     qDebug().noquote() << "[Danmaku][Service] Comment cache"
                        << "| provider:" << candidate.provider << "| cacheScope:" << candidate.cacheScope
                        << "| targetId:" << candidate.targetId << "| count:" << comments.size();
 
     if (comments.isEmpty())
     {
+
+        const auto endpoint = qMakePair(config.provider, config.cacheScope());
+        const qint64 remaining = m_commentCooldowns.value(endpoint).remainingTime();
+        if (remaining > 0) {
+            if (loadResult.hasRenderableTrack()) updateCommentCountFromAss(&loadResult);
+            else loadResult.retryAfterSeconds = int((remaining + 999) / 1000);
+            qDebug() << "[Danmaku][Service] Comment cooldown | provider:" << config.provider
+                     << "| remainingMs:" << remaining;
+            co_return loadResult;
+        }
+        m_commentCooldowns.remove(endpoint);
         try
         {
             if (config.provider == QStringLiteral("dandanplay"))
@@ -1534,6 +1250,22 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
         }
         catch (const std::exception &e)
         {
+            if (!guard) co_return DanmakuLoadResult{};
+            const auto *networkError = dynamic_cast<const NetworkRequestError *>(&e);
+            if (networkError && networkError->httpStatus() == 404 && config.provider == QLatin1String("danmu_api"))
+                m_danmuApiProvider->clearSearchCache();
+            if (networkError && networkError->httpStatus() == 429) {
+                const int seconds = std::max(1, networkError->retryAfterSeconds(30));
+                const QDeadlineTimer deadline(qint64(seconds) * 1000);
+                if (deadline > m_commentCooldowns.value(endpoint))
+                    m_commentCooldowns.insert(endpoint, deadline);
+                if (!loadResult.hasRenderableTrack()) {
+                    loadResult.retryAfterSeconds = int((m_commentCooldowns.value(endpoint).remainingTime() + 999) / 1000);
+                    qWarning() << "[Danmaku][Service] HTTP 429 | provider:" << config.provider
+                               << "| retryAfterSeconds:" << loadResult.retryAfterSeconds;
+                    co_return loadResult;
+                }
+            }
             qWarning().noquote() << "[Danmaku][Service] Fetch comments failed"
                                  << "| provider:" << config.provider << "| targetId:" << candidate.targetId
                                  << "| error:" << e.what();
@@ -1549,6 +1281,10 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
         }
     }
 
+    if (!comments.isEmpty() || !loadResult.hasRenderableTrack()) {
+        m_recentDanmuCounts.insert(qMakePair(candidate.cacheScope, candidate.targetId),
+                                   new CommentSample{int(comments.size()), QDeadlineTimer(30000)});
+    }
     if (comments.isEmpty())
     {
         if (loadResult.hasRenderableTrack())
@@ -1559,6 +1295,7 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
             co_return loadResult;
         }
 
+        loadResult.emptyResponse = true;
         qDebug().noquote() << "[Danmaku][Service] No comments available for selected candidate"
                            << "| provider:" << candidate.provider << "| targetId:" << candidate.targetId;
         co_return loadResult;
@@ -1567,17 +1304,13 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
     loadResult.commentCount = comments.size();
     loadResult.comments = comments;
 
+    if (!requireAss) {
+        loadResult.success = true;
+        co_return loadResult;
+    }
     if (!loadResult.success)
     {
-        
-        auto assComposeFuture = QtConcurrent::run(
-            [comments = std::move(comments), options, assKey]()
-            {
-                const QString assContent = DanmakuAssComposer::composeAss(comments, options);
-                DanmakuCacheStore store;
-                return store.saveAssFile(assKey, assContent);
-            });
-        const QString assPath = co_await assComposeFuture;
+        const QString assPath = co_await composeTrack(context, candidate, std::move(comments));
         if (!guard) co_return DanmakuLoadResult{};
         if (assPath.isEmpty())
         {
@@ -1601,8 +1334,13 @@ QCoro::Task<DanmakuLoadResult> DanmakuService::prepareDanmakuForCandidate(Danmak
 QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchCandidates(DanmakuMediaContext context,
                                                                            QString manualKeyword)
 {
-    const QList<DanmakuMatchCandidate> candidates =
-        co_await searchCandidatesForConfig(context, providerConfig(context.serverId), manualKeyword);
+    QPointer<DanmakuService> guard(this);
+    context = DanmakuMatchPolicy(context).context;
+    const auto config = providerConfig(context.serverId);
+    if (config.enabled && config.provider == QLatin1String("dandanplay") && m_dandanplayProvider->canSearch(config))
+        context = co_await prepareDandanContext(context, manualKeyword.trimmed().isEmpty());
+    if (!guard) co_return QList<DanmakuMatchCandidate>{};
+    const auto candidates = co_await guard->searchCandidatesForConfig(context, config, manualKeyword);
     co_return candidates;
 }
 
@@ -1628,6 +1366,7 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchCandidatesForCon
         co_return candidates;
     }
 
+    QPointer<DanmakuService> guard(this);
     if (config.provider == QStringLiteral("dandanplay"))
     {
         candidates = co_await m_dandanplayProvider->searchCandidates(context, config, manualKeyword);
@@ -1636,103 +1375,164 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchCandidatesForCon
     {
         candidates = co_await m_danmuApiProvider->searchCandidates(context, config, manualKeyword);
     }
-    const QString cacheScope = cacheScopeForConfig(config);
-    for (DanmakuMatchCandidate &candidate : candidates)
-    {
-        if (candidate.cacheScope.trimmed().isEmpty())
-        {
-            candidate.cacheScope = cacheScope;
-        }
+    if (!guard) co_return QList<DanmakuMatchCandidate>{};
+    const QString scope = config.cacheScope(true);
+    for (auto &candidate : candidates) {
         applyEndpointMetadata(&candidate, config);
+        const auto *sample = m_recentDanmuCounts.object(qMakePair(scope, candidate.targetId));
+        if (sample && !sample->expires.hasExpired()) {
+            candidate.commentCount = sample->count;
+            candidate.confirmedEmpty = sample->count == 0;
+        }
+    }
+    const bool manual = !manualKeyword.trimmed().isEmpty();
+    const bool readCount = manual || DanmakuMatchPreferences(context.serverId).mostComments;
+    if (!context.seriesLookup && !candidates.isEmpty() && config.cacheHours > 0 &&
+        (readCount || candidates.size() > 1)) {
+        auto hints = QtConcurrent::run([items = std::move(candidates), hours = config.cacheHours,
+                                        scope, manual, readCount]() mutable {
+            DanmakuCacheStore store;
+            for (auto &item : items)
+                if (manual || item.plausible) store.applyCommentHint(item, scope, hours, readCount);
+            return items;
+        });
+        candidates = co_await hints;
+        if (!guard) co_return QList<DanmakuMatchCandidate>{};
     }
     qDebug().noquote() << "[Danmaku][Service] Search candidates"
                        << "| mediaId:" << context.mediaId << "| provider:" << config.provider
                        << "| endpointId:" << config.endpointId << "| endpointName:" << config.endpointName
-                       << "| cacheScope:" << cacheScope << "| manualKeyword:" << manualKeyword.trimmed()
+                       << "| manual:" << manual << "| readCount:" << readCount
                        << "| count:" << candidates.size();
     co_return candidates;
 }
 
-QCoro::Task<QList<DanmakuService::ProviderSearchOutcome>>
-DanmakuService::searchProvidersInParallel(DanmakuMediaContext context, QList<DanmakuProviderConfig> configs,
-                                          QString manualKeyword)
+QCoro::Task<DanmakuMediaContext> DanmakuService::prepareDandanContext(
+    DanmakuMediaContext context, bool fingerprint)
 {
     QPointer<DanmakuService> guard(this);
-    if (configs.isEmpty())
-    {
-        co_return QList<ProviderSearchOutcome>{};
-    }
+    QElapsedTimer timer;
+    timer.start();
 
-    const bool needsDandanFingerprint =
-        manualKeyword.trimmed().isEmpty() &&
-        std::any_of(configs.cbegin(), configs.cend(), [](const DanmakuProviderConfig &config)
-                    { return config.enabled && config.provider == QLatin1String("dandanplay"); });
-    if (needsDandanFingerprint && m_dandanplayProvider)
-    {
-        QString cachedFingerprint;
-        if (m_cacheStore && m_cacheStore->loadFingerprint(context, &cachedFingerprint))
-        {
-            context.fileHash = cachedFingerprint;
-            qDebug().noquote() << "[Danmaku][Service] Media fingerprint cache hit"
-                               << "| mediaId:" << context.mediaId << "| sourceId:" << context.mediaSourceId
-                               << "| fileSize:" << context.fileSize;
-        }
-        else
-        {
+    std::optional<QCoro::Task<MediaItem>> series;
+    if (context.isEpisode() && !context.seriesId.isEmpty() && m_mediaService &&
+        m_serverManager && m_serverManager->activeProfile().id == context.serverId &&
+        m_serverManager->activeProfile().userId == context.userId)
+        series.emplace(m_mediaService->getSeriesDetail(context.seriesId));
+    if (fingerprint && context.fileHash.isEmpty()) {
+        const bool cached = m_cacheStore->loadFingerprint(context, &context.fileHash);
+        if (!cached) {
             context = co_await m_dandanplayProvider->enrichMediaFingerprint(context);
-            if (!guard) co_return QList<ProviderSearchOutcome>{};
-            if (m_cacheStore && !context.fileHash.isEmpty())
-            {
-                m_cacheStore->saveFingerprint(context, context.fileHash);
+            if (!guard) co_return context;
+            if (!context.fileHash.isEmpty()) guard->m_cacheStore->saveFingerprint(context, context.fileHash);
+        }
+        qDebug() << "[Danmaku][Service] Fingerprint | ms:" << timer.elapsed()
+                 << "| cached:" << cached << "| available:" << !context.fileHash.isEmpty();
+    }
+    if (series) {
+        const auto detail = co_await *series;
+        if (detail.id == context.seriesId && detail.type == QLatin1String("Series")) {
+            for (auto it = detail.providerIds.cbegin(); it != detail.providerIds.cend(); ++it) {
+                if (it.key().compare(QStringLiteral("Tmdb"), Qt::CaseInsensitive) == 0)
+                    context.seriesTmdbId = it.value().toString().trimmed();
             }
+            context.seriesOriginalTitle = detail.originalTitle;
+            context.seriesProductionYear = detail.productionYear;
+            if (!detail.name.isEmpty()) context.seriesName = detail.name;
+            if (context.genres.isEmpty()) context.genres = detail.genres;
         }
     }
+    co_return context;
+}
 
-    struct SharedSearchState
-    {
+QCoro::Task<QList<DanmakuService::ProviderSearchOutcome>>
+DanmakuService::searchProvidersInParallel(DanmakuMediaContext context, QList<DanmakuProviderConfig> configs,
+                                          QString manualKeyword, bool automatic, SearchProgress progress)
+{
+    QPointer<DanmakuService> guard(this);
+    if (configs.isEmpty()) co_return QList<ProviderSearchOutcome>{};
+    struct SharedSearchState {
         QPromise<QList<ProviderSearchOutcome>> promise;
         QList<ProviderSearchOutcome> outcomes;
         int remaining = 0;
+        int pendingHash = 0;
+        bool strongId = false;
+        void finish() {
+            if (remaining < 0) return;
+            remaining = -1;
+            promise.addResult(outcomes);
+            promise.finish();
+        }
     };
+    QObject searchLifetime;
+    for (auto &config : configs) config.searchLifetime = &searchLifetime;
     const auto state = QSharedPointer<SharedSearchState>::create();
     state->remaining = configs.size();
-    QFuture<QList<ProviderSearchOutcome>> completionFuture = state->promise.future();
-    state->promise.start();
-    const auto destructionConnection = connect(this, &QObject::destroyed, [state]() {
-        
-        
-        if (state->remaining > 0) {
-            state->remaining = 0;
-            state->promise.addResult(QList<ProviderSearchOutcome>{});
-            state->promise.finish();
-        }
+    const bool compareSources = automatic && DanmakuMatchPreferences(context.serverId).compareSources();
+    state->pendingHash = std::count_if(configs.cbegin(), configs.cend(), [](const auto &config) {
+        return config.provider == QLatin1String("dandanplay");
     });
+    auto future = state->promise.future();
+    state->promise.start();
+    const auto destroyed = connect(this, &QObject::destroyed, [state] { state->finish(); });
+    const auto start = [guard, state, manualKeyword, automatic, compareSources, progress](
+                           DanmakuMediaContext media, DanmakuProviderConfig config) {
+        if (!guard || state->remaining <= 0) return;
+        QCoro::connect(guard->searchProviderSafely(media, config, manualKeyword), guard.data(),
+            [guard, state, automatic, compareSources, progress, media](ProviderSearchOutcome outcome) {
+                if (!guard || state->remaining <= 0) return;
+                if (outcome.config.provider == QLatin1String("dandanplay")) --state->pendingHash;
+                const auto best = automatic && !compareSources ? DanmakuMatchPolicy(media).select(outcome.candidates)
+                                            : DanmakuMatchCandidate{};
+                const bool exact = best.isHashMatch() && outcome.candidates.size() == 1;
+                const bool strong = best.isProviderIdMatch() && media.isEpisode() &&
+                    media.seasonNumber > 0 && best.seasonNumber == media.seasonNumber &&
+                    best.episodeNumber == media.episodeNumber && !best.inferredEpisode;
+                state->outcomes.append(std::move(outcome));
+                --state->remaining;
+                if (state->remaining == 0 || exact) {
+                    qDebug() << "[Danmaku][Service] Search complete | exact:" << exact
+                             << "| pending:" << state->remaining;
+                    state->finish();
+                    return;
+                }
+                if (progress) {
+                    QList<DanmakuMatchCandidate> partial;
+                    for (const auto &entry : std::as_const(state->outcomes)) partial.append(entry.candidates);
+                    if (!partial.isEmpty()) progress(partial);
+                }
 
-    for (const DanmakuProviderConfig &config : std::as_const(configs))
-    {
-        QCoro::connect(searchProviderSafely(context, config, manualKeyword), this,
-                       [state](ProviderSearchOutcome outcome)
-                       {
-                           if (state->remaining <= 0) return;
-                           state->outcomes.append(std::move(outcome));
-                           --state->remaining;
-                           if (state->remaining == 0)
-                           {
-                               state->promise.addResult(state->outcomes);
-                               state->promise.finish();
-                           }
-                       });
+                if (strong) state->strongId = true;
+                if (guard && state->strongId && state->pendingHash == 0) {
+                    state->strongId = false;
+                    QTimer::singleShot(180, guard.data(), [state] { state->finish(); });
+                }
+            });
+    };
+
+    for (const auto &config : std::as_const(configs))
+        if (config.provider != QLatin1String("dandanplay")) start(context, config);
+    if (guard && state->pendingHash > 0) {
+        const bool usable = std::any_of(configs.cbegin(), configs.cend(), [guard](const auto &config) {
+            return config.provider == QLatin1String("dandanplay") &&
+                   guard->m_dandanplayProvider->canSearch(config);
+        });
+        if (usable)
+            context = co_await guard->prepareDandanContext(context, manualKeyword.trimmed().isEmpty());
+        for (const auto &config : std::as_const(configs))
+            if (config.provider == QLatin1String("dandanplay")) start(context, config);
     }
-
-    const QList<ProviderSearchOutcome> outcomes = co_await completionFuture;
-    QObject::disconnect(destructionConnection);
-    co_return outcomes;
+    const auto results = co_await future;
+    QObject::disconnect(destroyed);
+    co_return results;
 }
 
 QCoro::Task<DanmakuService::ProviderSearchOutcome>
 DanmakuService::searchProviderSafely(DanmakuMediaContext context, DanmakuProviderConfig config, QString manualKeyword)
 {
     ProviderSearchOutcome outcome;
+    QElapsedTimer timer;
+    timer.start();
     outcome.config = config;
     try
     {
@@ -1742,12 +1542,16 @@ DanmakuService::searchProviderSafely(DanmakuMediaContext context, DanmakuProvide
     {
         outcome.errorMessage = QString::fromUtf8(e.what()).trimmed();
     }
+    qDebug() << "[Danmaku][Service] Provider finished | provider:" << config.provider
+             << "| ms:" << timer.elapsed() << "| count:" << outcome.candidates.size()
+             << "| failed:" << !outcome.errorMessage.isEmpty();
     co_return outcome;
 }
 
-QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchAllCandidates(DanmakuMediaContext context,
-                                                                              QString manualKeyword)
+QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchAllCandidates(
+    DanmakuMediaContext context, QString manualKeyword, SearchProgress progress)
 {
+    context = DanmakuMatchPolicy(context).context;
     QPointer<DanmakuService> guard(this);
     QList<DanmakuMatchCandidate> aggregatedCandidates;
     const QString trimmedManualKeyword = manualKeyword.trimmed();
@@ -1757,69 +1561,56 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchAllCandidates(Da
                                               QString::fromLatin1(kDanmakuSourceModePreferLocal)));
     const bool allowLocal = sourceMode != QLatin1String(kDanmakuSourceModeOnlineOnly);
     const bool allowOnline = sourceMode != QLatin1String(kDanmakuSourceModeLocalOnly) && !onlineProviders.isEmpty();
-    const QStringList sourceOrder = (sourceMode == QLatin1String(kDanmakuSourceModePreferLocal) ||
-                                     sourceMode == QLatin1String(kDanmakuSourceModeLocalOnly))
-                                        ? QStringList{QStringLiteral("local"), QStringLiteral("online")}
-                                        : QStringList{QStringLiteral("online"), QStringLiteral("local")};
-
     std::exception_ptr remoteSearchException;
     QString remoteSearchError;
-
-    qDebug().noquote() << "[Danmaku][Service] Search all candidates"
-                       << "| mediaId:" << context.mediaId << "| sourceMode:" << sourceMode
-                       << "| manualKeyword:" << trimmedManualKeyword << "| allowLocal:" << allowLocal
-                       << "| allowOnline:" << allowOnline << "| enabledProviderCount:" << onlineProviders.size();
-
-    for (const QString source : sourceOrder)
-    {
-        if (source == QLatin1String("local"))
-        {
-            if (!allowLocal)
-            {
-                continue;
-            }
-
-            const QString localDirectory = localDanmakuDirectoryPath(context.serverId);
-            auto localSearchFuture = QtConcurrent::run(
-                [localDirectory, context, trimmedManualKeyword]()
-                { return searchLocalDanmakuCandidates(localDirectory, context, trimmedManualKeyword); });
-            const QList<DanmakuMatchCandidate> localCandidates = co_await localSearchFuture;
-            if (!guard) co_return QList<DanmakuMatchCandidate>{};
-            aggregatedCandidates.append(localCandidates);
-            qDebug().noquote() << "[Danmaku][Service] Search all local candidates"
-                               << "| mediaId:" << context.mediaId << "| count:" << localCandidates.size();
-            continue;
+    const DanmakuMatchPolicy policy(context);
+    struct PartialResults {
+        QList<DanmakuMatchCandidate> local;
+        QList<DanmakuMatchCandidate> online;
+    };
+    const auto partial = QSharedPointer<PartialResults>::create();
+    const auto publish = [progress, partial, policy, trimmedManualKeyword] {
+        if (!progress) return;
+        auto items = partial->local;
+        items.append(partial->online);
+        if (!items.isEmpty()) {
+            policy.prepareForDisplay(items, trimmedManualKeyword, true);
+            if (!items.isEmpty()) progress(items);
         }
-
-        if (!allowOnline)
-        {
-            continue;
-        }
-
-        const QList<ProviderSearchOutcome> outcomes =
-            co_await searchProvidersInParallel(context, onlineProviders, trimmedManualKeyword);
+    };
+    std::optional<QCoro::Task<QList<ProviderSearchOutcome>>> online;
+    if (allowOnline) {
+        auto report = [partial, publish](QList<DanmakuMatchCandidate> items) {
+            partial->online = std::move(items);
+            publish();
+        };
+        online.emplace(searchProvidersInParallel(context, onlineProviders, trimmedManualKeyword, false, report));
+    }
+    if (allowLocal) {
+        const QString localDirectory = localDanmakuDirectoryPath(context.serverId);
+        auto localFuture = QtConcurrent::run([localDirectory, context, trimmedManualKeyword] {
+            return searchLocalDanmakuCandidates(localDirectory, context, trimmedManualKeyword);
+        });
+        partial->local = co_await localFuture;
         if (!guard) co_return QList<DanmakuMatchCandidate>{};
-        for (const ProviderSearchOutcome &outcome : outcomes)
-        {
-            if (outcome.errorMessage.isEmpty())
-            {
+        aggregatedCandidates = partial->local;
+        if (online && !partial->local.isEmpty()) publish();
+    }
+    if (online) {
+        const auto outcomes = co_await *online;
+        if (!guard) co_return QList<DanmakuMatchCandidate>{};
+        for (const auto &outcome : outcomes) {
+            if (outcome.errorMessage.isEmpty()) {
                 aggregatedCandidates.append(outcome.candidates);
-                qDebug().noquote() << "[Danmaku][Service] Search all online candidates"
-                                   << "| mediaId:" << context.mediaId << "| endpointId:" << outcome.config.endpointId
-                                   << "| endpointName:" << outcome.config.endpointName
-                                   << "| count:" << outcome.candidates.size();
-            }
-            else
-            {
+            } else {
                 remoteSearchError = outcome.errorMessage;
                 remoteSearchException = std::make_exception_ptr(std::runtime_error(remoteSearchError.toStdString()));
-                qWarning().noquote() << "[Danmaku][Service] Search all online candidates failed"
-                                     << "| mediaId:" << context.mediaId << "| endpointId:" << outcome.config.endpointId
-                                     << "| endpointName:" << outcome.config.endpointName
-                                     << "| error:" << remoteSearchError;
+                qWarning() << "[Danmaku][Service] Search failed | provider:" << outcome.config.provider;
             }
         }
     }
+    qDebug() << "[Danmaku][Service] Manual results | local:" << partial->local.size()
+             << "| total:" << aggregatedCandidates.size() << "| sources:" << onlineProviders.size();
 
     if (aggregatedCandidates.isEmpty() && remoteSearchException)
     {
@@ -1832,21 +1623,41 @@ QCoro::Task<QList<DanmakuMatchCandidate>> DanmakuService::searchAllCandidates(Da
                              << "| mediaId:" << context.mediaId << "| candidateCount:" << aggregatedCandidates.size()
                              << "| error:" << remoteSearchError;
     }
-    sortDanmakuCandidates(aggregatedCandidates, context,
-                          trimmedManualKeyword);
+    policy.prepareForDisplay(aggregatedCandidates, trimmedManualKeyword);
 
     co_return aggregatedCandidates;
 }
 
-QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext context, QString manualKeyword)
+DanmakuMatchCandidate DanmakuService::chooseFromResults(
+    DanmakuMediaContext context, QList<DanmakuMatchCandidate> candidates) const
 {
+    const DanmakuMatchPolicy policy(context);
+    const DanmakuMatchPreferences preferences(context.serverId);
+    QList<DanmakuMatchCandidate> local, online;
+    for (auto &item : candidates) {
+
+        policy.evaluate(item);
+        (item.provider == QLatin1String(kLocalDanmakuProvider) ? local : online).append(item);
+    }
+    const auto mode = normalizedSourceMode(preferences.sourceMode);
+    if (mode == QLatin1String(kDanmakuSourceModeLocalOnly)) return policy.select(local, preferences);
+    if (mode == QLatin1String(kDanmakuSourceModeOnlineOnly)) return policy.select(online, preferences);
+    const bool localFirst = mode == QLatin1String(kDanmakuSourceModePreferLocal);
+    auto result = policy.select(localFirst ? local : online, preferences);
+    return result.isValid() ? result : policy.select(localFirst ? online : local, preferences);
+}
+
+QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(
+    DanmakuMediaContext context, QString manualKeyword, bool prefetch)
+{
+    const DanmakuMatchPolicy policy(context);
+    context = policy.context;
     QPointer<DanmakuService> guard(this);
     DanmakuMatchResult result;
+    const DanmakuMatchPreferences preferences(context.serverId);
     const QString trimmedManualKeyword = manualKeyword.trimmed();
     const QList<DanmakuProviderConfig> onlineProviders = enabledProviderConfigs(context.serverId);
-    const QString sourceMode = normalizedSourceMode(
-        ConfigStore::instance()->get<QString>(providerKey(context.serverId, ConfigKeys::DanmakuSourceMode),
-                                              QString::fromLatin1(kDanmakuSourceModePreferLocal)));
+    const QString sourceMode = normalizedSourceMode(preferences.sourceMode);
     const auto cachedCandidateAvailable = [](const DanmakuMatchCandidate &candidate)
     {
         if (!candidate.isValid())
@@ -1886,13 +1697,28 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
 
     DanmakuMatchCandidate cachedCandidate;
     bool manualOverride = false;
-    const bool hasCachedMatch = m_cacheStore->loadMatch(context, &cachedCandidate, &manualOverride);
-    const bool cachedCandidateTrusted = manualOverride || cachedCandidate.isHashMatch() ||
-                                        (isPlausibleOnlineCandidate(context, cachedCandidate) &&
-                                         cachedCandidate.score >= onlineConfidenceThreshold(context));
+    const bool hasCachedMatch = trimmedManualKeyword.isEmpty() &&
+        m_cacheStore->loadMatch(context, &cachedCandidate, &manualOverride);
+    if (hasCachedMatch && !manualOverride) {
+        auto cachedContext = context;
+        if (cachedCandidate.isSeriesMatch()) {
+            DanmakuMatchCandidate work;
+            int offset = 0;
+            bool manual = false;
+            if (!m_cacheStore->loadSeriesMatch(context, &work, &offset, &manual) ||
+                work.workId != cachedCandidate.workId || work.endpointId != cachedCandidate.endpointId ||
+                qint64(context.episodeNumber) + offset != cachedCandidate.episodeNumber)
+                cachedCandidate = {};
+            else if (offset > 0)
+                cachedContext.absoluteEpisodeNumber = cachedCandidate.episodeNumber;
+        }
+        DanmakuMatchPolicy(cachedContext).evaluate(cachedCandidate);
+    }
+    const bool cachedCandidateTrusted = manualOverride ||
+        (autoMatchEnabled(context.serverId) && policy.eligible(cachedCandidate));
     if (trimmedManualKeyword.isEmpty() && hasCachedMatch && cachedCandidateAvailable(cachedCandidate) &&
         sourceModeAllowsCandidate(cachedCandidate) &&
-        (cachedCandidate.provider == QLatin1String(kLocalDanmakuProvider) || cachedCandidateTrusted))
+        cachedCandidateTrusted)
     {
         result.matched = true;
         result.cacheHit = true;
@@ -1904,10 +1730,7 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
                            << "| endpointId:" << result.selected.endpointId
                            << "| endpointName:" << result.selected.endpointName
                            << "| targetId:" << result.selected.targetId;
-        if (result.matched)
-        {
-            co_return result;
-        }
+        co_return result;
     }
 
     if (trimmedManualKeyword.isEmpty() && !autoMatchEnabled(context.serverId))
@@ -1933,94 +1756,29 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
     std::exception_ptr remoteSearchException;
     QString remoteSearchError;
 
-    const auto appendCandidates = [&aggregatedCandidates](const QList<DanmakuMatchCandidate> &candidates)
-    { aggregatedCandidates.append(candidates); };
-    const auto trySelectLocalCandidate = [this, &context,
-                                          &result](const QList<DanmakuMatchCandidate> &candidates) -> bool
-    {
-        if (candidates.isEmpty())
-        {
-            return false;
-        }
-
-        DanmakuMatchCandidate selected;
-        for (const DanmakuMatchCandidate &candidate : candidates)
-        {
-            if (isPlausibleOnlineCandidate(context, candidate))
-            {
-                selected = candidate;
-                break;
+    const auto select = [policy, preferences](const QList<DanmakuMatchCandidate> &candidates) {
+        const auto best = policy.select(candidates, preferences);
+        if (!best.isValid() && !candidates.isEmpty()) {
+            int plausible = 0;
+            int eligible = 0;
+            double topScore = 0;
+            for (const auto &item : candidates) {
+                plausible += item.plausible;
+                eligible += policy.eligible(item);
+                topScore = std::max(topScore, item.score);
             }
+            qDebug() << "[Danmaku][Service] No selection | count:" << candidates.size()
+                     << "| plausible:" << plausible << "| eligible:" << eligible
+                     << "| topScore:" << topScore << "| ambiguous:" << (eligible > 1);
+        } else {
+            qDebug() << "[Danmaku][Service] Evaluated candidates | count:" << candidates.size()
+                     << "| accepted:" << best.isValid() << "| score:" << best.score
+                     << "| reason:" << best.matchReason << "| cachedComments:" << best.commentsCached
+                     << "| mostComments:" << preferences.mostComments << "| comments:" << best.commentCount
+                     << "| preferred:" << (!preferences.preferredEndpoint.isEmpty() &&
+                                              best.endpointId == preferences.preferredEndpoint);
         }
-        if (!selected.isValid())
-        {
-            qDebug().noquote() << "[Danmaku][Service] Local candidates rejected by metadata constraints"
-                               << "| mediaId:" << context.mediaId << "| candidateCount:" << candidates.size();
-            return false;
-        }
-        const double threshold = context.isEpisode() ? 44.0 : 36.0;
-        const bool allowSingleCandidateFallback = candidates.size() == 1 && selected.score >= 24.0;
-        qDebug().noquote() << "[Danmaku][Service] Local candidates discovered"
-                           << "| mediaId:" << context.mediaId << "| count:" << candidates.size()
-                           << "| topTargetId:" << selected.targetId << "| topScore:" << selected.score
-                           << "| threshold:" << threshold;
-
-        if (selected.score >= threshold || allowSingleCandidateFallback)
-        {
-            result.matched = true;
-            result.selected = selected;
-            result.manualOverride = false;
-            m_cacheStore->saveMatch(context, selected, false);
-            qDebug().noquote() << "[Danmaku][Service] Local match selected"
-                               << "| mediaId:" << context.mediaId << "| targetId:" << selected.targetId
-                               << "| score:" << selected.score << "| manualOverride:" << result.manualOverride;
-            return true;
-        }
-        return false;
-    };
-    const auto trySelectOnlineCandidate = [this, &context,
-                                           &result](const QList<DanmakuMatchCandidate> &candidates) -> bool
-    {
-        if (candidates.isEmpty())
-        {
-            return false;
-        }
-
-        DanmakuMatchCandidate selected;
-        for (const DanmakuMatchCandidate &candidate : candidates)
-        {
-            if (isPlausibleOnlineCandidate(context, candidate))
-            {
-                selected = candidate;
-                break;
-            }
-        }
-        if (!selected.isValid())
-        {
-            qDebug().noquote() << "[Danmaku][Service] Online candidates rejected by metadata constraints"
-                               << "| mediaId:" << context.mediaId << "| candidateCount:" << candidates.size();
-            return false;
-        }
-
-        const double threshold = onlineConfidenceThreshold(context);
-        if (!selected.isHashMatch() && selected.score < threshold)
-        {
-            qDebug().noquote() << "[Danmaku][Service] Best plausible online match below confidence threshold"
-                               << "| mediaId:" << context.mediaId << "| endpointId:" << selected.endpointId
-                               << "| endpointName:" << selected.endpointName << "| targetId:" << selected.targetId
-                               << "| score:" << selected.score << "| threshold:" << threshold;
-            return false;
-        }
-
-        result.matched = true;
-        result.selected = selected;
-        result.manualOverride = false;
-        m_cacheStore->saveMatch(context, selected, false);
-        qDebug().noquote() << "[Danmaku][Service] Auto match selected"
-                           << "| hashVerified:" << selected.isHashMatch() << "| mediaId:" << context.mediaId
-                           << "| endpointId:" << selected.endpointId << "| endpointName:" << selected.endpointName
-                           << "| targetId:" << selected.targetId << "| score:" << selected.score;
-        return true;
+        return best;
     };
 
     for (const QString source : sourceOrder)
@@ -2038,9 +1796,11 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
                 { return searchLocalDanmakuCandidates(localDirectory, context, trimmedManualKeyword); });
             const QList<DanmakuMatchCandidate> localCandidates = co_await localSearchFuture;
             if (!guard) co_return DanmakuMatchResult{};
-            appendCandidates(localCandidates);
-            if (trySelectLocalCandidate(localCandidates))
+            aggregatedCandidates.append(localCandidates);
+            result.selected = select(localCandidates);
+            if (result.selected.isValid())
             {
+                result.matched = true;
                 result.candidates = aggregatedCandidates;
                 co_return result;
             }
@@ -2052,9 +1812,19 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
             continue;
         }
 
+        if (trimmedManualKeyword.isEmpty() && context.isEpisode()) {
+            result.selected = co_await lookupSeries(context, onlineProviders);
+            if (!guard) co_return DanmakuMatchResult{};
+            if (result.selected.isValid()) {
+                result.selected.selectionKey = preferences.cacheKey();
+                result.matched = true;
+                co_return result;
+            }
+        }
+
+        if (prefetch) continue;
         QList<DanmakuMatchCandidate> onlineCandidates;
-        const QList<ProviderSearchOutcome> outcomes =
-            co_await searchProvidersInParallel(context, onlineProviders, trimmedManualKeyword);
+        const auto outcomes = co_await searchProvidersInParallel(context, onlineProviders, trimmedManualKeyword, true);
         if (!guard) co_return DanmakuMatchResult{};
         for (const ProviderSearchOutcome &outcome : outcomes)
         {
@@ -2078,11 +1848,11 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
             }
         }
 
-        sortDanmakuCandidates(onlineCandidates, context,
-                              trimmedManualKeyword);
-        appendCandidates(onlineCandidates);
-        if (trySelectOnlineCandidate(onlineCandidates))
+        aggregatedCandidates.append(onlineCandidates);
+        result.selected = select(onlineCandidates);
+        if (result.selected.isValid())
         {
+            result.matched = true;
             result.candidates = aggregatedCandidates;
             co_return result;
         }
@@ -2106,6 +1876,133 @@ QCoro::Task<DanmakuMatchResult> DanmakuService::resolveMatch(DanmakuMediaContext
     co_return result;
 }
 
+QCoro::Task<DanmakuMatchCandidate> DanmakuService::lookupSeries(
+    DanmakuMediaContext context, QList<DanmakuProviderConfig> configs)
+{
+    DanmakuMatchCandidate work;
+    int offset = 0;
+    bool manual = false;
+    if (!m_cacheStore->loadSeriesMatch(context, &work, &offset, &manual))
+        co_return DanmakuMatchCandidate{};
+    if (!manual && DanmakuMatchPreferences(context.serverId).compareSources())
+        co_return DanmakuMatchCandidate{};
+    DanmakuProviderConfig endpoint;
+    for (const auto &config : std::as_const(configs)) {
+        if (config.provider == work.provider && candidateBelongsToConfig(work, config)) {
+            endpoint = config;
+            break;
+        }
+    }
+    if (endpoint.endpointId.isEmpty() || !endpoint.enabled ||
+        (!manual && !work.isHashMatch() && !work.isProviderIdMatch() &&
+         !contentScopeAllowsContext(endpoint, context))) co_return DanmakuMatchCandidate{};
+    const qint64 mapped = qint64(context.episodeNumber) + offset;
+    if (mapped <= 0 || mapped > 9999 || (context.absoluteEpisodeNumber > 0 &&
+        mapped != context.absoluteEpisodeNumber)) co_return DanmakuMatchCandidate{};
+
+    auto query = context;
+    query.seriesLookup = true;
+    query.seriesName = work.subtitle;
+    if (work.provider == QLatin1String("danmu_api")) {
+
+
+        const DanmakuTitle saved(work.subtitle);
+        query.seriesName = saved.key == DanmakuTitle(context.seriesName).key
+            ? context.seriesName : saved.subject;
+        if (query.seriesName.isEmpty()) co_return DanmakuMatchCandidate{};
+    }
+    query.episodeNumber = int(mapped);
+    query.seriesTmdbId.clear();
+    if (offset) context.absoluteEpisodeNumber = int(mapped);
+    const DanmakuMatchPolicy policy(context);
+    QPointer<DanmakuService> guard(this);
+    QElapsedTimer timer;
+    timer.start();
+    const auto outcome = co_await searchProviderSafely(query, endpoint, work.subtitle);
+    if (!guard) co_return DanmakuMatchCandidate{};
+    QList<DanmakuMatchCandidate> matches;
+    for (auto candidate : outcome.candidates) {
+        if (candidate.workId != work.workId || candidate.episodeNumber != mapped ||
+            (candidate.partNumber > 0 && candidate.partNumber != context.partNumber) ||
+            candidate.seasonNumber == 0 || (candidate.inferredEpisode && outcome.candidates.size() != 1))
+            continue;
+        candidate.matchReason = QStringLiteral("series");
+        policy.evaluate(candidate);
+        if (policy.eligible(candidate)) matches.append(candidate);
+    }
+    qDebug() << "[Danmaku][Service] Series lookup | ms:" << timer.elapsed()
+             << "| manual:" << manual << "| offset:" << offset << "| matches:" << matches.size();
+    if (matches.size() != 1) co_return DanmakuMatchCandidate{};
+    co_return matches.first();
+}
+
+QCoro::Task<void> DanmakuService::prefetchEpisode(DanmakuMediaContext context, std::function<bool()> stillPlaying)
+{
+    QPointer<DanmakuService> guard(this);
+    const auto current = [guard, server = context.serverId, user = context.userId, stillPlaying] {
+        const auto store = ConfigStore::instance();
+        return guard && stillPlaying() && guard->m_serverManager && guard->m_serverManager->activeProfile().id == server &&
+            guard->m_serverManager->activeProfile().userId == user &&
+            guard->autoMatchEnabled(server) &&
+            store->get<bool>(ConfigKeys::PlayerContinuousPlay, true) &&
+            store->get<bool>(providerKey(server, ConfigKeys::DanmakuAutoLoad), true) &&
+            store->get<bool>(providerKey(server, ConfigKeys::PlayerDanmakuEnabled),
+                             store->get<bool>(ConfigKeys::PlayerDanmakuEnabled, false));
+    };
+    if (!current() || !context.isEpisode() || context.mediaSourceId.isEmpty()) co_return;
+    try {
+        context.seriesLookupTimeoutMs = 5000;
+        const auto match = co_await resolveMatch(context, QString(), true);
+        if (!current() || !match.matched || match.selected.provider == QLatin1String(kLocalDanmakuProvider))
+            co_return;
+        const auto config = guard->providerConfigForCandidate(context.serverId, match.selected);
+        if (!config.enabled || config.cacheHours <= 0 || !candidateBelongsToConfig(match.selected, config))
+            co_return;
+        const auto result = co_await guard->prepareDanmakuForCandidate(context, match.selected, false, current);
+        if (!current() || !result.hasCommentPayload()) co_return;
+        if (!match.cacheHit) guard->rememberAutomaticMatch(context, match.selected);
+        qDebug() << "[Danmaku][Service] Next episode cached | count:" << result.commentCount;
+    } catch (const std::exception &) {
+        qDebug() << "[Danmaku][Service] Skipped unavailable next episode";
+    }
+}
+
+void DanmakuService::rememberAutomaticMatch(DanmakuMediaContext context, DanmakuMatchCandidate candidate)
+{
+    if (!candidate.isValid()) return;
+    context = DanmakuMatchPolicy(context).context;
+    DanmakuMatchCandidate existing;
+    bool manual = false;
+
+    if (m_cacheStore->loadMatch(context, &existing, &manual) && (manual ||
+        (candidate.isSeriesMatch() && existing.isHashMatch()))) return;
+    m_cacheStore->saveMatch(context, candidate, false);
+    m_cacheStore->saveSeriesMatch(context, candidate, false);
+}
+
+QCoro::Task<QString> DanmakuService::composeTrack(DanmakuMediaContext context,
+                                                 DanmakuMatchCandidate candidate,
+                                                 QList<DanmakuComment> comments)
+{
+    if (comments.isEmpty() || !candidate.isValid()) co_return QString{};
+    const auto config = providerConfigForCandidate(context.serverId, candidate);
+    if (candidate.provider != QLatin1String(kLocalDanmakuProvider)) {
+        applyEndpointMetadata(&candidate, config);
+        if (candidate.provider == QLatin1String("dandanplay"))
+            candidate.cacheScope = config.cacheScope(true);
+    }
+    const auto options = renderOptions(context.serverId);
+    const auto key = assCacheKey(candidate, options);
+    auto future = QtConcurrent::run([comments = std::move(comments), options, key, hours = config.cacheHours] {
+        DanmakuCacheStore store;
+        QString path;
+        if (store.loadAssPath(key, &path, hours)) return path;
+        return store.saveAssFile(key, DanmakuAssComposer::composeAss(comments, options));
+    });
+    const auto path = co_await future;
+    co_return path;
+}
+
 void DanmakuService::saveManualMatch(const DanmakuMediaContext &context, const DanmakuMatchCandidate &candidate)
 {
     if (!candidate.isValid())
@@ -2113,6 +2010,7 @@ void DanmakuService::saveManualMatch(const DanmakuMediaContext &context, const D
         return;
     }
     m_cacheStore->saveMatch(context, candidate, true);
+    m_cacheStore->saveSeriesMatch(DanmakuMatchPolicy(context).context, candidate, true);
     qDebug().noquote() << "[Danmaku][Service] Manual match saved"
                        << "| mediaId:" << context.mediaId << "| endpointId:" << candidate.endpointId
                        << "| endpointName:" << candidate.endpointName << "| targetId:" << candidate.targetId;
@@ -2120,6 +2018,8 @@ void DanmakuService::saveManualMatch(const DanmakuMediaContext &context, const D
 
 void DanmakuService::clearCache()
 {
+    m_danmuApiProvider->clearSearchCache();
+    m_recentDanmuCounts.clear();
     m_cacheStore->clearAll();
     qDebug() << "[Danmaku][Service] Cache cleared";
 }

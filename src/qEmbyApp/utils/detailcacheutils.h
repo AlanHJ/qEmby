@@ -41,6 +41,9 @@ bool save(const QString &serverId, const QString &userId,
           const MediaItem &item, QString *errorString = nullptr);
 bool save(const QString &serverId, const QString &userId,
           const DetailCacheEntry &entry, QString *errorString = nullptr);
+
+void saveSnapshotAsync(QString serverId, QString userId, DetailCacheEntry entry,
+                       QString reason);
 QString fingerprint(const MediaItem &item);
 QString sectionsFingerprint(const DetailCacheEntry &entry);
 QString cacheFilePath(const QString &serverId, const QString &userId,

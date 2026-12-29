@@ -37,16 +37,20 @@ public:
     void prefetch(QString key, QNetworkRequest request, qint64 first, qint64 end);
     std::shared_ptr<const Block> block(const QString &key);
     void release(QObject *consumer);
-    void cancelDetachedFill(const QString &key);
     void recordResponseTime(qint64 firstByteMs);
-    bool prefersContinuousRead() const { return m_highLatency; }
+    void recordPlaybackOffset(qint64 offset);
+    bool alternatingReads() const { return m_alternating; }
+    bool prefersContinuousRead() const { return m_highLatency && !m_alternating; }
     void prioritizeSeek();
+    void setSeeking(bool seeking);
+    bool seeking() const { return m_seeking; }
     void clear();
 
 signals:
     void blockChanged(const QString &key);
     void blockFailed(const QString &key, bool fallback, const QString &reason);
     void upstreamBytes(qint64 count);
+    void previewThrottledChanged(bool throttled);
 
 private:
     struct Job {
@@ -62,16 +66,19 @@ private:
         bool preview = true;
         bool allowUnvalidatedStaticRange = false;
         bool prefetch = false;
+        bool discardOnRelease = false;
 
         bool hasPlaybackDemand() const { return !preview && !consumers.isEmpty(); }
         bool previewOnly() const { return preview && !prefetch; }
     };
     void schedule();
+    void updatePreviewPolicy();
     void dispatch();
     void receive(const QString &key, bool finished);
     void publishCompleted(const QString &key, const std::shared_ptr<Job> &job);
     void fail(const QString &key, bool fallback, const QString &reason);
     void removeJob(const QString &key);
+    void cancelDetachedFill(const QString &key);
     QString oldestDetachedFill(int *count = nullptr) const;
 
     QNetworkAccessManager *m_network;
@@ -82,12 +89,19 @@ private:
     int m_slowSamples = 0;
     int m_fastSamples = 0;
     bool m_highLatency = false;
+    qint64 m_lastOffset = -1;
+    qint64 m_otherOffset = -1;
+    bool m_alternating = false;
+    bool m_seeking = false;
+    bool m_previewThrottled = false;
+    bool m_pendingSeekDemand = false;
     quint64 m_sequence = 0;
     quint64 m_hits = 0;
     quint64 m_joined = 0;
     quint64 m_fetches = 0;
     quint64 m_prefetches = 0;
     quint64 m_prefetchJoins = 0;
+    quint64 m_previewPromotions = 0;
     quint64 m_demandReclaims = 0;
     quint64 m_completed = 0;
     quint64 m_aborted = 0;

@@ -47,7 +47,7 @@ HorizontalListViewGallery::HorizontalListViewGallery(QEmbyCore* core, QWidget* p
     m_listView->setFrameShape(QFrame::NoFrame);
     m_listView->setMouseTracking(true);
     m_listView->viewport()->setAttribute(Qt::WA_Hover);
-    m_listView->setStyleSheet("QListView { background: transparent; outline: none; border: none; }");
+    m_listView->setObjectName("horizontalGalleryList");
     m_listView->setSelectionMode(QAbstractItemView::NoSelection);
 
     
@@ -120,10 +120,8 @@ HorizontalListViewGallery::HorizontalListViewGallery(QEmbyCore* core, QWidget* p
     m_btnLeft = new QPushButton("❮", this);
     m_btnRight = new QPushButton("❯", this);
 
-    QString btnStyle = "QPushButton { background-color: rgba(0,0,0,120); color: white; font-size: 20px; border: none; border-radius: 8px; }"
-                       "QPushButton:hover { background-color: rgba(60,60,60,200); }";
-    m_btnLeft->setStyleSheet(btnStyle);
-    m_btnRight->setStyleSheet(btnStyle);
+    m_btnLeft->setObjectName("horizontalGalleryArrow");
+    m_btnRight->setObjectName("horizontalGalleryArrow");
 
     m_btnLeft->setFixedSize(40, 60);
     m_btnRight->setFixedSize(40, 60);
@@ -510,6 +508,12 @@ void HorizontalListViewGallery::updateButtonPositions()
 
 bool HorizontalListViewGallery::eventFilter(QObject* obj, QEvent* event)
 {
+    if (obj == m_listView->viewport() && event->type() == QEvent::Paint && m_refreshPriorityOnPaint) {
+
+
+        m_refreshPriorityOnPaint = false;
+        QTimer::singleShot(0, this, &HorizontalListViewGallery::updateVisibleImagePriority);
+    }
     if (event->type() == QEvent::Enter || event->type() == QEvent::MouseMove) {
         updateButtonsVisibility();
     } else if (event->type() == QEvent::Leave) {
@@ -579,14 +583,17 @@ void HorizontalListViewGallery::updateButtonsVisibility()
 
 void HorizontalListViewGallery::updateVisibleImagePriority()
 {
-    if (!m_listView || !m_listModel) {
+    if (!m_listView || !m_listModel || m_imageRequestsSuspendedForVisibility || !isVisible()) {
         return;
     }
 
     QStyleOptionViewItem option;
     const QSize cellSize = m_listDelegate->sizeHint(option, QModelIndex());
     const auto rows = LayoutUtils::visibleItemRows(m_listView, cellSize);
-    m_listModel->setPriorityRows(rows);
+
+
+    m_refreshPriorityOnPaint = rows.isEmpty() && m_listModel->rowCount() > 0;
+    m_listModel->setPriorityRows(rows, !rows.isEmpty());
 }
 
 void HorizontalListViewGallery::updateImageRequestSize()

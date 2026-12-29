@@ -7,7 +7,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPixmap>
 #include <QShortcut>
 #include <QTimer>
@@ -144,19 +143,9 @@ void MediaFindBar::refreshBackdrop()
 void MediaFindBar::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    QPainterPath capsule;
-    capsule.addRoundedRect(bounds, bounds.height() / 2, bounds.height() / 2);
-    painter.save();
-    painter.setClipPath(capsule);
-    if (!m_backdrop.isNull())
-        painter.drawPixmap(m_backdropRect, m_backdrop);
-    painter.fillPath(capsule, m_glassTint.isValid() ? m_glassTint : palette().window().color());
-    painter.restore();
-    if (m_glassBorder.isValid())
-        painter.strokePath(capsule, QPen(m_glassBorder));
+    ImageUtils::drawGlassPanel(painter, rect(), (height() - 1) / 2.0,
+                               m_glassTint.isValid() ? m_glassTint : palette().window().color(),
+                               m_glassBorder, m_backdrop, m_backdropRect);
 }
 
 void MediaFindBar::moveEvent(QMoveEvent* event)

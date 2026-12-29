@@ -515,41 +515,25 @@ void MediaListModel::setItems(const QList<MediaItem>& newItems) {
             m_items.insert(newIdx, newItem);
             endInsertRows();
         } 
-        else if (oldIdx == newIdx) {
-            
-            const bool imageChanged =
-                buildImageIdentity(m_items[newIdx]) !=
-                buildImageIdentity(newItem);
-            m_items[newIdx] = newItem;
-            QVector<int> roles = {ItemDataRole};
-            if (imageChanged) {
-                invalidateItemImageRequest(newItem.id);
-                roles.append(PosterPixmapRole);
-            }
-            Q_EMIT dataChanged(index(newIdx, 0), index(newIdx, 0), roles);
-        } 
         else {
-            
-            
-            beginMoveRows(QModelIndex(), oldIdx, oldIdx, QModelIndex(), newIdx);
-            m_items.move(oldIdx, newIdx);
-            endMoveRows();
-            
-            
-            const bool imageChanged =
-                buildImageIdentity(m_items[newIdx]) !=
-                buildImageIdentity(newItem);
-            m_items[newIdx] = newItem;
-            QVector<int> roles = {ItemDataRole};
-            if (imageChanged) {
-                invalidateItemImageRequest(newItem.id);
-                roles.append(PosterPixmapRole);
+            if (oldIdx != newIdx) {
+                beginMoveRows(QModelIndex(), oldIdx, oldIdx, QModelIndex(), newIdx);
+                m_items.move(oldIdx, newIdx);
+                endMoveRows();
             }
-            Q_EMIT dataChanged(index(newIdx, 0), index(newIdx, 0), roles);
+            replaceItem(newIdx, newItem);
         }
     }
 
     
+
+    if (m_items.size() > newItems.size()) {
+        beginRemoveRows(QModelIndex(), newItems.size(), m_items.size() - 1);
+        m_items.resize(newItems.size());
+        endRemoveRows();
+    }
+
+
     for (const auto& id : std::as_const(m_imageCache).keys()) {
         if (!newIds.contains(id))
             invalidateItemImageRequest(id);
@@ -614,29 +598,32 @@ MediaItem MediaListModel::getItem(const QModelIndex& index) const {
     return m_items.at(index.row());
 }
 
+void MediaListModel::replaceItem(int row, const MediaItem& item)
+{
+    const MediaItem& previous = m_items.at(row);
+    const QString id = previous.id;
+
+
+    const auto cached = m_imageEvidence.constFind(id);
+    const bool samePortrait = !m_preferThumb && item.type == QLatin1String("Person") &&
+        cached != m_imageEvidence.cend() && cached->first == QLatin1String("Primary") &&
+        cached->second == item.images.primaryTag && previous.getPrimaryImageId() == item.getPrimaryImageId() &&
+        !previous.images.isParentTag(cached->second) && !item.images.isParentTag(cached->second);
+    const bool imageChanged = !samePortrait && buildImageIdentity(previous) != buildImageIdentity(item);
+    m_items[row] = item;
+    QVector<int> roles = {ItemDataRole};
+    if (imageChanged) {
+        invalidateItemImageRequest(id);
+        roles.append(PosterPixmapRole);
+    }
+    Q_EMIT dataChanged(index(row, 0), index(row, 0), roles);
+}
+
 void MediaListModel::updateItem(const MediaItem& updatedItem) {
     for (int i = 0; i < m_items.size(); ++i) {
         if (matchesItemOrResumeSource(m_items[i], updatedItem.id)) {
-            const QString cachedItemId = m_items[i].id;
-            const MediaItem mergedItem = mergeItemUpdate(m_items[i], updatedItem);
-            const bool imageChanged =
-                buildImageIdentity(m_items[i]) != buildImageIdentity(mergedItem);
-
-            
-            m_items[i] = mergedItem;
-
-            if (imageChanged) {
-                invalidateItemImageRequest(cachedItemId);
-            }
-            
-            
-            QModelIndex idx = index(i, 0);
-            QVector<int> roles = {ItemDataRole};
-            if (imageChanged) {
-                roles.append(PosterPixmapRole);
-            }
-            Q_EMIT dataChanged(idx, idx, roles);
-            break; 
+            replaceItem(i, mergeItemUpdate(m_items[i], updatedItem));
+            break;
         }
     }
 }
@@ -728,6 +715,7 @@ void MediaListModel::trimPosterCache()
     
     constexpr qint64 budget = 32LL * 1024 * 1024;
     const QSet<QString> visible(m_priorityImageIds.cbegin(), m_priorityImageIds.cend());
+    const auto before = m_imageCache.size();
     qint64 bytes = 0;
     for (qsizetype i = m_posterOrder.size(); i > 0; --i) {
         const QString id = m_posterOrder.at(i - 1);
@@ -748,6 +736,12 @@ void MediaListModel::trimPosterCache()
         m_imageCache.remove(id);
         m_imageEvidence.remove(id);
         m_animationKeys.remove(id);
+    }
+    if (before != m_imageCache.size()) {
+        qDebug() << "[MediaListModel] offscreen poster cache trimmed"
+                 << "| evicted=" << before - m_imageCache.size()
+                 << "| visible=" << visible.size() << "| cached=" << m_imageCache.size()
+                 << "| generation=" << m_imageRequestGeneration;
     }
 }
 
@@ -925,6 +919,7 @@ void MediaListModel::ensureImageRequested(const MediaItem& item,
     const ImageCandidate& first = request.candidates.first();
     qDebug() << "[MediaListModel] image request queued"
              << "| itemId=" << item.id
+             << "| itemType=" << item.type << "| generation=" << m_imageRequestGeneration
              << "| candidateCount=" << request.candidates.size()
              << "| firstTargetImageId=" << first.targetImageId
              << "| firstImageType=" << first.imageType
@@ -1262,22 +1257,14 @@ void MediaListModel::flushPendingImageDataChanges()
         return;
     }
 
-    QStringList itemIds = m_pendingImageNotifyIds.values();
-    m_pendingImageNotifyIds.clear();
-
+    const auto itemIds = std::exchange(m_pendingImageNotifyIds, {});
     QList<int> rows;
     rows.reserve(itemIds.size());
-    for (const QString& itemId : std::as_const(itemIds)) {
-        for (int row = 0; row < m_items.size(); ++row) {
-            if (m_items.at(row).id == itemId) {
-                rows.append(row);
-                break;
-            }
-        }
-    }
 
-    std::sort(rows.begin(), rows.end());
-    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    for (int row = 0; row < m_items.size(); ++row) {
+        if (itemIds.contains(m_items.at(row).id))
+            rows.append(row);
+    }
 
     for (const int row : std::as_const(rows)) {
         if (row < 0 || row >= m_items.size()) {

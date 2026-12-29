@@ -13,11 +13,16 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QtGlobal>
 
 namespace {
 
 constexpr int kMenuPadding = 7;
 constexpr int kScrollableMenuRightPadding = 1;
+constexpr int kMenuAnchorGap = 8;
+constexpr double kMenuMaxHeightRatio = 0.45;
+constexpr int kMinAdaptiveMaxHeight = 240;
+constexpr int kMaxAdaptiveMaxHeight = 480;
 
 }
 
@@ -67,32 +72,48 @@ ModernScrollPanel::ModernScrollPanel(const QString &title, QWidget *parent)
 
 void ModernScrollPanel::addItem(const QString &text, const QVariant &data, bool selected)
 {
-    addRow(text, data, RowType::Choice, selected, {});
+    addRow({text, data, {}}, RowType::Choice, selected);
 }
 
-void ModernScrollPanel::addToggle(const QString &text, const QVariant &data, bool enabled)
+void ModernScrollPanel::addToggle(const QString &text, const QVariant &data, bool enabled,
+                                  const Action &inlineAction)
 {
-    addRow(text, data, RowType::Toggle, enabled, {});
+    addRow({text, data, {}}, RowType::Toggle, enabled, inlineAction);
 }
 
-void ModernScrollPanel::addAction(const QString &text, const QVariant &data, const QString &icon)
+void ModernScrollPanel::addAction(const QString &text, const QVariant &data, const QString &icon,
+                                  const QString &toolTip)
 {
-    addRow(text, data, RowType::Action, false, icon);
+    addRow({text, data, icon, toolTip}, RowType::Action, false);
 }
 
-void ModernScrollPanel::addRow(const QString &text, const QVariant &data, RowType type,
-                               bool selected, const QString &icon)
+void ModernScrollPanel::setMaxWidth(int maxWidth)
+{
+    m_maxWidth = qMax(194, maxWidth);
+}
+
+void ModernScrollPanel::registerButton(QPushButton *button, const Action &action)
+{
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setAccessibleName(action.text);
+    button->setToolTip(action.toolTip.isEmpty() ? action.text : action.toolTip);
+    button->installEventFilter(this);
+    m_buttons.append(button);
+    connect(button, &QPushButton::clicked, this, [this, text = action.text, data = action.data]() {
+        emit dismissRequested();
+        emit itemTriggered(data, text);
+    });
+}
+
+void ModernScrollPanel::addRow(const Action &row, RowType type, bool selected, const Action &inlineAction)
 {
     auto *button = new QPushButton(m_container);
     button->setObjectName("playerMenuRow");
     button->setProperty("currentChoice", type == RowType::Choice && selected);
     button->setCheckable(type != RowType::Action);
     button->setChecked(selected);
-    button->setFocusPolicy(Qt::StrongFocus);
-    button->setCursor(Qt::PointingHandCursor);
-    button->setAccessibleName(text);
-    button->setToolTip(text);
-    button->installEventFilter(this);
+    registerButton(button, row);
 
     auto *layout = new QHBoxLayout(button);
     layout->setContentsMargins(11, 0, 11, 0);
@@ -101,11 +122,22 @@ void ModernScrollPanel::addRow(const QString &text, const QVariant &data, RowTyp
     label->setObjectName("playerMenuText");
     label->setTextFormat(Qt::PlainText);
     label->setAttribute(Qt::WA_TransparentForMouseEvents);
-    label->setFullText(text);
+    label->setFullText(row.text);
     label->ensurePolished();
     layout->addWidget(label, 1);
-    int indicatorWidth = 16;
+    int indicatorWidth = type == RowType::Toggle ? 0 : 16;
     if (type == RowType::Toggle) {
+        if (!inlineAction.icon.isEmpty()) {
+            auto *actionButton = new QPushButton(button);
+            actionButton->setObjectName("playerMenuInlineAction");
+            actionButton->setIcon(QIcon(inlineAction.icon));
+            actionButton->setIconSize(QSize(16, 16));
+            actionButton->setFixedSize(26, 26);
+            registerButton(actionButton, inlineAction);
+            layout->setSpacing(8);
+            layout->addWidget(actionButton);
+            indicatorWidth = actionButton->width() + layout->spacing();
+        }
         auto *toggle = new ModernSwitch(button);
         toggle->setObjectName("playerMenuToggle");
         toggle->setFixedSize(30, 17);
@@ -114,25 +146,20 @@ void ModernScrollPanel::addRow(const QString &text, const QVariant &data, RowTyp
         const QSignalBlocker blocker(toggle);
         toggle->setChecked(selected);
         layout->addWidget(toggle);
-        indicatorWidth = toggle->width();
+        indicatorWidth += toggle->width();
     } else if (type == RowType::Action || selected) {
         auto *mark = new QLabel(button);
         mark->setAttribute(Qt::WA_TransparentForMouseEvents);
-        const QIcon glyph(type == RowType::Action ? icon : QStringLiteral(":/svg/dark/check.svg"));
+        const QIcon glyph(type == RowType::Action ? row.icon : QStringLiteral(":/svg/dark/check.svg"));
         mark->setPixmap(glyph.pixmap(QSize(16, 16), devicePixelRatioF()));
         layout->addWidget(mark);
     }
 
     const auto metrics = label->fontMetrics();
     button->setFixedHeight(qMax(34, metrics.height() + 12));
-    m_rowWidth = qMax(m_rowWidth, 22 + metrics.horizontalAdvance(text) + layout->spacing() + indicatorWidth);
+    m_rowWidth = qMax(m_rowWidth, 22 + metrics.horizontalAdvance(row.text) + layout->spacing() + indicatorWidth);
     m_rows->addWidget(button);
-    m_buttons.append(button);
     if (type == RowType::Choice && selected && !m_selected) m_selected = button;
-    connect(button, &QPushButton::clicked, this, [this, text, data]() {
-        emit dismissRequested();
-        emit itemTriggered(data, text);
-    });
 }
 
 void ModernScrollPanel::addSeparator()
@@ -145,30 +172,37 @@ void ModernScrollPanel::addSeparator()
     m_rows->addSpacing(2);
 }
 
-void ModernScrollPanel::placeAbove(QWidget *anchor)
+void ModernScrollPanel::placeAbove(QWidget *anchor, int topInset)
 {
     QWidget *host = parentWidget();
     if (!host || !anchor) return;
     ensurePolished();
     const QPoint top = anchor->mapTo(host, QPoint(anchor->width() / 2, 0));
-    const int gap = 8;
-    const int room = qMax(1, top.y() - 2 * gap);
+    const int safeTop = qMax(0, topInset) + kMenuAnchorGap;
+    const int room = qMax(1, top.y() - kMenuAnchorGap - safeTop);
+    const int preferredMaxHeight = qBound(
+        kMinAdaptiveMaxHeight,
+        qRound(host->height() * kMenuMaxHeightRatio),
+        kMaxAdaptiveMaxHeight);
+    const int maxHeight = qMin(room, preferredMaxHeight);
     const int frame = 2 * frameWidth();
     const int chrome = 2 * kMenuPadding + layout()->spacing() + m_title->sizeHint().height() + frame;
     const int rowsHeight = m_rows->sizeHint().height();
     const int wantedHeight = chrome + rowsHeight;
-    const bool scroll = wantedHeight > qMin(room, 400);
+    const bool scroll = wantedHeight > maxHeight;
     const int rightPadding = scroll ? kScrollableMenuRightPadding : kMenuPadding;
     layout()->setContentsMargins(kMenuPadding, kMenuPadding, rightPadding, kMenuPadding);
     m_container->setMinimumHeight(rowsHeight);
     m_scrollArea->setVerticalScrollBarPolicy(scroll ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+    if (!scroll) m_scrollArea->verticalScrollBar()->setValue(0);
     const int scrollWidth = scroll ? m_scrollArea->verticalScrollBar()->sizeHint().width() : 0;
     const int wantedWidth = qMax(m_rowWidth + scrollWidth, m_title->sizeHint().width())
                             + kMenuPadding + rightPadding + frame;
-    const int w = qMin(qBound(194, wantedWidth, 360), qMax(1, host->width() - 2 * gap));
-    const int h = qMin(wantedHeight, qMin(room, 400));
+    const int w = qMin(qBound(194, wantedWidth, m_maxWidth), qMax(1, host->width() - 2 * kMenuAnchorGap));
+    const int h = qMin(wantedHeight, maxHeight);
     setFixedSize(w, h);
-    move(qBound(gap, top.x() - w / 2, qMax(gap, host->width() - gap - w)), top.y() - gap - h);
+    move(qBound(kMenuAnchorGap, top.x() - w / 2, qMax(kMenuAnchorGap, host->width() - kMenuAnchorGap - w)),
+         qMax(safeTop, top.y() - kMenuAnchorGap - h));
 }
 
 void ModernScrollPanel::showEvent(QShowEvent *event)

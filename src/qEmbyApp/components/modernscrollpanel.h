@@ -3,6 +3,7 @@
 
 #include <QFrame>
 #include <QList>
+#include <QString>
 #include <QVariant>
 
 class QLabel;
@@ -15,11 +16,21 @@ class ModernScrollPanel : public QFrame {
 public:
     explicit ModernScrollPanel(const QString &title, QWidget *parent);
 
+    struct Action {
+        QString text;
+        QVariant data;
+        QString icon;
+        QString toolTip;
+    };
+
     void addItem(const QString &text, const QVariant &data, bool selected);
-    void addToggle(const QString &text, const QVariant &data, bool enabled);
-    void addAction(const QString &text, const QVariant &data, const QString &icon);
+    void addToggle(const QString &text, const QVariant &data, bool enabled,
+                   const Action &inlineAction = {});
+    void addAction(const QString &text, const QVariant &data, const QString &icon,
+                   const QString &toolTip = {});
     void addSeparator();
-    void placeAbove(QWidget *anchor);
+    void setMaxWidth(int maxWidth);
+    void placeAbove(QWidget *anchor, int topInset = 0);
 
 signals:
     void itemTriggered(const QVariant &data, const QString &text);
@@ -32,7 +43,8 @@ protected:
 
 private:
     enum class RowType { Choice, Toggle, Action };
-    void addRow(const QString &text, const QVariant &data, RowType type, bool selected, const QString &icon);
+    void addRow(const Action &row, RowType type, bool selected, const Action &inlineAction = {});
+    void registerButton(QPushButton *button, const Action &action);
 
     QScrollArea *m_scrollArea;
     QWidget *m_container;
@@ -41,6 +53,7 @@ private:
     QList<QPushButton *> m_buttons;
     QPushButton *m_selected = nullptr;
     int m_rowWidth = 0;
+    int m_maxWidth = 360;
 };
 
 #endif

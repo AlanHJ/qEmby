@@ -70,7 +70,7 @@ QWidget *PlayerLongPressHandler::createIndicator(
     auto *overlay = new QWidget(m_parentWidget);
     overlay->setObjectName("playerMouseEdgeIndicator");
     overlay->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    overlay->setAttribute(Qt::WA_TranslucentBackground, true);
+    overlay->setAttribute(Qt::WA_StyledBackground, true);
     overlay->setProperty("gestureActive", false);
     overlay->setProperty("indicatorVisible", false);
     overlay->hide();

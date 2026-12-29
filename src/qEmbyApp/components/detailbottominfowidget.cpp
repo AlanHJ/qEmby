@@ -7,6 +7,7 @@
 #include "../utils/mediaitemutils.h"
 #include <QDesktopServices> 
 #include <QDebug>
+#include <QDir>
 #include <QEvent>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -149,6 +150,8 @@ void DetailBottomInfoWidget::updateSectionSpacing() {
 }
 
 void DetailBottomInfoWidget::clear() {
+  m_localPathButton = nullptr;
+  m_localPath.clear();
   clearLayout(m_tagsBottomLayout);
   clearLayout(m_studiosLayout);
   clearLayout(m_externalLinksLayout); 
@@ -159,6 +162,38 @@ void DetailBottomInfoWidget::clear() {
   m_externalLinksSection->hide();
   m_mediaInfoSection->hide();
   updateFlowLayoutHeights();
+}
+
+void DetailBottomInfoWidget::setLocalPathEnabled(bool enabled) {
+  m_localPathEnabled = enabled;
+  if (m_localPathButton)
+    m_localPathButton->setEnabled(enabled);
+}
+
+void DetailBottomInfoWidget::setLocalPath(const QString &path) {
+  if (path == m_localPath)
+    return;
+
+  m_localPath = path;
+  qDebug() << "[DetailBottomInfoWidget] Local path link changed" << "mapped=" << !path.isEmpty();
+  if (m_localPathButton) {
+    m_externalLinksLayout->removeWidget(m_localPathButton);
+    m_localPathButton->hide();
+    m_localPathButton->deleteLater();
+    m_localPathButton = nullptr;
+  }
+  if (!path.isEmpty()) {
+    auto *button = new DetailTagButton(tr("Open Local Path"), m_externalLinksWidget);
+    m_localPathButton = button;
+    button->setToolTip(QDir::toNativeSeparators(path));
+    button->setEnabled(m_localPathEnabled);
+    connect(button, &QPushButton::clicked, this, &DetailBottomInfoWidget::openLocalPathRequested);
+    m_externalLinksLayout->addWidget(button);
+    button->show();
+  }
+  m_externalLinksSection->setVisible(m_externalLinksLayout->count() > 0);
+  updateSectionSpacing();
+  scheduleFlowLayoutHeightUpdate();
 }
 
 void DetailBottomInfoWidget::resizeEvent(QResizeEvent *event) {

@@ -80,7 +80,7 @@ void SettingsView::setupUi() {
   addPage(SettingsPage::Appearance, ":/svg/dark/appearance.svg", tr(" Appearance"));
   addPage(SettingsPage::Library, ":/svg/dark/library.svg", tr(" Library"));
   addPage(SettingsPage::Player, ":/svg/dark/player.svg", tr(" Player"));
-  addPage(SettingsPage::Plugins, ":/svg/dark/settings.svg", tr(" Plugins"));
+  addPage(SettingsPage::Plugins, ":/svg/dark/plugins.svg", tr(" Plugins"));
   addPage(SettingsPage::About, ":/svg/dark/about.svg", tr(" About"));
 
   leftLayout->addWidget(m_titleLabel);

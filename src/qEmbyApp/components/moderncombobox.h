@@ -6,6 +6,7 @@
 #include <QPalette>
 #include <QPointer>
 #include <QString>
+#include <functional>
 
 class QFrame;
 class QListView;
@@ -19,14 +20,18 @@ class ModernComboBox : public QComboBox {
   Q_PROPERTY(QColor popupSelectedTextColor MEMBER m_popupSelectedTextColor)
 
 public:
+  enum class Density { Normal, Compact };
+
   explicit ModernComboBox(QWidget *parent = nullptr);
   ~ModernComboBox() override = default;
 
   
   
   void setMaxTextWidth(int pixels);
-  void setPopupSurface(QWidget *surface);
+  void setPopupSurface(QWidget *surface, Density density = Density::Normal);
+  bool isCompact() const { return m_density == Density::Compact; }
   void setFieldPopupFontPreview(const QString &sample);
+  void setBeforePopupCallback(std::function<void()> callback);
   void setItemIconPath(int index, const QString &path);
   QPalette popupItemPalette(QPalette fallback) const;
 
@@ -54,7 +59,9 @@ private:
   QColor m_popupSelectedColor;
   QColor m_popupSelectedTextColor;
   int m_maxTextWidth = 0;
+  Density m_density = Density::Normal;
   QString m_fieldPopupFontSample;
+  std::function<void()> m_beforePopup;
   QPointer<QWidget> m_embeddedPopup;
   QPointer<QWidget> m_popupSurface;
 };

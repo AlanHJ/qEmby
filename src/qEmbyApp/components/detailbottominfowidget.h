@@ -5,6 +5,7 @@
 #include "models/media/mediaitem.h"
 
 class FlowLayout;
+class DetailTagButton;
 class HorizontalWidgetGallery;
 class QLabel;
 class QVBoxLayout;
@@ -19,12 +20,15 @@ public:
     explicit DetailBottomInfoWidget(QWidget* parent = nullptr);
 
     void setInfo(const MediaItem& item, const QList<MediaSourceInfo>& sources);
+    void setLocalPath(const QString &path);
+    void setLocalPathEnabled(bool enabled);
     void clear();
     
     void setLeadingContentInset(int inset);
 
 signals:
     void filterClicked(const QString& filterType, const QString& filterValue);
+    void openLocalPathRequested();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -58,6 +62,9 @@ private:
     QWidget* m_externalLinksWidget;
     QWidget* m_externalLinksWrapper;
     FlowLayout* m_externalLinksLayout;
+    DetailTagButton* m_localPathButton = nullptr;
+    QString m_localPath;
+    bool m_localPathEnabled = true;
 
     QWidget* m_mediaInfoSection;
     QWidget* m_fileInfoWidget;

@@ -7,17 +7,17 @@
 #include "../components/modernslider.h"
 #include "../components/modernswitch.h"
 #include "../components/moderntoast.h"
+#include "../components/playerfloatingdialog.h"
 #include "../components/playeroverlaydialog.h"
 #include "../components/settingscard.h"
 #include "../components/settingssubpanel.h"
+#include "../components/subtitlefontcombobox.h"
 #include "../managers/pluginhost.h"
 #include "../managers/thememanager.h"
 #include "../../plugins/pluginsettingsapi.h"
-#include "subtitleoptionutils.h"
 #include <config/configstore.h>
 #include <utils/securesecretbox.h>
 #include <QFileInfo>
-#include <QFont>
 #include <QIcon>
 #include <QPushButton>
 #include <QToolButton>
@@ -79,28 +79,37 @@ const QEmbyPluginSettings::Ui &PluginSettingsUtils::widgets()
         [](QWidget *parent, const QString &title, const QString &message, const QString &accept, const QString &cancel) {
             return ModernMessageBox::question(parent, title, message, accept, cancel, ModernMessageBox::Danger);
         },
-        ModernToast::showMessage,
+        [](const QString &message, int duration) { ModernToast::showMessage(message, duration); },
         [](QWidget *parent) -> QSlider * { return new ModernSlider(Qt::Horizontal, parent); },
         [](QWidget *surface, const QString &automaticLabel, const QString &previewText) -> QComboBox * {
-            auto *combo = new ModernComboBox(surface);
-            combo->setObjectName(QStringLiteral("playerSubtitleFontCombo"));
-            combo->setPopupSurface(surface);
-            combo->setFieldPopupFontPreview(previewText);
-            combo->setMaxVisibleItems(7);
-            combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            combo->setMaxTextWidth(220);
-            combo->addItem(automaticLabel, QString());
-            for (const auto &family : SubtitleOptionUtils::availableFontFamilies()) {
-                combo->addItem(family, family);
-                combo->setItemData(combo->count() - 1, QVariant::fromValue(QFont(family)), Qt::FontRole);
-            }
-            return combo;
+            return new SubtitleFontComboBox(surface, automaticLabel, QString(), previewText, surface);
         },
         storage,
         [](const QString &settingName, QWidget *parent) -> QAbstractButton * {
             return PlayerOverlayDialog::createSettingResetButton(settingName, parent);
         }
     };
+    return ui;
+}
+
+const QEmbyPluginSettings::Ui &PluginSettingsUtils::playbackWidgets()
+{
+
+
+    static const auto ui = [] {
+        auto playback = widgets();
+        playback.createDialog = [](QWidget *parent, const QString &title, QVBoxLayout **content) -> QDialog * {
+            auto *dialog = new PlayerFloatingDialog(parent);
+            dialog->setTitle(title);
+            dialog->showAutoSaveHint();
+            *content = dialog->contentLayout();
+            return dialog;
+        };
+        playback.showMessage = [](const QString &message, int duration) {
+            ModernToast::showMessage(message, duration, ModernToast::Appearance::Player);
+        };
+        return playback;
+    }();
     return ui;
 }
 

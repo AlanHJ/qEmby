@@ -27,6 +27,7 @@
 #include <QPainter>
 #include <QtMath>
 #include <algorithm>
+#include <utility>
 #include "api/proxymanager.h"
 #include "api/useragentmanager.h"
 
@@ -221,13 +222,29 @@ MpvWidget::MpvWidget(QWidget *parent)
     m_controller = new MpvController(this);
     const auto resetFileState = [this]() {
         resetVideoPresentation(true);
+        m_seekClock.invalidate();
+        m_pendingSeekClock.invalidate();
+        m_commandSeekClock.invalidate();
+        m_seekProbeScope = 0;
+        m_restartMs = -1;
+        m_cachePaused = false;
+        m_pendingSeekMode.clear();
+        m_activeSeekMode.clear();
         m_cachePlaybackClock.invalidate();
         m_lastUnderrun.invalidate();
         
-        m_activeCacheWait = InitialCacheWaitSeconds;
+        m_activeCacheWait = m_mappedCacheRecovery ? MappedCacheWaitSeconds : InitialCacheWaitSeconds;
     };
-    connect(m_controller, &MpvController::playbackStarting, this, resetFileState);
-    connect(m_controller, &MpvController::playbackStopped, this, resetFileState);
+    connect(m_controller, &MpvController::playbackStarting, this, [this, resetFileState]() {
+        resetFileState();
+        if (usingMappedFile() && m_nativeOpeningId <= 0)
+            m_nativeOpeningId = m_controller->currentEntryId();
+        if (matchesOpeningEntry()) m_expectInitialStartSeek = m_startPositionInLoadCommand;
+    });
+    connect(m_controller, &MpvController::playbackStopped, this, [this, resetFileState]() {
+        m_expectInitialStartSeek = false;
+        resetFileState();
+    });
     connect(m_controller, &MpvController::endOfFile, this,
             [this](const QString &reason, qint64 failedOpeningId) {
         
@@ -235,6 +252,12 @@ MpvWidget::MpvWidget(QWidget *parent)
             return;
         if (failedOpeningId > 0 && failedOpeningId == m_nativeOpeningId && !m_currentUrl.isEmpty()) {
             m_nativeOpeningId = 0;
+            if (!m_mappedFile.isEmpty()) {
+                m_mappedFile.clear();
+                qWarning() << "[MpvWidget] Mapped file open failed";
+                emit mappedOpenFailed(m_currentUrl, m_requestedStartSeconds);
+                return;
+            }
             qWarning() << "[MpvWidget] Native open failed, retrying through relay";
             loadMediaNow(m_currentUrl, m_currentServerId, SourceKind::VideoOnDemand, false, true);
             return;
@@ -242,10 +265,11 @@ MpvWidget::MpvWidget(QWidget *parent)
         emit endOfFile(reason);
     });
     connect(m_controller, &MpvController::fileLoaded, this, [this]() {
+        if (!matchesOpeningEntry()) return;
         m_mediaLoaded = true;
         if (m_openingClock.isValid())
             qInfo() << "[MpvWidget] File loaded | loadToFileMs:" << m_openingClock.elapsed()
-                    << "| relay:" << m_usingStreamRelay;
+                    << "| relay:" << m_usingStreamRelay << "| mapped:" << !m_mappedFile.isEmpty();
 #if defined(QEMBY_MPV_D3D11_RENDER)
         if (m_d3dSurface) updateUiRefreshTimer();
 #endif
@@ -253,16 +277,58 @@ MpvWidget::MpvWidget(QWidget *parent)
     });
     connect(m_controller, &MpvController::playbackRestarted, this, [this]() {
         m_seeking = false;
-        if (m_adaptiveCacheRecovery && m_mediaLoaded && !m_cachePlaybackClock.isValid())
+        if (m_seekClock.isValid() && m_restartMs < 0) {
+            m_restartMs = m_seekClock.elapsed();
+            qDebug() << "[MpvWidget] Seek restarted | seekToRestartMs:" << m_restartMs
+                     << "| mode:" << (m_activeSeekMode.isEmpty() ? QStringLiteral("default") : m_activeSeekMode)
+                     << "| relay:" << m_usingStreamRelay << "| mapped:" << !m_mappedFile.isEmpty();
+
+            m_seekProbeScope = m_controller->reserveRequestId();
+            m_controller->requestProperty(QStringLiteral("paused-for-cache"), m_seekProbeScope);
+        }
+        if (m_adaptiveCacheRecovery && m_mediaLoaded && !m_cachePaused && !m_cachePlaybackClock.isValid())
             m_cachePlaybackClock.start();
+    });
+    connect(m_controller, &MpvController::scopedPropertyRead, this,
+            [this](quint64 scope, const QString &key, const QVariant &value) {
+        if (!scope || scope != m_seekProbeScope || key != QLatin1String("paused-for-cache")) return;
+        m_seekProbeScope = 0;
+        if (value.isValid() && !value.toBool() && !m_cachePaused) recordSeekPlayable();
     });
     connect(m_controller, &MpvController::playbackSeeked, this, [this]() {
         m_seeking = true;
+        if (m_seekProbeScope) m_controller->discardPropertyRequests(m_seekProbeScope);
+        m_seekProbeScope = 0;
+        m_restartMs = -1;
+        m_commandSeekClock = std::exchange(m_pendingSeekClock, QElapsedTimer());
+        m_seekClock.start();
+        if (!m_pendingSeekMode.isEmpty()) {
+            m_activeSeekMode = std::exchange(m_pendingSeekMode, QString());
+            m_expectInitialStartSeek = false;
+        } else if (std::exchange(m_expectInitialStartSeek, false)) {
+            m_activeSeekMode = QStringLiteral("start");
+        } else {
+            m_activeSeekMode = QStringLiteral("default");
+        }
         m_stagedTargetUs = 0;
         m_glResizePreviewPending = m_glResizePreviewForSwap = false;
         m_cachePlaybackClock.invalidate();
         m_lastUnderrun.invalidate();
-        if (m_adaptiveCacheRecovery && m_mediaLoaded) setCacheWait(InitialCacheWaitSeconds);
+        if (m_adaptiveCacheRecovery && m_mediaLoaded)
+            setCacheWait(m_mappedCacheRecovery ? MappedCacheWaitSeconds : InitialCacheWaitSeconds);
+    });
+    connect(ConfigStore::instance(), &ConfigStore::valueChanged, this,
+            [this](const QString &key, const QVariant &newValue) {
+        if (key != QLatin1String(ConfigKeys::PlayerFastSeek) || !m_controller)
+            return;
+        if (!m_controller->supportsOption(QStringLiteral("hr-seek")) ||
+            m_controller->isOptionLockedByMpvConf(QStringLiteral("hr-seek")))
+            return;
+        const bool fastSeek = newValue.toBool();
+        const QString value = fastSeek ? QStringLiteral("no") : QStringLiteral("absolute");
+        const int error = m_controller->setProperty(QStringLiteral("hr-seek"), value);
+        qInfo() << "[MpvWidget] Seek mode updated | fastSeek:" << fastSeek
+                << "| hr-seek:" << value << "| result:" << error;
     });
     connect(m_controller, &MpvController::cachePauseChanged, this, &MpvWidget::handleCachePause);
     connect(m_controller, &MpvController::videoOutputChanged,
@@ -295,7 +361,14 @@ MpvWidget::MpvWidget(QWidget *parent)
         update(); 
     });
     m_streamRelay = new MpvHttpStreamRelay;
+    connect(m_streamRelay, &MpvHttpStreamRelay::previewThrottledChanged,
+            this, &MpvWidget::previewThrottledChanged);
     m_streamRelay->moveToThread(&m_relayThread);
+    connect(m_controller, &MpvController::playbackSeeked, m_streamRelay,
+            [relay = m_streamRelay]() { relay->setSeeking(true); });
+    const auto releasePreview = [relay = m_streamRelay]() { relay->setSeeking(false); };
+    connect(m_controller, &MpvController::playbackRestarted, m_streamRelay, releasePreview);
+    connect(m_controller, &MpvController::playbackStopped, m_streamRelay, releasePreview);
     connect(&m_relayThread, &QThread::finished, m_streamRelay, &QObject::deleteLater);
     m_relayThread.setObjectName(QStringLiteral("MpvHttpStreamRelay"));
     m_relayThread.start();
@@ -326,14 +399,21 @@ MpvWidget::MpvWidget(QWidget *parent)
     
     connect(m_controller, &MpvController::positionChanged, this, &MpvWidget::positionChanged);
     connect(m_controller, &MpvController::durationChanged, this, &MpvWidget::durationChanged);
-    connect(m_controller, &MpvController::playbackStateChanged, this, &MpvWidget::playbackStateChanged);
+    connect(m_controller, &MpvController::playbackStateChanged, this, [this](bool paused) {
+        m_playbackPaused = paused;
+        if (paused) {
+            if (m_mappedCacheRecovery) m_cachePlaybackClock.invalidate();
+        } else if (m_mappedCacheRecovery && m_mediaLoaded && !m_cachePaused && !m_seeking) {
+            m_cachePlaybackClock.start();
+        }
+        emit playbackStateChanged(paused);
+    });
 #if defined(QEMBY_MPV_D3D11_RENDER)
     if (m_d3dSurface) {
         connect(m_controller, &MpvController::positionChanged, this,
                 [this](double seconds) { m_lastVideoPositionSec = seconds; });
     }
-    connect(m_controller, &MpvController::playbackStateChanged, this, [this](bool isPaused) {
-        m_playbackPaused = isPaused;
+    connect(m_controller, &MpvController::playbackStateChanged, this, [this]() {
         if (m_d3dSurface) updateUiRefreshTimer();
     });
 #endif
@@ -549,7 +629,7 @@ void MpvWidget::handleSurfacePresented() {
         m_videoPresented = true;
         qInfo() << "[MpvWidget] Video presentation ready | firstFrameSwapped:" << true
                 << "| loadToFrameMs:" << (m_openingClock.isValid() ? m_openingClock.elapsed() : -1)
-                << "| relay:" << m_usingStreamRelay;
+                << "| relay:" << m_usingStreamRelay << "| mapped:" << !m_mappedFile.isEmpty();
         m_openingClock.invalidate();
         Q_EMIT videoPresentationChanged(true);
     }
@@ -1229,7 +1309,10 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
     
     
     
-    const QUrl loadQUrl(url);
+
+
+    const bool mapped = !m_mappedFile.isEmpty();
+    const QUrl loadQUrl = mapped ? QUrl::fromLocalFile(m_mappedFile) : QUrl(url);
     const QNetworkProxy proxy =
         serverId.isEmpty()
             ? ProxyManager::instance()->resolveForUrl(loadQUrl)
@@ -1250,7 +1333,7 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
                              suffix == QLatin1String("mov");
     const bool otherVodFile = kind == SourceKind::VideoOnDemand &&
         (suffix == QLatin1String("mkv") || suffix == QLatin1String("webm") || suffix == QLatin1String("avi"));
-    const bool isDirectVideoFile = !serverId.isEmpty() && isMovFamily && loadQUrl.userInfo().isEmpty();
+    const bool isDirectVideoFile = isHttpStream && !serverId.isEmpty() && isMovFamily && loadQUrl.userInfo().isEmpty();
     
     
     const bool rangeEligible = isHttpStream && !isPlaylist && !useCustomMpvConfig &&
@@ -1301,7 +1384,7 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
                 << "| customHeaders:" << !m_httpHeaders.isEmpty()
                 << "| tlsVerify:" << tlsVerify.toBool() << "| tlsException:" << scopedTlsException;
 
-    QString playbackUrl = url;
+    QString playbackUrl = mapped ? loadQUrl.toString(QUrl::FullyEncoded) : url;
     QUrl relayPreviewUrl;
     bool usingRelay = false;
     if (shouldRelay && m_streamRelay) {
@@ -1333,7 +1416,7 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
     }
 
     const QString mpvProxyValue =
-        usingRelay ? QString() : ProxyManager::toMpvHttpProxy(proxy);
+        (usingRelay || mapped) ? QString() : ProxyManager::toMpvHttpProxy(proxy);
     const UserAgentConfig userAgent =
         serverId.isEmpty()
             ? UserAgentManager::instance()->resolveForUrl(loadQUrl)
@@ -1349,18 +1432,62 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
     
     
     const bool resumeOnOpen = m_requestedStartSeconds > 0.0 && kind == SourceKind::VideoOnDemand &&
-        isStaticVideo && useStaticRangeCache && usingRelay && m_controller->supportsOption(QStringLiteral("start"));
+        (bufferedFile || (mapped && !useCustomMpvConfig)) && m_controller->supportsOption(QStringLiteral("start"));
     if (resumeOnOpen)
         loadOptions.insert(QStringLiteral("start"), QString::number(m_requestedStartSeconds, 'f', 7));
     
-    if (nativeVod) loadOptions.insert(QStringLiteral("ytdl"), QStringLiteral("no"));
+    if (nativeVod || (mapped && m_controller->supportsOption(QStringLiteral("ytdl"))))
+        loadOptions.insert(QStringLiteral("ytdl"), QStringLiteral("no"));
+    const auto applyBoundedReadahead = [&](const QString &seconds,
+                                           const QString &maxBytes,
+                                           const QString &maxBackBytes) {
+        if (m_controller->supportsOption(QStringLiteral("cache-secs")))
+            loadOptions.insert(QStringLiteral("cache-secs"), seconds);
+        if (m_controller->supportsOption(QStringLiteral("demuxer-readahead-secs")))
+            loadOptions.insert(QStringLiteral("demuxer-readahead-secs"), seconds);
+        if (m_controller->supportsOption(QStringLiteral("demuxer-max-bytes")))
+            loadOptions.insert(QStringLiteral("demuxer-max-bytes"), maxBytes);
+        if (m_controller->supportsOption(QStringLiteral("demuxer-max-back-bytes")))
+            loadOptions.insert(QStringLiteral("demuxer-max-back-bytes"), maxBackBytes);
+    };
+    const bool localBufferedVod = bufferedFile && kind == SourceKind::VideoOnDemand &&
+        proxy.type() == QNetworkProxy::NoProxy && ProxyManager::isLoopbackOrLocal(loadQUrl.host());
+    bool boundedReadahead = false;
+    if (mapped && !useCustomMpvConfig) {
+
+        for (const auto &option : {QStringLiteral("sub-auto"), QStringLiteral("audio-file-auto")}) {
+            if (m_controller->supportsOption(option))
+                loadOptions.insert(option, QStringLiteral("no"));
+        }
+
+
+
+        if (m_controller->supportsOption(QStringLiteral("cache-pause-initial")))
+            loadOptions.insert(QStringLiteral("cache-pause-initial"), QStringLiteral("yes"));
+        if (m_controller->supportsOption(QStringLiteral("cache-pause-wait")))
+            loadOptions.insert(QStringLiteral("cache-pause-wait"), QString::number(MappedCacheWaitSeconds));
+
+
+        applyBoundedReadahead(QStringLiteral("15"), QStringLiteral("48MiB"), QStringLiteral("16MiB"));
+        boundedReadahead = true;
+    }
     if (bufferedFile) {
         
         
         loadOptions.insert(QStringLiteral("cache"), QStringLiteral("yes"));
         loadOptions.insert(QStringLiteral("stream-buffer-size"), QStringLiteral("1MiB"));
-        loadOptions.insert(QStringLiteral("cache-pause-wait"), QString::number(InitialCacheWaitSeconds));
+
+
+        const int wait = kind == SourceKind::VideoOnDemand ? InitialCacheWaitSeconds : UnderrunWaitSeconds;
+        loadOptions.insert(QStringLiteral("cache-pause-wait"), QString::number(wait));
         loadOptions.insert(QStringLiteral("cache-pause-initial"), QStringLiteral("yes"));
+
+
+
+        if (localBufferedVod) {
+            applyBoundedReadahead(QStringLiteral("20"), QStringLiteral("48MiB"), QStringLiteral("32MiB"));
+            boundedReadahead = true;
+        }
         if (!usingRelay) {
             loadOptions.insert(QStringLiteral("stream-lavf-o"),
                                QStringLiteral("multiple_requests=1,short_seek_size=262144,"
@@ -1393,7 +1520,8 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
     qInfo() << (wasPending
                     ? QStringLiteral("[MpvWidget] http-proxy applied (pending)")
                     : QStringLiteral("[MpvWidget] http-proxy applied"))
-            << "| url:" << LogRedactionUtils::url(loadQUrl.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment))
+            << "| url:" << (mapped ? QStringLiteral("<mapped-file>") :
+                             LogRedactionUtils::url(loadQUrl.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment)))
             << "| serverId:" << (serverId.isEmpty()
                                      ? QStringLiteral("<none>")
                                      : serverId)
@@ -1404,6 +1532,7 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
             << "| playlist:" << isPlaylist
             << "| sourceKind:" << kind
             << "| bufferedFile:" << bufferedFile
+            << "| boundedReadahead:" << boundedReadahead
             << "| directVideoFile:" << isDirectVideoFile
             << "| playbackSource:" << (usingRelay ? QStringLiteral("<local-relay>") : QStringLiteral("<direct>"))
             << "| forceSeekable:" << forceSeekable;
@@ -1411,27 +1540,42 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
     m_previewUrl = usingRelay ? relayPreviewUrl.toString(QUrl::FullyEncoded) : playbackUrl;
     publishPreviewSource();
 
-    if (!loadOptions.isEmpty()) {
+    if (mapped || !loadOptions.isEmpty()) {
         
         
         const QVariantMap loadCommand{{QStringLiteral("name"), QStringLiteral("loadfile")},
                                       {QStringLiteral("url"), playbackUrl},
                                       {QStringLiteral("options"), loadOptions}};
         QVariant result;
-        const int err = m_controller->command(loadCommand, nativeVod ? &result : nullptr);
+        const int err = m_controller->command(loadCommand, (nativeVod || mapped) ? &result : nullptr);
         if (err >= 0) {
             m_startPositionInLoadCommand = resumeOnOpen;
-            if (m_requestedStartSeconds > 0.0)
+            m_expectInitialStartSeek = resumeOnOpen;
+            if (m_requestedStartSeconds > 0.0) {
                 qInfo() << "[MpvWidget] Resume requested | seconds:" << m_requestedStartSeconds
-                        << "| inLoadCommand:" << resumeOnOpen;
-            if (nativeVod) {
+                        << "| inLoadCommand:" << resumeOnOpen
+                        << "| fastSeek:" << ConfigStore::instance()->get<bool>(ConfigKeys::PlayerFastSeek, true);
+            }
+            if (nativeVod || mapped) {
                 m_nativeOpeningId = result.toMap().value(QStringLiteral("playlist_entry_id")).toLongLong();
                 if (m_nativeOpeningId <= 0)
                     m_nativeOpeningId = m_controller->getProperty(QStringLiteral("playlist/0/id")).toLongLong();
                 if (m_nativeOpeningId <= 0)
-                    qWarning() << "[MpvWidget] Native entry ID unavailable, automatic retry disabled";
+                    qWarning() << "[MpvWidget] Opening entry ID unavailable in loadfile reply";
             }
-            m_adaptiveCacheRecovery = bufferedFile && kind == SourceKind::VideoOnDemand;
+            m_mappedCacheRecovery = mapped && !useCustomMpvConfig &&
+                loadOptions.contains(QStringLiteral("cache-pause-wait"));
+            m_adaptiveCacheRecovery = m_mappedCacheRecovery ||
+                (bufferedFile && kind == SourceKind::VideoOnDemand);
+            if (m_mappedCacheRecovery) m_activeCacheWait = MappedCacheWaitSeconds;
+            else if (bufferedFile)
+                m_activeCacheWait = kind == SourceKind::VideoOnDemand ? InitialCacheWaitSeconds : UnderrunWaitSeconds;
+            return;
+        }
+        if (mapped) {
+            m_mappedFile.clear();
+            qWarning() << "[MpvWidget] Mapped file load rejected | error:" << err;
+            emit mappedOpenFailed(url, m_requestedStartSeconds);
             return;
         }
         if (nativeVod) {
@@ -1445,7 +1589,23 @@ void MpvWidget::loadMediaNow(const QString &url, const QString &serverId, Source
     m_controller->command(QVariantList{QStringLiteral("loadfile"), playbackUrl}, nullptr);
 }
 
-void MpvWidget::setCacheWait(int seconds) {
+bool MpvWidget::matchesOpeningEntry() const {
+    return m_nativeOpeningId <= 0 || m_controller->currentEntryId() <= 0 ||
+           m_nativeOpeningId == m_controller->currentEntryId();
+}
+
+void MpvWidget::recordSeekPlayable() {
+    if (!m_seekClock.isValid() || m_seeking || m_restartMs < 0 || m_cachePaused) return;
+    const auto elapsed = m_seekClock.elapsed();
+    qInfo() << "[MpvWidget] Seek playable | seekToPlayableMs:" << elapsed
+            << "| commandToPlayableMs:" << (m_commandSeekClock.isValid() ? m_commandSeekClock.elapsed() : -1)
+            << "| afterRestartMs:" << elapsed - m_restartMs << "| mode:" << m_activeSeekMode
+            << "| relay:" << m_usingStreamRelay << "| mapped:" << !m_mappedFile.isEmpty();
+    m_seekClock.invalidate();
+    m_activeSeekMode.clear();
+}
+
+void MpvWidget::setCacheWait(double seconds) {
     if (seconds == m_activeCacheWait) return;
     if (m_controller->setProperty(QStringLiteral("file-local-options/cache-pause-wait"),
                                   static_cast<double>(seconds)) >= 0) {
@@ -1455,6 +1615,8 @@ void MpvWidget::setCacheWait(int seconds) {
 }
 
 void MpvWidget::handleCachePause(bool paused) {
+    m_cachePaused = paused;
+    if (!paused) recordSeekPlayable();
 #if defined(QEMBY_MPV_D3D11_RENDER)
     if (m_d3dSurface) {
         m_playbackBuffering = paused;
@@ -1464,23 +1626,34 @@ void MpvWidget::handleCachePause(bool paused) {
 #endif
     if (!m_adaptiveCacheRecovery || !m_mediaLoaded) return;
     if (!paused) {
-        setCacheWait(InitialCacheWaitSeconds);
+        if (!m_seeking) m_cachePlaybackClock.start();
+        setCacheWait(m_mappedCacheRecovery ? MappedCacheWaitSeconds : InitialCacheWaitSeconds);
         return;
     }
     
     
-    if (!m_cachePlaybackClock.isValid() || m_cachePlaybackClock.elapsed() < 1000) return;
+    if (m_seeking || (m_mappedCacheRecovery && m_playbackPaused) || !m_cachePlaybackClock.isValid() ||
+        m_cachePlaybackClock.elapsed() < (m_mappedCacheRecovery ? 500 : 1000)) return;
     constexpr int RepeatWindowMs = 30000;
     constexpr int MaxRecoverySeconds = 12;
     const bool repeated = m_lastUnderrun.isValid() && m_lastUnderrun.elapsed() <= RepeatWindowMs;
-    m_lastUnderrunTarget = repeated ? std::min(2 * m_lastUnderrunTarget, MaxRecoverySeconds)
-                                    : InitialCacheWaitSeconds;
     m_lastUnderrun.start();
+    emit cacheUnderrun(repeated);
+    if (m_mappedCacheRecovery) {
+        setCacheWait(repeated ? 1.5 : 1.0);
+        return;
+    }
+    m_lastUnderrunTarget = repeated ? std::min(2 * m_lastUnderrunTarget, MaxRecoverySeconds)
+                                    : UnderrunWaitSeconds;
     setCacheWait(m_lastUnderrunTarget);
 }
 
 void MpvWidget::publishPreviewSource() {
     if (!m_controller || m_previewUrl.isEmpty()) return;
+    if (!m_mappedFile.isEmpty()) {
+        emit previewSourceChanged(m_previewUrl, QVariantMap());
+        return;
+    }
     QVariantMap previewOptions;
     for (const QString &name : {QStringLiteral("user-agent"), QStringLiteral("referrer"),
                                QStringLiteral("http-header-fields"), QStringLiteral("http-proxy"),
@@ -1511,13 +1684,17 @@ void MpvWidget::applyUserAgentConfig(const UserAgentConfig &config) {
     }
 }
 
-void MpvWidget::loadMedia(const QString &url, const QString &serverId, SourceKind kind, double startSeconds) {
+void MpvWidget::loadMedia(const QString &url, const QString &serverId, SourceKind kind, double startSeconds,
+                          const QString &mappedFile) {
+    m_mappedFile = kind == SourceKind::VideoOnDemand ? mappedFile : QString();
     
     m_requestedStartSeconds = qIsFinite(startSeconds) && startSeconds > 0.0 ? startSeconds : 0.0;
     m_startPositionInLoadCommand = false;
+    m_expectInitialStartSeek = false;
     m_nativeOpeningId = 0;
     m_openingClock.start();
     m_adaptiveCacheRecovery = false;
+    m_mappedCacheRecovery = false;
     m_previewUrl.clear();
     emit previewSourceChanged(QString(), QVariantMap());
     resetVideoPresentation(true);
@@ -1568,11 +1745,14 @@ void MpvWidget::stopStreamRelay() {
 }
 
 void MpvWidget::stop() {
+    m_mappedFile.clear();
     m_requestedStartSeconds = 0.0;
     m_startPositionInLoadCommand = false;
+    m_expectInitialStartSeek = false;
     m_nativeOpeningId = 0;
     m_openingClock.invalidate();
     m_adaptiveCacheRecovery = false;
+    m_mappedCacheRecovery = false;
     m_pendingUrl.clear();
     m_pendingServerId.clear();
     m_pendingSourceKind = SourceKind::Unknown;
@@ -1590,6 +1770,30 @@ void MpvWidget::stop() {
     m_currentServerId.clear();
 }
 
-void MpvWidget::seek(double positionInSeconds) {
-    m_controller->command(QVariantList{"seek", positionInSeconds, "absolute"});
+void MpvWidget::seek(double positionInSeconds, SeekAccuracy accuracy) {
+    QString flags = QStringLiteral("absolute");
+    if (accuracy == SeekAccuracy::Exact) {
+        flags = QStringLiteral("absolute+exact");
+    } else if (!m_controller->isOptionLockedByMpvConf(QStringLiteral("hr-seek"))) {
+        const bool fastSeek =
+            ConfigStore::instance()->get<bool>(ConfigKeys::PlayerFastSeek, true);
+        flags = fastSeek ? QStringLiteral("absolute+keyframes")
+                         : QStringLiteral("absolute+exact");
+    }
+    issueSeek(positionInSeconds, flags);
+}
+
+void MpvWidget::seekRelative(double deltaSeconds) {
+    issueSeek(deltaSeconds, QStringLiteral("relative"));
+}
+
+void MpvWidget::issueSeek(double seconds, const QString &flags) {
+    m_pendingSeekMode = flags;
+    m_pendingSeekClock.start();
+    const int error = m_controller->command(QVariantList{QStringLiteral("seek"), seconds, flags}, nullptr);
+    if (error < 0) {
+        m_pendingSeekMode.clear();
+        m_pendingSeekClock.invalidate();
+        qWarning() << "[MpvWidget] Seek rejected | mode:" << flags << "| error:" << error;
+    }
 }

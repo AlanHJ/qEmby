@@ -96,9 +96,9 @@ QIcon SubtitleColorPicker::swatch(const QColor &color)
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
+    painter.setPen(QPen(QColor(186, 207, 234, 110), 1.0));
     painter.setBrush(color);
-    painter.drawRoundedRect(QRectF(1, 1, 18, 18), 3, 3);
+    painter.drawRoundedRect(QRectF(1.5, 1.5, 17, 17), 5, 5);
     return QIcon(pixmap);
 }
 

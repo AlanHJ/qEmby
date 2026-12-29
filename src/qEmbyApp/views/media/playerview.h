@@ -42,6 +42,7 @@ class QEmbyCore;
 class ElidedLabel;
 class RecognitionStatusLabel;
 class PlayerOverlayDialog;
+class PlayerGlassBackdrop;
 class ModernScrollPanel;
 class PlayerMediaSwitcherPanel;
 class PlayerOsdLayer;
@@ -60,6 +61,8 @@ class QVBoxLayout;
 
 class PlayerView : public BaseView {
     Q_OBJECT
+    Q_PROPERTY(QColor glassTint MEMBER m_glassTint)
+    Q_PROPERTY(QColor glassBorder MEMBER m_glassBorder)
 public:
     explicit PlayerView(QEmbyCore *core, QWidget *parent = nullptr);
     ~PlayerView() override;
@@ -100,7 +103,7 @@ private slots:
     void onMpvPropertyChanged(const QString &property, const QVariant &value);
     
     void togglePlayPause();
-    void onSliderMoved(int value);
+    void commitSliderSeek();
     
     
     void seekRelative(double delta, bool silent = false);
@@ -120,6 +123,8 @@ private slots:
     void loadExternalSubtitleFile();
     void openSubtitleSettingsDialog();
     void openDanmakuSettingsDialog();
+    void openDanmakuInfoDialog();
+    void openMpvInfoDialog();
     void showSettingsMenu(); 
     
     void cycleVideoScale();
@@ -142,6 +147,8 @@ private:
     void adjustWindowToVideo(QSize displaySize);
     void updateOverlayLayout();
     void updateHudDensity();
+    void updateToastPlacement(bool aboveProgress);
+    void updateTimeLabelWidths();
     void updateDanmakuInsets();
     void syncWindowControlIcons();
     void clearMediaSwitcherCache();
@@ -198,6 +205,9 @@ private:
     void applyPlaybackTracks(const QVariantList &tracks);
     void reloadCurrentStream(bool shouldPlay);
     MpvWidget::SourceKind playbackSourceKind() const;
+    bool loadPlaybackStream(const QString &url, double startSeconds = 0.0, qint64 initialTicks = -1);
+    QCoro::Task<void> retryMappedStream(QString originalUrl, double startSeconds);
+    void resolveInitialTrackTargets();
     bool supportsVideoQuality() const;
     bool isCurrentPlayback(quint64 generation) const;
     void updateQualityButton();
@@ -230,10 +240,11 @@ private:
     QString formatDanmakuProviderLabel(QString provider) const;
     QString formatDanmakuSourceServiceLabel(QString provider,
                                             QString serverName) const;
-    QString buildDanmakuSummaryText() const;
+    QString buildDanmakuMenuLabelText() const;
     QString buildDanmakuTooltipText() const;
     void closeActivePlayerDialog();
     void trackPlayerDialog(PlayerOverlayDialog *dialog);
+    MpvInfoDialog *activeMpvInfoDialog() const;
     void updatePowerInhibition();
     QCoro::Task<void> requestIntroDBSegments();
     void checkAndSkipSegment(double position);
@@ -244,8 +255,7 @@ private:
     QPointer<QPushButton> m_menuAnchor;
     QPointer<PlayerOverlayDialog> m_activePlayerDialog;
 
-    
-    static QCoro::Task<void> executeFetchLogo(QPointer<PlayerView> safeThis, QEmbyCore* core, QString mediaId);
+    QCoro::Task<void> fetchPlaybackLogo(QString mediaId, QString logoTag);
     static QCoro::Task<void> resolveDanmakuPlaybackContext(
         QPointer<PlayerView> safeThis,
         QPointer<QEmbyCore> core,
@@ -255,6 +265,9 @@ private:
 
     MpvWidget *m_mpvWidget;
     NativeDanmakuOverlay *m_nativeDanmakuOverlay = nullptr;
+    PlayerGlassBackdrop *m_glassBackdrop = nullptr;
+    QColor m_glassTint;
+    QColor m_glassBorder;
 
     
     QWidget *m_topHUD;
@@ -263,10 +276,15 @@ private:
     QHBoxLayout *m_controlGroups = nullptr;
     QHBoxLayout *m_transportLayout = nullptr;
     QHBoxLayout *m_actionLayout = nullptr;
+    QWidget *m_toastSlot = nullptr;
+    QHBoxLayout *m_toastSlotLayout = nullptr;
     QList<QPushButton *> m_hudIconButtons;
     bool m_compactHud = false;
+    bool m_toastAboveProgress = false;
+    QSize m_lastSliderCheckViewport;
+    int m_lastSliderBottomOffset = -1;
+    int m_lastSliderHeight = -1;
     PlayerStatisticsOverlay *m_statisticsOverlay;
-    QPointer<MpvInfoDialog> m_mpvInfoDialog;
     LoadingOverlay *m_loadingOverlay; 
 
     
@@ -317,7 +335,7 @@ private:
     QPushButton *m_volumeBtn;
     ModernSlider *m_volumeSlider;
 
-    QLabel *m_toastLabel;
+    ElidedLabel *m_toastLabel = nullptr;
     QTimer *m_toastTimer;
 
     QPushButton *m_speedBtn = nullptr;
@@ -397,6 +415,9 @@ private:
     double m_totalDuration = 0.0; 
     double m_pendingSeekSeconds = 0.0;
     bool m_reloadPending = false;
+    MpvWidget::SeekAccuracy m_reloadSeekAccuracy = MpvWidget::SeekAccuracy::Exact;
+    bool m_mappingFailed = false;
+    qint64 m_deferredMappedStartTicks = -1;
     bool m_reloadShouldPlay = false;
     double m_osdSeekPreviewPosition = -1.0;
     
@@ -421,6 +442,7 @@ private:
     bool m_hasReportedStop = false; 
     bool m_isPlaybackFinished = false;
     bool m_autoPlayAdvanceInProgress = false;
+    bool m_danmakuPrefetchAttempted = false;
     bool m_isViewTearingDown = false;
     bool m_powerInhibitionHeld = false;
     bool m_isRightSidebarVisible = false; 
